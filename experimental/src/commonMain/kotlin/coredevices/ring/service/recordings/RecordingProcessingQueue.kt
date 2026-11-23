@@ -1,5 +1,7 @@
 package coredevices.ring.service.recordings
 
+import coredevices.ring.service.recordings.button.indexDictationEnabled
+import coredevices.ring.service.recordings.button.directDictation
 import co.touchlab.kermit.Logger
 import com.russhwolf.settings.Settings
 import coredevices.indexai.data.entity.ConversationMessageEntity
@@ -500,6 +502,22 @@ class RecordingProcessingQueue(
             ?: throw IllegalStateException("Transfer $transferId not found")
         val fileId = transfer.fileId
             ?: throw IllegalStateException("Transfer $transferId has no associated fileId")
+        val gesture = buttonSequence?.parseAsButtonSequence()?.let(RingGesture::forRecordingSequence) ?: RingGesture.Hold
+        val pressed = transfer.transferInfo?.buttonPressed
+        val dictation = when (gesture) {
+            RingGesture.Hold -> directDictation(fileId, pressed)
+            RingGesture.ClickHold -> {
+                val target = coredevices.jotring.jotringAgent.targetAt(pressed)
+                if (target == null && indexDictationEnabled()) return
+                target?.let { directDictation(fileId, pressed, it) }
+            }
+            else -> null
+        }
+        if (dictation != null) {
+            // Direct ring dictation needs no account-scoped Firestore recording or agent invocation.
+            dictation.run(handle)
+            return
+        }
         val recordingId = if (handle.stage is RecordingProcessingStage.RecordingEntityCreated) {
             val res = (handle.stage as RecordingProcessingStage.RecordingEntityCreated).recordingEntityId
             trace.markEvent("recording_entity_reused", TraceEventData.RecordingEntityCreated(

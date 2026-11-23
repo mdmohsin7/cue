@@ -103,7 +103,7 @@ actual suspend fun pickQrCodeFromPhotos(uiContext: PlatformUiContext): QrPhotoPi
     }
 }
 
-private fun loadScaledBitmap(resolver: ContentResolver, uri: Uri): Bitmap? {
+internal fun loadScaledBitmap(resolver: ContentResolver, uri: Uri): Bitmap? {
     // decodeStream always returns null with inJustDecodeBounds — only the
     // stream open can be null-checked; the probe's success is in outWidth/outHeight.
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -118,7 +118,7 @@ private fun loadScaledBitmap(resolver: ContentResolver, uri: Uri): Bitmap? {
     return resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
 }
 
-private fun decodeQrCode(bitmap: Bitmap): String? {
+internal fun decodeQrCode(bitmap: Bitmap): String? {
     val pixels = IntArray(bitmap.width * bitmap.height)
     bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
     val source = RGBLuminanceSource(bitmap.width, bitmap.height, pixels)

@@ -1,7 +1,6 @@
 package coredevices.coreapp
 
 import co.touchlab.kermit.Logger
-import com.mmk.kmpnotifier.notification.NotifierManager
 import com.russhwolf.settings.Settings
 import coredevices.CoreBackgroundSync
 import coredevices.ExperimentalDevices
@@ -22,15 +21,12 @@ import coredevices.pebble.account.PermissionSettingsSync
 import coredevices.pebble.health.PlatformHealthSync
 import coredevices.pebble.services.PebbleAccountProvider
 import coredevices.pebble.weather.WeatherFetcher
-import coredevices.util.CommonBuildKonfig
 import coredevices.util.CoreConfig
 import coredevices.util.CoreConfigHolder
 import coredevices.util.DoneInitialOnboarding
 import coredevices.util.WatchNotifier
 import coredevices.util.emailOrNull
-import coredevices.util.models.CactusSTTMode
 import coredevices.util.sync.SyncManager
-import coredevices.util.transcription.CactusModelPathProvider
 import dev.gitlive.firebase.Firebase
 import dev.gitlive.firebase.auth.auth
 import io.rebble.libpebblecommon.connection.AppContext
@@ -46,10 +42,6 @@ import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Instant
 
-internal const val STT_UPDATE_NOTIFIED_VERSION_KEY = "stt_update_notified_version"
-internal const val STT_MODE_BEFORE_UPDATE_KEY = "stt_mode_before_update"
-internal val STT_UPDATE_NOTIFICATION_ID = "stt_update_notif".hashCode()
-internal const val STT_UPDATE_WATCH_KEY = "stt_update_notif"
 
 class CommonAppDelegate(
     private val watchNotifier: WatchNotifier,
@@ -77,69 +69,6 @@ class CommonAppDelegate(
 ) : CoreBackgroundSync {
     private val logger = Logger.withTag("CommonAppDelegate")
     private val syncInProgress = MutableStateFlow(false)
-
-    private fun initCactus() {
-        val modelProvider = try {
-            org.koin.mp.KoinPlatform.getKoin().get<CactusModelPathProvider>()
-        } catch (e: Exception) {
-            logger.w(e) { "Cactus model provider not available" }
-            return
-        }
-        try {
-            modelProvider.initTelemetry()
-        } catch (e: Exception) {
-            logger.w(e) { "Cactus telemetry init skipped" }
-        }
-        try {
-            val incompatible = modelProvider.getIncompatibleModels()
-            if (incompatible.isNotEmpty()) {
-                logger.d { "Incompatible models found: $incompatible" }
-                val currentMode = coreConfigHolder.config.value.sttConfig.mode
-                if (currentMode != CactusSTTMode.RemoteOnly && !settings.hasKey(STT_MODE_BEFORE_UPDATE_KEY)) {
-                    settings.putInt(STT_MODE_BEFORE_UPDATE_KEY, currentMode.id)
-                }
-                coreConfigHolder.update(
-                    coreConfigHolder.config.value.copy(
-                        sttConfig = coreConfigHolder.config.value.sttConfig.copy(
-                            mode = coreConfigHolder.config.value.sttConfig.mode
-                                .takeUnless { it.usesLocalCactus() } ?: CactusSTTMode.RemoteOnly,
-                            modelName = null,
-                        )
-                    )
-                )
-                incompatible.filter { it != CommonBuildKonfig.CACTUS_STT_MODEL }.forEach {
-                    try {
-                        modelProvider.deleteModel(it)
-                    } catch (e: Exception) {
-                        logger.w(e) { "Failed to delete incompatible model $it" }
-                    }
-                }
-                val sttVersion = "${CommonBuildKonfig.CACTUS_STT_WEIGHTS_VERSION}:${CommonBuildKonfig.CACTUS_STT_ENG_WEIGHTS_VERSION}"
-                if (settings.getStringOrNull(STT_UPDATE_NOTIFIED_VERSION_KEY) != sttVersion) {
-                    settings.putString(STT_UPDATE_NOTIFIED_VERSION_KEY, sttVersion)
-                    val title = "Offline voice recognition"
-                    val body = "We've improved offline voice recognition. Open the app to update the model."
-                    NotifierManager.getLocalNotifier().notify(STT_UPDATE_NOTIFICATION_ID, title, body)
-                    watchNotifier.send(STT_UPDATE_WATCH_KEY, title, body)
-                }
-            } else if (settings.hasKey(STT_MODE_BEFORE_UPDATE_KEY)) {
-                val saved = CactusSTTMode.fromId(settings.getInt(STT_MODE_BEFORE_UPDATE_KEY, CactusSTTMode.RemoteOnly.id))
-                settings.remove(STT_MODE_BEFORE_UPDATE_KEY)
-                if (coreConfigHolder.config.value.sttConfig.mode == CactusSTTMode.RemoteOnly) {
-                    coreConfigHolder.update(
-                        coreConfigHolder.config.value.copy(
-                            sttConfig = coreConfigHolder.config.value.sttConfig.copy(
-                                mode = saved,
-                                modelName = CommonBuildKonfig.CACTUS_STT_MODEL,
-                            )
-                        )
-                    )
-                }
-            }
-        } catch (e: Exception) {
-            logger.w(e) { "Cactus incompatible model check skipped" }
-        }
-    }
 
     private fun oneTimeSetLockerOrderMode() {
         GlobalScope.launch {
@@ -173,7 +102,6 @@ class CommonAppDelegate(
                 analyticsBackend.addGlobalProperty(PROP_FIREBASE_UID, user?.uid)
             }
         }
-        initCactus()
         pushMessaging.init()
         bugReports.init()
         GlobalScope.launch(Dispatchers.Default) {

@@ -149,6 +149,7 @@ fun WatchappSettingsScreen(
     /** What is being configured: a watchapp, a plugin, or a pbw that ships both. */
     uuid: String,
     title: String,
+    singleTitle: Boolean = false,
 ) {
     val libPebble = koinInject<LibPebble>()
     // Opened from outside the locker (a plugin picked as an Index destination), nothing is cached.
@@ -356,7 +357,7 @@ fun WatchappSettingsScreen(
             topBar = {
                 TopAppBar(
                     title = {
-                        Column {
+                        if (singleTitle) Text(title) else Column {
                             Text("App Settings")
                             Text("Configuring $title", style = MaterialTheme.typography.labelMedium)
                         }

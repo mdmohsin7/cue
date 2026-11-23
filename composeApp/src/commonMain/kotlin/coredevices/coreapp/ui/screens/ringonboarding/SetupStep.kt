@@ -57,7 +57,6 @@ import androidx.compose.ui.text.intl.Locale
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.cactus.isCactusSupported
 import com.russhwolf.settings.Settings
 import coredevices.pebble.ui.ModelDownloadPromptDialog
 import coredevices.pebble.ui.PermissionsIntroContent
@@ -186,7 +185,6 @@ internal fun SetupStep(
             )
         }
     }
-    val cactusSupported = remember { isCactusSupported() }
     val platformSpeechRecognizer: PlatformSpeechRecognizer = koinInject()
     val platformSttAvailable by produceState(false) {
         value = withContext(Dispatchers.Default) { platformSpeechRecognizer.isAvailable() }
@@ -254,7 +252,7 @@ internal fun SetupStep(
         preferences.setPlatformSttDefaulted()
         when {
             mode == CactusSTTMode.PlatformOnly -> selectPlatformStt()
-            mode != CactusSTTMode.RemoteOnly && !cactusSupported -> {
+            mode != CactusSTTMode.RemoteOnly -> {
                 snackbarDisplay.showSnackbar("This device doesn't support local speech recognition")
             }
             mode != CactusSTTMode.LocalOnly && coreUser == null -> {

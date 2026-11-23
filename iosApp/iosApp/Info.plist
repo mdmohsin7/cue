@@ -66,6 +66,8 @@
 	<string>$(PRODUCT_NAME)</string>
 	<key>CFBundlePackageType</key>
 	<string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -101,6 +103,8 @@
 			</array>
 		</dict>
 	</array>
+	<key>CFBundleVersion</key>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>FirebaseAppDelegateProxyEnabled</key>
 	<false/>
 	<key>GIDClientID</key>
@@ -125,23 +129,29 @@
 		<string>607B5C9B-3700-4E94-F44A-2DF900BCB0C3</string>
 		<string>0000FCC9-0000-1000-8000-00805F9B34FB</string>
 	</array>
+	<key>NSAlarmKitUsageDescription</key>
+	<string>$(PRODUCT_NAME) schedules the timers and alarms you ask your Index to set.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
-	<key>NSHealthShareUsageDescription</key>
-	<string>$(PRODUCT_NAME) writes health data recorded by your Pebble watch, such as steps and sleep.</string>
-	<key>NSHealthUpdateUsageDescription</key>
-	<string>$(PRODUCT_NAME) writes health data recorded by your Pebble watch, such as steps and sleep.</string>
-	<key>NSAlarmKitUsageDescription</key>
-	<string>$(PRODUCT_NAME) schedules the timers and alarms you ask your Index to set.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>This app needs bluetooth access to connect to your Pebble Watch.</string>
+	<string>Jotring uses Bluetooth to pair with your Index 01 and receive your recordings.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>$(PRODUCT_NAME) needs access to your calendar to display events on the timeline on your Pebble watch, and respond to invites from your watch.</string>
 	<key>NSCalendarsUsageDescription</key>
 	<string>$(PRODUCT_NAME) needs access to your calendar to display events on the timeline on your Pebble watch.</string>
+	<key>NSHealthShareUsageDescription</key>
+	<string>$(PRODUCT_NAME) writes health data recorded by your Pebble watch, such as steps and sleep.</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>$(PRODUCT_NAME) writes health data recorded by your Pebble watch, such as steps and sleep.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Scan the one-time pairing code displayed by Jotring on your Mac.</string>
+	<key>NSBonjourServices</key>
+	<array><string>_indexvoice._tcp</string></array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Find your paired Mac to sync your notebook and send ring dictation.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>This app uses your location to facilitate weather and other location-based services on your companion device.</string>
 	<key>NSLocationUsageDescription</key>
@@ -157,7 +167,7 @@
 	<key>NSRemindersUsageDescription</key>
 	<string>$(PRODUCT_NAME) needs access to your reminders to create reminders from your Index.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>This app transcribes your speech to create voice notes and chat with AI.</string>
+	<string>Jotring uses on-device speech recognition to turn ring recordings into dictation.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

@@ -64,7 +64,10 @@ actual val platformRingModule = module {
             useScanReceiver = prefs.usePendingIntentScan.value,
             scanByPairedAddress = prefs.scanByPairedAddress.value,
             updateJsonProvider = { it?.let { ringOTA.getLatestFirmware(it) } }
-        )
+        ).also { manager ->
+            coredevices.jotring.ForegroundRingSync.install(manager)
+            coredevices.jotring.RingTransferPriority(get<Context>().applicationContext).install(manager)
+        }
     }
     single {
         RingOta(get(), get(), get())

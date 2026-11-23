@@ -1,5 +1,3 @@
-// The KMP Android library plugin has no NDK support, so the CMake build and the prebuilt
-// libcactus_engine.so live in this plain Android library, consumed by :cactus.
 plugins {
     alias(libs.plugins.android.library)
 }
@@ -7,6 +5,8 @@ plugins {
 android {
     namespace = "com.cactus.nativelib"
     compileSdk = libs.versions.android.compileSdk.get().toInt()
+
+    sourceSets["main"].assets.srcDir("whistle/model")
 
     defaultConfig {
         minSdk = libs.versions.android.minSdk.get().toInt()

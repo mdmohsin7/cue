@@ -1,5 +1,10 @@
 cmake_minimum_required(VERSION 3.18.1)
-project(cactus_cpu LANGUAGES C)
-add_library(cactus_cpu SHARED cactus_cpu.c)
-# Support Android devices with 16KB memory pages
-target_link_options(cactus_cpu PRIVATE "-Wl,-z,max-page-size=16384")
+project(jotring_whistle LANGUAGES CXX)
+
+set(whistle_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../../whistle")
+add_library(whistle_engine STATIC IMPORTED)
+set_target_properties(whistle_engine PROPERTIES IMPORTED_LOCATION "${whistle_dir}/android-arm64/libcactus.a")
+add_library(jotring_whistle SHARED whistle.cpp)
+target_include_directories(jotring_whistle PRIVATE "${whistle_dir}")
+target_link_libraries(jotring_whistle PRIVATE whistle_engine android log m dl)
+target_link_options(jotring_whistle PRIVATE "-Wl,--exclude-libs,ALL" "-Wl,-z,max-page-size=16384")

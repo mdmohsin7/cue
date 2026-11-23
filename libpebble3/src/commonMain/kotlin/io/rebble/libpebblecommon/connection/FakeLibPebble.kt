@@ -108,6 +108,7 @@ import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
 class FakeLibPebble : LibPebble {
+    override fun initAgentPlugins() {}
     override fun init() {
         // No-op
     }

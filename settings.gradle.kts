@@ -26,7 +26,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "libpebbleroot"
+rootProject.name = "Jotring"
 
 include(":libpebble3")
 include(":blobdbgen")
@@ -40,8 +40,6 @@ include(":util")
 include(":mcp")
 include(":index-ai")
 include(":resampler")
-include(":cactus")
 include(":cactus-native")
 include(":libindex")
 include(":experimental")
-include(":krisp-stubs")

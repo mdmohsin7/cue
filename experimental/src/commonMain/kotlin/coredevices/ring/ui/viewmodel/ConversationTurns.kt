@@ -5,7 +5,6 @@ import coredevices.indexai.data.entity.MessageRole
 import coredevices.indexai.data.entity.RecordingEntryEntity
 import coredevices.mcp.client.LazyLoadingMcpSession
 import coredevices.mcp.data.SemanticResult
-import coredevices.ring.agent.IndexAgentCactus
 import coredevices.ring.agent.confirmation.confirmationRequest
 import coredevices.ring.agent.builtin_servlets.plugins.ReadSourceTool
 
@@ -127,7 +126,7 @@ fun conversationTurns(
                 }
             }
             MessageRole.assistant -> {
-                if (doc.language_model_used?.startsWith(IndexAgentCactus.LANGUAGE_MODEL_PREFIX) == true) offline = true
+                if (doc.language_model_used?.startsWith("cactus-") == true) offline = true
                 doc.content?.trim()?.takeIf { it.isNotBlank() }?.let { parts += AssistantPart.Reply(it) }
                 for (call in doc.tool_calls.orEmpty()) {
                     val action = actionsByCall[call.id]

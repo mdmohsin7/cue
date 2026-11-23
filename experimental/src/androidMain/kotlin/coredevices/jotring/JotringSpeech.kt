@@ -1,0 +1,142 @@
+package coredevices.jotring
+
+import android.content.Context
+import coredevices.ring.service.recordings.NOTEBOOK_SPEECH_CACHE
+import coredevices.ring.service.recordings.notebookSpeechWav
+import kotlinx.io.files.Path
+import androidx.work.*
+import java.io.File
+import kotlinx.coroutines.*
+
+internal fun recordings(ctx: Context) = File(ctx.noBackupFilesDir, "JotringAudio")
+internal fun recordingFile(ctx: Context, id: String) = File(recordings(ctx), "$id.wav")
+
+internal suspend fun speechFile(ctx: Context, id: String): File {
+    val wav = notebookSpeechWav(Path(recordingFile(ctx, id).absolutePath), Path(ctx.cacheDir.absolutePath))
+    return File(wav.toString())
+}
+
+class JotringSpeech(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
+    companion object {
+        private val recovery = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+        // Register the entry, attachment and pending job together, including on upgrade.
+        @Synchronized private fun register(ctx: Context, id: String, pressed: Long) {
+            val prefs = ctx.book()
+            val file = recordingFile(ctx, id)
+            if (prefs.getBoolean("removed.$id", false)) {
+                file.delete()
+                return
+            }
+            if (prefs.contains("clip.$id")) return
+            if (!file.isFile) return
+            val entry = Entry.load(ctx, id)
+            val time = pressed.takeIf { it > 0 } ?: file.lastModified()
+            val edit = prefs.edit()
+            if (entry == null) edit.putString("note.$id", Entry(id = id, time = time).json())
+            val ready = entry?.text?.isNotBlank() == true
+            edit.putString("clip.$id", if (ready) "ready" else "pending")
+            if (!ready) edit.putLong("audio.$id", pressed)
+            check(edit.commit())
+        }
+
+        fun enqueue(ctx: Context, id: String, pressed: Long) {
+            register(ctx, id, pressed)
+            if (ctx.book().contains("audio.$id")) schedule(ctx, id)
+        }
+
+        fun resume(ctx: Context, providerChanged: Boolean = false) {
+            recovery.launch {
+                val prefs = ctx.book()
+                recordings(ctx).listFiles()?.filter { it.extension == "wav" }?.forEach { file ->
+                    val id = file.nameWithoutExtension
+                    register(ctx, id, prefs.getLong("audio.$id", 0))
+                }
+                prefs.all.keys.filter { it.startsWith("audio.") }.forEach { schedule(ctx, it.removePrefix("audio."), providerChanged) }
+            }
+        }
+
+        @Synchronized internal fun delete(ctx: Context, id: String) {
+            val file = recordingFile(ctx, id)
+            check(!file.exists() || file.delete())
+            File(File(ctx.cacheDir, "JotringTranscriptionV1"), file.name).delete()
+            File(File(ctx.cacheDir, "JotringSpeechV2"), file.name).delete()
+            File(File(ctx.cacheDir, NOTEBOOK_SPEECH_CACHE), file.name).delete()
+            File(File(ctx.cacheDir, "JotringSpeechV1"), file.name).delete()
+            val prefs = ctx.book()
+            val edit = prefs.edit().remove("note.$id").remove("audio.$id").remove("clip.$id").remove("agent.$id")
+            if (prefs.contains("clip.$id")) edit.putBoolean("removed.$id", true)
+            check(edit.commit())
+            WorkManager.getInstance(ctx).cancelUniqueWork("jotring.upload.$id")
+        }
+
+        private fun schedule(ctx: Context, id: String, replace: Boolean = false) {
+            val builder = OneTimeWorkRequestBuilder<JotringSpeech>().setInputData(workDataOf("id" to id))
+            if (SpeechProvider.selected(ctx) != SpeechProvider.OnDevice) {
+                builder.setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            }
+            WorkManager.getInstance(ctx).enqueueUniqueWork("jotring.upload.$id", if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP, builder.build())
+        }
+
+        @Synchronized private fun transcribed(ctx: Context, id: String, words: String): Entry? {
+            val current = Entry.load(ctx, id) ?: return null
+            val edit = ctx.book().edit()
+            if (words.isBlank()) {
+                check(edit.putString("clip.$id", "silent").remove("audio.$id").commit())
+                return null
+            }
+            val entry = current.copy(text = current.text.ifBlank { words })
+            check(edit.putString("note.$id", entry.json()).putString("clip.$id", "ready").commit())
+            return entry.copy(text = words)
+        }
+
+        @Synchronized private fun issue(ctx: Context, id: String, message: String) {
+            if (ctx.book().contains("audio.$id")) ctx.book().edit().putString("clip.$id", "failed").putString("speech.issue", message).apply()
+        }
+    }
+
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        val ctx = applicationContext
+        val id = inputData.getString("id") ?: return@withContext Result.failure()
+        val prefs = ctx.book()
+        if (!prefs.contains("audio.$id")) return@withContext Result.success()
+        val pressed = prefs.getLong("audio.$id", 0)
+        register(ctx, id, pressed)
+        var entry = Entry.load(ctx, id) ?: return@withContext Result.failure()
+        if (prefs.getString("clip.$id", null) != "ready") {
+            val provider = SpeechProvider.selected(ctx)
+            if (!provider.configured(ctx)) return@withContext Result.success()
+            if (!recordingFile(ctx, id).isFile) return@withContext Result.failure()
+            val file = try {
+                speechFile(ctx, id)
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) {
+                issue(ctx, id, "Couldn’t prepare this recording for transcription.")
+                return@withContext Result.retry()
+            }
+            CaptureState.transcribing(id, true)
+            try {
+                if (SpeechProvider.selected(ctx) != provider) return@withContext Result.retry()
+                val words = provider.transcribe(ctx, file)
+                ensureActive()
+                if (SpeechProvider.selected(ctx) != provider) return@withContext Result.retry()
+                entry = transcribed(ctx, id, words) ?: return@withContext Result.success()
+            } catch (failure: SpeechProvider.HttpFailure) {
+                issue(ctx, id, failure.message.orEmpty())
+                return@withContext if (failure.code == 429 || failure.code >= 500) Result.retry() else Result.failure()
+            } catch (_: kotlinx.serialization.SerializationException) {
+                issue(ctx, id, "${provider.label} returned an unreadable response.")
+                return@withContext Result.retry()
+            } catch (_: java.io.IOException) {
+                issue(ctx, id, "Couldn’t finish transcription. Your recording is saved.")
+                return@withContext Result.retry()
+            } finally { CaptureState.transcribing(id, false) }
+        }
+        if (!prefs.contains("audio.$id")) return@withContext Result.success()
+        val target = prefs.getString("agent.$id", null)
+        if (target != null) jotringAgent.send(id, entry.text, target)
+        else if (!MacLink.route(ctx, entry, pressed)) return@withContext Result.retry()
+        check(prefs.edit().remove("audio.$id").remove("speech.issue").commit())
+        Result.success()
+    }
+}

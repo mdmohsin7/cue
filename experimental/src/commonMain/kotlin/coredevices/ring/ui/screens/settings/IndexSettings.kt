@@ -86,7 +86,6 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.ui.tooling.preview.Preview
 import androidx.compose.runtime.produceState
-import com.cactus.isCactusSupported
 import coredevices.ring.ui.viewmodel.DiagnosticsState
 import coredevices.util.CoreConfigHolder
 import coredevices.util.models.ModelManager
@@ -173,7 +172,6 @@ fun IndexSettings(coreNav: CoreNav) {
     val speechPermissionRequester = koinInject<PermissionRequester>()
     val speechUiContext = rememberUiContext()
     val speechScope = rememberCoroutineScope()
-    val onDeviceSpeechSupported = remember { isCactusSupported() }
     val modelDownloadStatus by modelManager.modelDownloadStatus.collectAsState()
     val selectedSttModel = coreConfig.sttConfig.modelName
     val hasOfflineSpeechModels by produceState(false, modelDownloadStatus, selectedSttModel) {
@@ -376,7 +374,7 @@ fun IndexSettings(coreNav: CoreNav) {
                     mode = coreConfig.sttConfig.mode,
                     spokenLanguage = coreConfig.sttConfig.spokenLanguage,
                     selectedModel = selectedSttModel,
-                    onDeviceSupported = onDeviceSpeechSupported,
+                    onDeviceSupported = false,
                     platformSttAvailable = platformSttAvailable,
                     hasOfflineModels = hasOfflineSpeechModels,
                     signedIn = accountUsername != null,

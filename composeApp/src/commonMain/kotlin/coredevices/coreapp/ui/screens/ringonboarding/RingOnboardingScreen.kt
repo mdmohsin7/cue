@@ -60,6 +60,7 @@ import coredevices.pebble.ui.setHasSeenRingOnboarding
 import coredevices.ring.database.Preferences
 import coredevices.ring.ui.viewmodel.RingButtonViewModel
 import coredevices.util.Platform
+import coredevices.ring.service.recordings.button.indexDictationEnabled
 import coredevices.util.emailOrNull
 import coredevices.util.isAndroid
 import dev.gitlive.firebase.Firebase
@@ -127,7 +128,7 @@ fun RingOnboardingScreen(
                             initialPage = faqInitialPage,
                             onLeaveBackwards = { step = 0 },
                             // Skip the sign-in step when the user is already signed in.
-                            onContinue = { step = if (userEmail != null) 3 else 2 },
+                            onContinue = { step = if (userEmail != null || indexDictationEnabled()) 3 else 2 },
                             onExit = exit,
                             coreNav = coreNav,
                         )

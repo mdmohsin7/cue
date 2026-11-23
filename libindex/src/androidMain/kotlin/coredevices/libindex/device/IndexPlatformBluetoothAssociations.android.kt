@@ -77,9 +77,9 @@ actual class IndexPlatformBluetoothAssociations(
     }
 
     @SuppressLint("MissingPermission")
-    fun updateAssociations() {
+    fun updateAssociations(): List<IndexAssociation>? {
         // Keep the last good list rather than reverting to null if it becomes unreadable.
-        _associations.value = getAssociations() ?: return
+        return getAssociations()?.also { _associations.value = it }
     }
 
     private val NOTIFICATION_CHANNEL_ID = "index_warnings"

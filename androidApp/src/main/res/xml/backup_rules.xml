@@ -10,6 +10,7 @@
   Firebase app id in google-services.json ever changes.
 -->
 <full-backup-content>
+    <exclude domain="sharedpref" path="jotring.credentials.xml" />
     <exclude
         domain="sharedpref"
         path="com.google.firebase.auth.api.crypto.W0RFRkFVTFRd+MTo0NjA5Nzc4Mzg5NTY6YW5kcm9pZDpjNjJlZDRhMTVjMDc4MWU2MzAzMTQ5.xml" />

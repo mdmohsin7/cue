@@ -2,7 +2,6 @@ package coredevices.ring.ui.viewmodel
 
 import PlatformUiContext
 import com.russhwolf.settings.MapSettings
-import coredevices.libindex.di.LibIndexCoroutineScope
 import coredevices.ring.agent.integrations.AgentIntegration
 import coredevices.ring.agent.integrations.DelegatedIntegrationItems
 import coredevices.ring.agent.integrations.ItemSource
@@ -27,7 +26,6 @@ import coredevices.ring.service.button.GestureDestination
 import coredevices.ring.service.button.GestureRoutingPreferences
 import coredevices.ring.service.button.RingGesture
 import coredevices.util.Platform
-import coredevices.util.transcription.CactusModelPathProvider
 import io.rebble.libpebblecommon.plugin.ActionDeclaration
 import io.rebble.libpebblecommon.plugin.PluginMetadata
 import io.rebble.libpebblecommon.plugin.SourceDeclaration
@@ -61,32 +59,6 @@ class RingButtonViewModelTest {
 
         assertEquals(GestureDestination.WebSearch, fixture.routing.destinationFor(RingGesture.Hold))
         assertEquals(GestureDestination.WebSearch, fixture.viewModel.gestureRoutes.value[RingGesture.Hold])
-    }
-
-    @Test
-    fun agentDestinationsTriggerLmModelExtractionOnTheAppScope() = runTest {
-        for (destination in listOf(GestureDestination.LocalAgent, GestureDestination.IndexAgent)) {
-            val fixture = Fixture(this)
-
-            fixture.viewModel.setGestureRoute(RingGesture.Hold, destination)
-            assertEquals(0, fixture.cactus.lmModelPathCalls, "$destination resolved the model synchronously")
-            advanceUntilIdle()
-
-            assertEquals(1, fixture.cactus.lmModelPathCalls, "$destination did not extract the LM model")
-        }
-    }
-
-    @Test
-    fun otherDestinationsDoNotTouchTheLmModel() = runTest {
-        val fixture = Fixture(this)
-
-        fixture.viewModel.setGestureRoute(RingGesture.Hold, GestureDestination.WebSearch)
-        fixture.viewModel.setGestureRoute(RingGesture.Hold, GestureDestination.WebhookOnly)
-        fixture.viewModel.setGestureRoute(RingGesture.Hold, GestureDestination.Nothing)
-        fixture.viewModel.setGestureRoute(RingGesture.Click, GestureDestination.PlayPause)
-        advanceUntilIdle()
-
-        assertEquals(0, fixture.cactus.lmModelPathCalls)
     }
 
     @Test
@@ -145,7 +117,6 @@ class RingButtonViewModelTest {
         advanceUntilIdle()
 
         assertEquals(GestureDestination.AgentPlugin("plugin:claude"), fixture.routing.destinationFor(RingGesture.Hold))
-        assertEquals(0, fixture.cactus.lmModelPathCalls)
     }
 
     private fun withMain(block: suspend TestScope.() -> Unit) {
@@ -211,13 +182,10 @@ class RingButtonViewModelTest {
     ) {
         val routing = GestureRoutingPreferences(MapSettings(), PreferencesImpl(MapSettings()))
         val webhooks = IndexWebhookPreferences(MapSettings())
-        val cactus = FakeCactusModelPathProvider()
         val store = FakePluginStore(storePlugins)
         val viewModel = RingButtonViewModel(
             routing,
             webhooks,
-            cactus,
-            LibIndexCoroutineScope(StandardTestDispatcher(scope.testScheduler)),
             FakePlatform(platformName),
             DestinationCatalog(
                 providers = IntegrationProviderRepository(
@@ -277,21 +245,4 @@ class RingButtonViewModelTest {
         override suspend fun runWithBgTask(name: String, task: suspend () -> Unit) = task()
     }
 
-    private class FakeCactusModelPathProvider : CactusModelPathProvider {
-        var lmModelPathCalls = 0
-
-        override suspend fun getSTTModelPath(modelName: String, version: String): String = error("unused")
-
-        override suspend fun getLMModelPath(): String {
-            lmModelPathCalls++
-            return "lm"
-        }
-
-        override fun isModelDownloaded(modelName: String): Boolean = false
-        override fun getDownloadedModels(): List<String> = emptyList()
-        override fun getIncompatibleModels(): List<String> = emptyList()
-        override fun deleteModel(modelName: String) = Unit
-        override fun getModelSizeBytes(modelName: String): Long = 0L
-        override fun initTelemetry() = Unit
-    }
 }

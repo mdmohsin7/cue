@@ -1,74 +1,16 @@
 import SwiftUI
 import UIKit
 import ComposeApp
-import Mixpanel
 import FirebaseCore
-import FirebaseAuth
 
 class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey : Any]? = nil) -> Bool {
         UIImagePickerController.hideCameraSource()
-        // Super properties passed at init so the SDK's first automatic events carry them.
-        let destinations: Properties = ["analytics_destinations": "mixpanel,collector"]
-        let token = "2c9c89f4bc233ba9317f82abe488511a"
-        // Mixpanel first: the $ae_updated version marker is shared, only the first instance reports upgrades.
-        let mixpanel = Mixpanel.initialize(token: token, trackAutomaticEvents: true, superProperties: destinations)
-        // Second SDK instance sending the same events to our collector (BigQuery).
-        // iOS keeps opt-out per instance: start the collector opted out if the user opted out of Mixpanel.
-        let collector = Mixpanel.initialize(token: token, trackAutomaticEvents: true, instanceName: "collector", optOutTrackingByDefault: mixpanel.hasOptedOutTracking(), superProperties: destinations, serverURL: "https://events.cluster.repebble.com")
-        Mixpanel.setMainInstance(name: token) // initialize() makes the last instance main
-        let instances = [mixpanel, collector]
-        // Kept here rather than read back from the SDK: reset() and opt-out drop super properties.
-        var firebaseUid: String? = nil
-        let identityLock = NSLock()
-        func baseProperties() -> Properties {
-            var properties = destinations
-            properties["firebase_uid"] = firebaseUid
-            return properties
-        }
         AlarmKitBridge.register()
-        let res = IOSDelegate.shared.didFinishLaunching(application: application, logAnalyticsEvent: { (name: String, params: [String: Any]?) -> Void in
-            for instance in instances {
-                if let params = params as? Properties {
-                    instance.track(event: name, properties: params)
-                } else {
-                    instance.track(event: name)
-                }
-            }
-        }, addGlobalAnalyticsProperty: { (name: String, value: MixpanelType?) -> Void in
-            identityLock.lock()
-            defer { identityLock.unlock() }
-            if name == "firebase_uid" {
-                firebaseUid = value as? String
-            }
-            for instance in instances {
-                if (name == "email") {
-                    if let value = value as? String {
-                        instance.identify(distinctId: value)
-                    } else {
-                        instance.reset()
-                        instance.registerSuperProperties(baseProperties())
-                    }
-                } else {
-                    if let value = value {
-                        instance.registerSuperProperties([name: value])
-                    } else {
-                        instance.unregisterSuperProperty(name)
-                    }
-                }
-            }
-        }, setAnalyticsEnabled: { (enabled: KotlinBoolean) -> Void in
-            identityLock.lock()
-            defer { identityLock.unlock() }
-            for instance in instances {
-                if (enabled.boolValue) {
-                    instance.optInTracking(properties: baseProperties())
-                    instance.registerSuperProperties(baseProperties()) // opt-out cleared it
-                } else {
-                    instance.optOutTracking()
-                }
-            }
-        })
+        let res = IOSDelegate.shared.didFinishLaunching(application: application,
+            logAnalyticsEvent: { _, _ in }, addGlobalAnalyticsProperty: { _, _ in },
+            setAnalyticsEnabled: { _ in })
+        RingHold.shared.start()
         SpeechAnalyzerBridge.register()
         UNUserNotificationCenter.current().delegate = self
         // Attaches a QEMU emulator watch for automated testing:
@@ -79,16 +21,6 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
             IOSDelegate.shared.addQemuWatch(address: qemuAddress)
         }
         return res
-    }
-    
-    func application(_ app: UIApplication,
-                     open url: URL,
-                     options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
-        if !Auth.auth().canHandle(url) {
-            return IOSDelegate.shared.handleOpenUrl(url: url)
-        } else {
-            return true
-        }
     }
     
     func applicationWillTerminate(_ application: UIApplication) {
@@ -132,6 +64,12 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
+        let identifier = response.notification.request.identifier
+        if identifier.hasPrefix(NotebookAlerts.prefix) {
+            DispatchQueue.main.async { Notebook.shared.openedReminder = String(identifier.dropFirst(NotebookAlerts.prefix.count)) }
+            completionHandler()
+            return
+        }
         IOSDelegate.shared.userNotificationCenterDidReceiveResponse(response: response, completionHandler: completionHandler)
     }
     

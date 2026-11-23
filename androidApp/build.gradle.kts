@@ -19,16 +19,7 @@ val localReleaseBuild = properties["LOCAL_RELEASE_BUILD"]?.toString()?.toBoolean
 val gitVersionName = providers.exec {
     isIgnoreExitValue = true
     commandLine("git", "describe", "--tags", "--abbrev=0", "HEAD")
-}.standardOutput.asText.map { it.trim().ifEmpty { "unknown" } }
-
-// Tag as an increasing int: 1.9.1.3 -> 10901003. Major must stay below 100, the rest below 1000.
-val gitVersionCode = gitVersionName.map { name ->
-    val parts = name.split('.').map { it.toIntOrNull() ?: -1 }
-    if (parts.size > 4 || parts.first() !in 0..99 || parts.any { it !in 0..999 }) {
-        throw GradleException("Cannot derive versionCode from tag '$name'")
-    }
-    listOf(10_000_000, 100_000, 1_000, 1).zip(parts) { scale, part -> scale * part }.sum()
-}
+}.standardOutput.asText.map { it.trim() }
 
 android {
     namespace = "coredevices.coreapp"
@@ -46,7 +37,8 @@ android {
     }
 
     defaultConfig {
-        applicationId = "coredevices.coreapp"
+        applicationId = providers.gradleProperty("jotringApplicationId").orNull
+            ?: properties.getProperty("jotringApplicationId", "app.jotring.mobile")
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -93,6 +85,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":cactus-native"))
     implementation(project(":composeApp"))
     // Components this module's manifest declares, so lint can resolve them.
     implementation(project(":util"))
@@ -109,7 +102,6 @@ dependencies {
     androidTestImplementation(libs.coroutines)
     androidTestImplementation(libs.kotlin.test)
     androidTestImplementation(libs.firebase.auth)
-    androidTestImplementation(project(":cactus"))
     androidTestImplementation(project(":experimental"))
     androidTestImplementation(project(":libindex"))
     androidTestImplementation(project(":libpebble3"))
@@ -121,9 +113,23 @@ dependencies {
 // configuration cache.
 androidComponents {
     onVariants { variant ->
+        val version = if (variant.buildType == "debug") {
+            gitVersionName.map { it.ifEmpty { "1.0.0" } }
+        } else {
+            gitVersionName
+        }
+        // 1.9.1.3 becomes 10901003. Keep the calculation lazy for the configuration cache.
+        val code = version.map { name ->
+            if (name.isEmpty()) throw GradleException("A release build requires a reachable numeric version tag.")
+            val parts = name.split('.').map { it.toIntOrNull() ?: -1 }
+            if (parts.size > 4 || parts.first() !in 0..99 || parts.any { it !in 0..999 }) {
+                throw GradleException("Cannot derive versionCode from tag '$name'")
+            }
+            listOf(10_000_000, 100_000, 1_000, 1).zip(parts) { scale, part -> scale * part }.sum()
+        }
         variant.outputs.forEach {
-            it.versionCode.set(gitVersionCode)
-            it.versionName.set(gitVersionName)
+            it.versionCode.set(code)
+            it.versionName.set(version)
         }
     }
 }

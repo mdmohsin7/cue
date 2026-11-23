@@ -285,11 +285,9 @@ val watchModule = module {
     singleOf(::RebbleAsrTranscription)
     single {
         STTRouter(
-            cactus = get(),
+            hybrid = get(),
             rebble = get(),
-            cactusService = get(),
             coreConfigFlow = get(),
-            audioFrameDecoder = get(),
         )
     } bind TranscriptionProvider::class
 

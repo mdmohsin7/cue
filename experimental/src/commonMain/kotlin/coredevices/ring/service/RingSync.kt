@@ -151,6 +151,13 @@ sealed interface RingEvent {
     ) : RingEvent
 }
 
+data class RingButtonRelease(
+    val ringId: String,
+    val time: Instant,
+    val collectionStart: Int? = null,
+    val collectionEnd: Int? = null,
+)
+
 class RingSync(
     private val prefs: Preferences,
     private val recordingStorage: RecordingStorage,
@@ -194,6 +201,10 @@ class RingSync(
 
     private val _ringEvents = MutableSharedFlow<RingEvent>(replay = 1, extraBufferCapacity = 50, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val ringEvents = _ringEvents.asSharedFlow()
+    private val _buttonReleases = MutableSharedFlow<RingButtonRelease>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val buttonReleases = _buttonReleases.asSharedFlow()
+    private val _ongoingAudio = MutableSharedFlow<Pair<String, Instant>>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val ongoingAudio = _ongoingAudio.asSharedFlow()
 
     val batteryVoltage = MutableSharedFlow<Pair<String, UShort?>>(replay = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
@@ -417,6 +428,16 @@ class RingSync(
                                                     }
 
                                                     is TransferStatus.TransferTypeDetermined -> {
+                                                        // Unfinished audio signals transfer activity. Its arrival time
+                                                        // does not establish whether the button is still down.
+                                                        if (transferStatus.isAudio && !transferStatus.final &&
+                                                            transferStatus.buttonSequence.isNullOrBlank()) {
+                                                            _ongoingAudio.tryEmit(transferStatus.satellite.id to t)
+                                                        }
+                                                        transferStatus.buttonReleaseTimestamp?.let {
+                                                            _buttonReleases.tryEmit(RingButtonRelease(transferStatus.satellite.id, it,
+                                                                transferStatus.collectionStartIndex, transferStatus.collectionIndex))
+                                                        }
                                                         trace.markEvent("transfer_type_determined",
                                                             TraceEventData.TransferTypeDetermined(
                                                                 satellite = satelliteSerial,
@@ -662,6 +683,9 @@ class RingSync(
                                                     }
 
                                                     is TransferStatus.TransferComplete -> {
+                                                        transferStatus.buttonReleaseTimestamp?.let {
+                                                            _buttonReleases.tryEmit(RingButtonRelease(transferStatus.satellite.id, it))
+                                                        }
                                                         _lastSyncedAt.value = Clock.System.now()
                                                         val range = transferRange
                                                         trace.markEvent("transfer_completed",

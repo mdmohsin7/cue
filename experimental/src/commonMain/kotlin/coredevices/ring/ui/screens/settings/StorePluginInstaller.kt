@@ -24,7 +24,7 @@ import kotlin.uuid.Uuid
  * the plugin's settings page once it is in the locker, as connecting an installed plugin would.
  * Hosts must render [Dialogs] or the review never shows.
  */
-internal class StorePluginInstaller(
+class StorePluginInstaller(
     private val scope: CoroutineScope,
     private val reviewInstall: suspend (StorePlugin) -> InstallReview?,
     private val installPlugin: suspend (StorePlugin, granted: Map<String, Boolean?>) -> Boolean,
@@ -51,12 +51,14 @@ internal class StorePluginInstaller(
     }
 
     @Composable
-    fun Dialogs() {
+    fun Dialogs(content: (@Composable (StorePlugin, InstallReview, (Map<String, Boolean?>?) -> Unit) -> Unit)? = null) {
         review?.let { (plugin, pending) ->
-            koinInject<PluginStore>().ReviewInstallDialog(pending) { granted ->
+            val answer: (Map<String, Boolean?>?) -> Unit = { granted ->
                 review = null
                 if (granted != null) installGranted(plugin, granted)
             }
+            if (content == null) koinInject<PluginStore>().ReviewInstallDialog(pending, answer)
+            else content(plugin, pending, answer)
         }
         failed?.let { plugin ->
             M3Dialog(
@@ -76,7 +78,7 @@ internal class StorePluginInstaller(
 }
 
 @Composable
-internal fun rememberStorePluginInstaller(
+fun rememberStorePluginInstaller(
     reviewInstall: suspend (StorePlugin) -> InstallReview?,
     installPlugin: suspend (StorePlugin, granted: Map<String, Boolean?>) -> Boolean,
     onConfigurePlugin: (uuid: Uuid, title: String) -> Unit,

@@ -15,4 +15,5 @@
     <cache-path
         name="bugreports"
         path="bugreports/" />
+    <cache-path name="pairing" path="jotring-pair/" />
 </paths>

@@ -1,210 +1,90 @@
-# Pebble Mobile app
+# Jotring
 
-Welcome to the official source code for the Pebble mobile app. Download the app from the [iOS Appstore](https://apps.apple.com/us/app/pebble-core/id6743771967) or [Google Play](https://play.google.com/store/apps/details?id=coredevices.coreapp&hl=en_US). The app is entirely open source. 
+Hold the button on your Pebble Index 01, speak, and release. Jotring saves the recording and transcript in Notebook. With the Jotring keyboard selected, you can dictate into a text field on your phone. Pair the Mac app and the same ring can dictate into the editor you’re using on your Mac.
 
-This app supports ALL Pebble watches, and Pebble Index 01 rings.
+This repository contains all three Jotring apps. Pair the ring with **one phone** over Bluetooth. The phone handles recording transfer and transcription. The Mac receives text from the phone over your local network. Jotring is an independent fork of the [Pebble mobile app](https://github.com/coredevices/mobileapp).
 
-**Note: this is a public copy of our internal repo, where we do active development; it is synced regularly, but this process is manual so it may lag behind.
+## Try it with your ring
 
-# Architecture
+1. Build Jotring for your iPhone or Android phone using the instructions below. If your ring is paired to another phone, sync any recordings you want to keep before pairing again.
+2. On the home screen, tap **Index 01 → Scan for ring**, wake the ring with its button, and select it.
+3. In **Settings → Transcription**, under **On this iPhone**, choose **Apple Speech** on a supported iPhone and allow Speech Recognition, or choose **Cactus Whistle**. On Android, choose **Cactus Whistle** under **On this phone**. The bundled Cactus Whistle model transcribes English on the phone without an API key or model download. You can also select Deepgram or AssemblyAI and supply your own key. The selected cloud provider receives the recording for transcription.
+4. Hold the ring button, say a sentence, and release. Open the new Notebook entry to read the text or play the audio.
 
-**New to Pebble?** A Pebble watch runs its own firmware and its own apps/watchfaces, but has no internet connection of its own. This app is the watch's companion and gateway to the world: it holds a persistent Bluetooth connection (BLE, or Bluetooth Classic on older watches) to relay notifications, sync data (time, weather, calendar, contacts, health), install watchapps, and proxy network requests on the watch's behalf. Much of the app's job is to be a reliable background service that stays connected and answers the watch quickly.
+On iPhone, tap **Try dictation** after your first transcribed note, or open **Settings → Universal dictation** later. Choose **On this iPhone** to try the Jotring keyboard in a real text field, or **On my Mac** to set up the Mac app and dictate into an editor.
 
-The codebase is **Kotlin Multiplatform + Compose Multiplatform**: one shared codebase — including the UI — builds both the Android and iOS apps. Almost everything lives in `commonMain`; platform-specific pieces (BLE stack, notification access, background execution) sit behind `expect`/`actual` interfaces. On iOS, `iosApp` is a thin Swift shell that embeds the shared Kotlin code as a framework via CocoaPods.
+For **Mac dictation**, run Jotring on the Mac and click **+** beside Phones. On the phone, open **Settings → Mac connection → Scan Mac code** and scan the QR code while both devices are on the same local network. On iPhone, **Check connection** shows when the Mac answers. The Mac’s **Notes** view keeps a read-only copy of your iPhone notebook, including changes made while offline. Open Jotring on the iPhone to catch up. Audio stays on the phone.
 
-Watch communication lives in `libpebble3` and follows a few core concepts:
+To insert dictation into another app, enable **Auto-insert text** on the Mac, grant Accessibility access, then click into a text field and dictate.
 
-- **Pebble Protocol** — a binary, endpoint-based message protocol spoken over the Bluetooth connection. Packet definitions live in `libpebble3` under `io/rebble/libpebblecommon/packets/`.
-- **Services & endpoint managers** — both scoped to a single watch connection. Services translate raw protocol messages into typed APIs for the rest of the app; endpoint managers handle the more complex stateful flows on top of them.
-- **BlobDB** — the watch keeps small key-value databases (notifications, timeline pins, installed apps, contacts, …). The phone keeps the canonical copy of each record in a Room database and reconciles with the watch over the protocol (mostly phone → watch, with some watch-originated writebacks). The `blobannotations` + `blobdbgen` modules generate the serialization/sync plumbing via KSP.
-- **PebbleKit JS** — watchapps can include a JavaScript component that runs on the *phone*, inside this app (`js/`), giving watchapps network access and configuration UIs.
+For **webhooks**, add an HTTPS endpoint in **Settings → Webhook**. Click once, then hold the ring to send a transcript, or open a note and choose **Send to webhook**. See the [setup guide](SETUP.md) for the request format and gesture settings.
 
-Module map:
+The ring-to-Mac flow has been tested with an iPhone XR and a Nothing Phone (2). Both phones also transcribed saved ring recordings with Whistle.
 
-| Module | What it is |
-|---|---|
-| `composeApp` | App entry point: Compose UI, navigation, DI wiring (Koin), Firebase |
-| `libpebble3` | Everything needed to talk to a Pebble watch: BLE transport, protocol, services, BlobDB sync. Also usable as a standalone library |
-| `pebble` | Pebble app features shared between platforms, above the library layer |
-| `experimental` | Pebble Index 01 (ring) support: continuous BLE scanning, voice-note recording and ingestion |
-| `index-ai` | The "Index" AI assistant and its data layer (transcription, notes) |
-| `libindex` | Index device plumbing: pairing, transfer, storage |
-| `mcp` | MCP (Model Context Protocol) client/tool integration |
-| `cactus`, `resampler`, `krisp-stubs` | Audio/ML support: on-device LLM inference, audio resampling, and API stubs for the private Krisp noise-cancellation integration |
-| `blobannotations`, `blobdbgen` | KSP annotations + code generator for BlobDB records |
-| `util` | Shared utilities (logging, IO, …) |
+## Build from source
 
-Stack at a glance: Koin (DI), Ktor (HTTP), Room (storage), Kermit (logging), coroutines/Flow throughout.
-
-# Mobile App
-
-The cross-platform Pebble mobile app is located in `composeApp`.
-
-Several features (e.g. bug reporting, google login, memfault, online transcription, github developer connection) will not work without tokens configured in `gradle.properties` (but all core features do work).
+Run the commands from the repository root. The mobile builds use JDK 17 and the Android SDK. Set `JAVA_HOME` to JDK 17 and configure the SDK through `ANDROID_HOME` or a root `local.properties` containing `sdk.dir=/absolute/path/to/your/Android/sdk`. The shared Pebble mobile services initialize Firebase at startup. Both mobile builds run with the supplied placeholder configs. You can pair, record, and dictate without creating a Firebase project.
 
 ### Android
-* Compile on Android with `./gradlew :androidApp:assembleRelease`.
-* You will need a `google-services.json` in `androidApp/src` to compile on Android (an examples with dummy values is provided in `google-services-dummy.json`).
-* You will need a keystore with some keys if you intend to do a release build on Android (unless you use `LOCAL_RELEASE_BUILD=true` in `gradle.properties`).
+
+In Android SDK Manager, install SDK Platform 37, NDK (Side by side) 28.2.13676358, and CMake 3.22.1. An untagged checkout builds a debug APK with version `1.0.0`. For a release build, fetch the repository’s numeric version tags with `git fetch --tags`.
+
+```sh
+cp -n androidApp/src/google-services-dummy.json androidApp/src/google-services.json
+./gradlew :androidApp:assembleDebug
+```
+
+The default Android application ID is `app.jotring.mobile`. To update an existing development install, set `jotringApplicationId` in your ignored `local.properties` and use a local Google services JSON with that package name.
+
+The debug APK is written to `androidApp/build/outputs/apk/debug/androidApp-debug.apk`. To install it on a USB-connected Android phone with debugging enabled, run `./gradlew :androidApp:installDebug`. The bundled Whistle recognizer targets ARM64 phones.
 
 ### iOS
 
-#### Prerequisites
+On a Mac, install Xcode with the iOS platform and CocoaPods in addition to the mobile prerequisites above.
 
-1. **Install Java 17**
+```sh
+cp -n iosApp/iosApp/GoogleService-Info-dummy.plist iosApp/iosApp/GoogleService-Info.plist
+./gradlew podInstall
+open iosApp/iosApp.xcworkspace
+```
 
-   ```bash
-   # Install
-   brew install openjdk@17
-   
-   # Symlink (optional)
-   sudo ln -sfn /opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk /Library/Java/JavaVirtualMachines/openjdk-17.jdk
-   
-   # Verify installation
-   /usr/libexec/java_home -v 17
-   ```
+For device signing, create `iosApp/Configuration/Signing.local.xcconfig` (Git ignores it) and use a bundle ID available to your team:
 
-2. **Install CocoaPods**
+```xcconfig
+JOTRING_TEAM_ID = YOUR_TEAM_ID
+JOTRING_APP_ID = com.example.jotring
+```
 
-   ```bash
-   # Install
-   brew install cocoapods
-   
-   # Symlink (optional)
-   sudo ln -s /opt/homebrew/bin/pod /usr/local/bin/pod
-   ```
+Both targets inherit the signing team. The keyboard appends `.keyboard` to the phone ID. Enable the same App Group, `group.<your-bundle-id>.dictation`, on both targets so the keyboard can receive transcripts. The host also declares HealthKit. Select the **iosApp** scheme and run it on a physical iPhone to pair the ring.
 
-3. **Install Android Studio**
+### macOS
 
-   The Gradle build needs an Android SDK even when only building for iOS
-   (several modules apply the Android Gradle plugin). Install
-   [Android Studio](https://developer.android.com/studio) and let its
-   setup wizard install the SDK at the default location
-   (`~/Library/Android/sdk`).
+Open `apple/Jotring.xcodeproj` in Xcode, select the **Jotring** scheme and **My Mac**, then run. The Mac target requires macOS 13 or later. To build it from Terminal:
 
-   Then create a `local.properties` file in the project root pointing at it:
+```sh
+xcodebuild -project apple/Jotring.xcodeproj -scheme Jotring -configuration Debug -destination 'platform=macOS' build
+```
 
-   ```properties
-   sdk.dir=/Users/<you>/Library/Android/sdk
-   ```
+The default Mac bundle ID is `app.jotring.mac`. An existing development install can keep its identity by setting `JOTRING_MAC_APP_ID` in the same local xcconfig. Pair the Mac with the phone that holds the ring connection.
 
-4. **Install the iOS platform for Xcode**
+## Where the code lives
 
-   Recent Xcode versions ship without the iOS platform (SDK device
-   support and simulator runtime). Without it, any iOS build fails with
-   "iOS X.Y is not installed". Download it with:
+| Component | Source |
+| --- | --- |
+| iPhone app | [SwiftUI notebook, settings, and phone-to-Mac delivery](iosApp/iosApp), [Kotlin ring-service bridge](composeApp/src/iosMain/kotlin/coredevices/coreapp/MainViewController.kt) |
+| Android app | [App and manifest](androidApp), [Notebook, keyboard, and Mac connection](experimental/src/androidMain/kotlin/coredevices/jotring) |
+| Mac app | [Window, menu bar, pairing, and text insertion](apple/Mac) |
+| Apple keyboard and pairing protocol | [Keyboard extension](apple/Keyboard), [shared code](apple/Shared) |
+| Ring and webhooks | [Index device support](libindex), [webhook delivery](experimental/src/commonMain/kotlin/coredevices/jotring) |
+| Offline transcription | [Whistle runtime, model, licenses, and checksums](cactus-native/whistle/README.md) |
 
-   ```bash
-   xcodebuild -downloadPlatform iOS
-   ```
+## Feedback
 
-   (This is the same ~8 GB download as Xcode → Settings → Components.)
+Open an issue in the Jotring repository. Include your device and OS, the transcription provider you selected, and where you expected the text to appear. For changes intended for Pebble upstream, see its [contribution guidelines](https://developer.repebble.com/mobile-app/contributing/).
 
-#### Configuration
+## Attribution and licensing
 
-5. **Configure Entitlements**
-
-   Set `iosApp/iosApp/iosApp.entitlements` to:
-
-   ```xml
-   <?xml version="1.0" encoding="UTF-8"?>
-   <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-   <plist version="1.0">
-      <dict>
-         <key>com.apple.developer.healthkit</key>
-         <true/>
-      </dict>
-   </plist>
-   ```
-
-6. **Install CocoaPods dependencies**
-
-   ```bash
-   ./gradlew podInstall
-   ```
-
-   This will create `Podfile.lock` and set up all required dependencies.
-
-7. **Configure Bundle ID and Signing**
-
-   - Open `iosApp/iosApp.xcworkspace` in Xcode (⚠️ **Important**: use `.xcworkspace`, not `.xcodeproj`)
-   - Go to the target `iosApp` → **Signing & Capabilities**
-   - Set your **Team** (your Apple Developer account)
-   - Set **Bundle Identifier** to your own (e.g., `com.yourname.coredevices.coreapp`)
-
-8. **Configure Firebase**
-
-   - Create a free Firebase account at https://console.firebase.google.com
-   - Create a new iOS app with the same Bundle ID you set above
-   - Download `GoogleService-Info.plist` and place it in `iosApp/iosApp/`
-   - The file should be named exactly `GoogleService-Info.plist`
-
-   If you don't need any Firebase-dependent features, you can skip the
-   Firebase account and use the provided dummy config instead (same as
-   `google-services-dummy.json` on Android):
-
-   ```bash
-   cp iosApp/iosApp/GoogleService-Info-dummy.plist iosApp/iosApp/GoogleService-Info.plist
-   ```
-
-9. **Create a git tag for app version**
-
-   Create a git tag that will be used as the version of the app:
-
-   ```bash
-   git tag 1.0.0
-   ```
-
-#### Build and Run
-
-10. **Build and run in Xcode**
-
-   - Open `iosApp/iosApp.xcworkspace` in Xcode
-   - Select your target device or simulator and run.
-
-   > **Tip**: If you encounter module not found errors (`Mixpanel`, `FirebaseCore`, etc.), make sure you:
-   > - Opened the `.xcworkspace` file (not `.xcodeproj`)
-   > - Ran `pod install` successfully
-   > - Cleaned the build folder (`Product → Clean Build Folder`)
-
-   > **Known issue**: simulator builds currently fail to link with
-   > `ld: building for 'iOS-simulator', but linking in object file (...libspeex.a...) built for 'iOS'`.
-   > The published `io.github.coredevices.speex` simulator artifact ships a
-   > device-built `libspeex.a` inside its iosSimulatorArm64 klib (every
-   > version on Maven Central is affected) and needs to be republished.
-   > Until then, run on a physical device. Note the simulator has no
-   > Bluetooth in any case, so connecting a watch requires a device.
-
-
-
-
-# Naming your project
-
-In order to honour the Pebble trademark, you may not use "Pebble" in the name of your app, product or service, except in a referential manner. For example, "Awesome App for Pebble" is acceptable, but "Pebble Awesome" is not.
-
-# Contributing
-
-Pebble employs several (extremely busy) full time mobile developers to work on this app. If you'd like to contribute, we welcome PRs but caution you that it may take us some time before we can review your PR. Please be patient with us :)
-
-# Reporting bugs
-
-Please use the built-in bug report feature in the Pebble app by going to Settings > Get Help > New Bug Report instead of Github issues, as the internal bug reports contain more information for us to debug most issues. 
-
-# Development Guidelines
-
-(We don't follow all of these everywhere, yet, and need to document a lot more..)
-
-- We share a version catalog with CoreApp to avoid duplicating definitions. This means a few extra library entries which are not used in libpebble (so they can share the version definition).
-- Use `optIn` in `build.gradle.kts` rather than individual source files.
-- Only use injected coroutine scopes: either LibPebbleCoroutineScope (instead of GlobalScope) or ConnectionCoroutineScope (scoped per-connection).
-
-Connection:
-- Services are scoped to the connection. Their main job is to translate raw pebble protocol messages to something readable by the rest of the app.
-- Endpoint managers are also scoped to the connection, and manage complex state around services.
-
-# Copyright and Licensing
-
-See https://ericmigi.notion.site/Core-Devices-Software-Licensing-1c0fbb55ea8480f88d27ccf20fcb84a8
+Jotring builds on Core Devices’ Pebble mobile app. Pebble and Index 01 identify the hardware this project supports. Core Devices asks forks to use “Pebble” in product names only when referring to its hardware. The original Core Devices licensing notice follows. [GPLv3](LICENSE) · [Core Devices commercial license](LICENSE-COMMERCIAL) · [Core Devices licensing statement](https://ericmigi.notion.site/Core-Devices-Software-Licensing-1c0fbb55ea8480f88d27ccf20fcb84a8)
 
 Copyright 2026 Core Devices LLC
 

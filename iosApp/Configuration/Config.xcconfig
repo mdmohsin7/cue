@@ -1,3 +1,5 @@
-TEAM_ID=
-BUNDLE_ID=coredevices.coreapp
-APP_NAME=CoreApp
+APP_NAME = Jotring
+JOTRING_APP_ID = app.jotring.mobile
+JOTRING_MAC_APP_ID = app.jotring.mac
+
+#include? "Signing.local.xcconfig"

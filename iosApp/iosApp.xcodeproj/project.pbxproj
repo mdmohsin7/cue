@@ -7,31 +7,92 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		73900AAA0011112222333344 /* DeviceModels.json in Resources */ = {isa = PBXBuildFile; fileRef = 73900AAA0011112222333345 /* DeviceModels.json */; };
 		058557BB273AAA24004C7B11 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 058557BA273AAA24004C7B11 /* Assets.xcassets */; };
 		058557D9273AAEEB004C7B11 /* Preview Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 058557D8273AAEEB004C7B11 /* Preview Assets.xcassets */; };
+		16EA6FBD2430871CC58E0D67 /* Envelope.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BC32A852125E18D430E353A /* Envelope.swift */; };
+		DA0011000000000000000001 /* MacPairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0011000000000000000002 /* MacPairing.swift */; };
+		DA0011010000000000000001 /* IndexStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0011010000000000000002 /* IndexStyle.swift */; };
+		192BD0BCDBD7C2ABCFB09B51 /* JotringKeyboard.appex in Embed Keyboard */ = {isa = PBXBuildFile; fileRef = 32EEBC5EA4F486561957B2D1 /* JotringKeyboard.appex */; };
+		1F9539D60D05D3232FED4AE1 /* Keyboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF8421BF40C6D6FFF3215F6E /* Keyboard.swift */; };
+		0183BE1A999A774566330001 /* TypingKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0183BE1A999A774566330002 /* TypingKeys.swift */; };
 		2152FB042600AC8F00CF470E /* iOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2152FB032600AC8F00CF470E /* iOSApp.swift */; };
 		6707B38B2DF7BF28003519BB /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = 6707B38A2DF7BF28003519BB /* GoogleService-Info.plist */; };
-		671C01502FFC4F2E00E76758 /* needle-pebble-ft-cq4.zip in Resources */ = {isa = PBXBuildFile; fileRef = 671C014E2FFC4F2E00E76758 /* needle-pebble-ft-cq4.zip */; };
 		67555A962E0212D1006BB488 /* JSTimeout.js in Resources */ = {isa = PBXBuildFile; fileRef = 67555A952E0212D1006BB488 /* JSTimeout.js */; };
 		676C54452D8382FC00E26B6F /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 676C54442D8382FC00E26B6F /* AVFoundation.framework */; };
 		677B8EF62DBFE88C0060DBD6 /* startup.js in Resources */ = {isa = PBXBuildFile; fileRef = 677B8EF52DBFE88C0060DBD6 /* startup.js */; };
 		67CF82AA2D63C64000DE1C7D /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67CF82A92D63C63B00DE1C7D /* AppDelegate.swift */; };
 		67EA51C02EF988F7003958BE /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 67EA51BF2EF988F7003958BE /* UIKit.framework */; };
 		7555FF83242A565900829871 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7555FF82242A565900829871 /* ContentView.swift */; };
+		7969C345D4C527BD2F9DA0D9 /* VoicePanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 408FECDEAA129FD28F690B03 /* VoicePanel.swift */; };
+		8D2467A0511900001CE10001 /* Deepgram.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D2467A0511900001CE10002 /* Deepgram.swift */; };
+		D0000000000000000001A001 /* Notebook.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000001B001 /* Notebook.swift */; };
+		D0000000000000000001A002 /* NotebookEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000001B002 /* NotebookEditor.swift */; };
+		D0000000000000000001A004 /* RingConsole.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000001B004 /* RingConsole.swift */; };
+		D0000000000000000001A003 /* NotebookView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000001B003 /* NotebookView.swift */; };
+		D0000000000000000001A993 /* RingSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000001B993 /* RingSetupView.swift */; };
+		D0000000000000000001A994 /* DictationSetupGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000001B994 /* DictationSetupGuide.swift */; };
+		DA0011000000000000000003 /* PairMacView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0011000000000000000004 /* PairMacView.swift */; };
+		7C3155275E06B16E76274EE5 /* Envelope.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BC32A852125E18D430E353A /* Envelope.swift */; };
 		7E8F9A0C2D5E6F7800123456 /* PebbleShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E8F9A0B2D5E6F7800123456 /* PebbleShortcuts.swift */; };
 		7E8F9A0E2D5E6F7800123458 /* SpeechAnalyzerBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E8F9A0D2D5E6F7800123457 /* SpeechAnalyzerBridge.swift */; };
 		7E8F9A102D5E6F780012345A /* AlarmKitBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E8F9A0F2D5E6F7800123459 /* AlarmKitBridge.swift */; };
 		7E8F9A122D5E6F780012345C /* ring-clock-alarm.caf in Resources */ = {isa = PBXBuildFile; fileRef = 7E8F9A112D5E6F780012345B /* ring-clock-alarm.caf */; };
+		A95E7AF41A176A078DA7FC1C /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4706DD3F5B0334860C008A12 /* Foundation.framework */; };
 		AAA5E51C08BCAFFAF71A7F17 /* Pods_iosApp.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8BD2D13FC437E69544C5D3BD /* Pods_iosApp.framework */; };
+		FDC002000000000000000000 /* LocalWhistle.swift */ = {isa = PBXBuildFile; fileRef = FDC001000000000000000000; };
+		EAA610000000000000000002 /* AppleSpeech.swift */ = {isa = PBXBuildFile; fileRef = EAA610000000000000000001; };
+		FDC002000000000000000001 /* cactus.js */ = {isa = PBXBuildFile; fileRef = FDC001000000000000000001; };
+		FDC002000000000000000002 /* cactus.wasm */ = {isa = PBXBuildFile; fileRef = FDC001000000000000000002; };
+		FDC002000000000000000003 /* whistle.cact */ = {isa = PBXBuildFile; fileRef = FDC001000000000000000003; };
+		FDC002000000000000000004 /* Cactus-LICENSE */ = {isa = PBXBuildFile; fileRef = FDC001000000000000000004; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		1511A6A55D209A5407CEF02A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 7555FF73242A565900829871 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = CD3DA2A68ED6FBC33C9B2EC2;
+			remoteInfo = JotringKeyboard;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		7920916FE9ABD7C349C8D8FA /* Embed Keyboard */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				192BD0BCDBD7C2ABCFB09B51 /* JotringKeyboard.appex in Embed Keyboard */,
+			);
+			name = "Embed Keyboard";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
+		73900AAA0011112222333345 /* DeviceModels.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = DeviceModels.json; sourceTree = "<group>"; };
 		058557BA273AAA24004C7B11 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		058557D8273AAEEB004C7B11 /* Preview Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Preview Assets.xcassets"; sourceTree = "<group>"; };
+		1BC32A852125E18D430E353A /* Envelope.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Envelope.swift; path = Shared/Envelope.swift; sourceTree = "<group>"; };
+		DA0011000000000000000002 /* MacPairing.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MacPairing.swift; path = Shared/MacPairing.swift; sourceTree = "<group>"; };
+		DA0011010000000000000002 /* IndexStyle.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IndexStyle.swift; path = Shared/IndexStyle.swift; sourceTree = "<group>"; };
 		2152FB032600AC8F00CF470E /* iOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp.swift; sourceTree = "<group>"; };
 		2EB31172B477C48B1FE18840 /* Pods-iosApp.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-iosApp.debug.xcconfig"; path = "Target Support Files/Pods-iosApp/Pods-iosApp.debug.xcconfig"; sourceTree = "<group>"; };
+		32EEBC5EA4F486561957B2D1 /* JotringKeyboard.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = JotringKeyboard.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		408FECDEAA129FD28F690B03 /* VoicePanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = VoicePanel.swift; sourceTree = "<group>"; };
+		8D2467A0511900001CE10002 /* Deepgram.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Deepgram.swift; sourceTree = "<group>"; };
+		D0000000000000000001B001 /* Notebook.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Notebook.swift; sourceTree = "<group>"; };
+		D0000000000000000001B002 /* NotebookEditor.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotebookEditor.swift; sourceTree = "<group>"; };
+		D0000000000000000001B004 /* RingConsole.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RingConsole.swift; sourceTree = "<group>"; };
+		D0000000000000000001B003 /* NotebookView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotebookView.swift; sourceTree = "<group>"; };
+		D0000000000000000001B993 /* RingSetupView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RingSetupView.swift; sourceTree = "<group>"; };
+		D0000000000000000001B994 /* DictationSetupGuide.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DictationSetupGuide.swift; sourceTree = "<group>"; };
+		DA0011000000000000000004 /* PairMacView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PairMacView.swift; sourceTree = "<group>"; };
+		4706DD3F5B0334860C008A12 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
 		6707B38A2DF7BF28003519BB /* GoogleService-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "GoogleService-Info.plist"; sourceTree = "<group>"; };
-		671C014E2FFC4F2E00E76758 /* needle-pebble-ft-cq4.zip */ = {isa = PBXFileReference; lastKnownFileType = archive.zip; path = "needle-pebble-ft-cq4.zip"; sourceTree = "<group>"; };
 		67555A952E0212D1006BB488 /* JSTimeout.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = JSTimeout.js; path = ../libpebble3/src/iosMain/kotlin/io/rebble/libpebblecommon/js/JSTimeout.js; sourceTree = SOURCE_ROOT; };
 		675E1B9B2E5CB7EE00058C08 /* cactus.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = cactus.xcframework; path = iosApp/cactus.xcframework; sourceTree = "<group>"; };
 		676C54442D8382FC00E26B6F /* AVFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVFoundation.framework; path = System/Library/Frameworks/AVFoundation.framework; sourceTree = SDKROOT; };
@@ -51,9 +112,25 @@
 		8BD2D13FC437E69544C5D3BD /* Pods_iosApp.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_iosApp.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		AB3632DC29227652001CCB65 /* Config.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
 		D4856F81B1A7C6FB5B8CEFA0 /* Pods-iosApp.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-iosApp.release.xcconfig"; path = "Target Support Files/Pods-iosApp/Pods-iosApp.release.xcconfig"; sourceTree = "<group>"; };
+		DF8421BF40C6D6FFF3215F6E /* Keyboard.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Keyboard.swift; path = Keyboard/Keyboard.swift; sourceTree = "<group>"; };
+		0183BE1A999A774566330002 /* TypingKeys.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = TypingKeys.swift; path = Keyboard/TypingKeys.swift; sourceTree = "<group>"; };
+		FDC001000000000000000000 /* LocalWhistle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LocalWhistle.swift"; sourceTree = "<group>"; };
+		EAA610000000000000000001 /* AppleSpeech.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppleSpeech.swift"; sourceTree = "<group>"; };
+		FDC001000000000000000001 /* cactus.js */ = {isa = PBXFileReference; lastKnownFileType = text.javascript; path = "../../cactus-native/whistle/wasm/cactus.js"; sourceTree = "<group>"; };
+		FDC001000000000000000002 /* cactus.wasm */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../cactus-native/whistle/wasm/cactus.wasm"; sourceTree = "<group>"; };
+		FDC001000000000000000003 /* whistle.cact */ = {isa = PBXFileReference; lastKnownFileType = file; path = "../../cactus-native/whistle/model/whistle.cact"; sourceTree = "<group>"; };
+		FDC001000000000000000004 /* Cactus-LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; path = "../../cactus-native/whistle/LICENSE"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		8103F49728CB5BFCFC03D9FD /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A95E7AF41A176A078DA7FC1C /* Foundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		B92378962B6B1156000C7307 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -84,6 +161,19 @@
 			path = Pods;
 			sourceTree = "<group>";
 		};
+		2AAD6FC91AA21A9F11A8F211 /* Apple */ = {
+			isa = PBXGroup;
+			children = (
+				1BC32A852125E18D430E353A /* Envelope.swift */,
+				DA0011000000000000000002 /* MacPairing.swift */,
+				DA0011010000000000000002 /* IndexStyle.swift */,
+				DF8421BF40C6D6FFF3215F6E /* Keyboard.swift */,
+				0183BE1A999A774566330002 /* TypingKeys.swift */,
+			);
+			name = Apple;
+			path = ../apple;
+			sourceTree = "<group>";
+		};
 		42799AB246E5F90AF97AA0EF /* Frameworks */ = {
 			isa = PBXGroup;
 			children = (
@@ -94,6 +184,7 @@
 				67F184432D7F650200F47423 /* HaversineSatelliteLibrary.framework */,
 				8BD2D13FC437E69544C5D3BD /* Pods_iosApp.framework */,
 				675E1B9B2E5CB7EE00058C08 /* cactus.xcframework */,
+				DB68FC1CFFA37C5124FB68D1 /* iOS */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";
@@ -101,7 +192,6 @@
 		671C014F2FFC4F2E00E76758 /* models */ = {
 			isa = PBXGroup;
 			children = (
-				671C014E2FFC4F2E00E76758 /* needle-pebble-ft-cq4.zip */,
 			);
 			name = models;
 			path = ../models;
@@ -116,6 +206,7 @@
 				7555FF7C242A565900829871 /* Products */,
 				42799AB246E5F90AF97AA0EF /* Frameworks */,
 				093459B3ECDA51C4B27E9300 /* Pods */,
+				2AAD6FC91AA21A9F11A8F211 /* Apple */,
 			);
 			sourceTree = "<group>";
 		};
@@ -123,6 +214,7 @@
 			isa = PBXGroup;
 			children = (
 				7555FF7B242A565900829871 /* Pebble.app */,
+				32EEBC5EA4F486561957B2D1 /* JotringKeyboard.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -133,6 +225,7 @@
 				67555A952E0212D1006BB488 /* JSTimeout.js */,
 				677B8EF52DBFE88C0060DBD6 /* startup.js */,
 				67CF82A92D63C63B00DE1C7D /* AppDelegate.swift */,
+				73900AAA0011112222333345 /* DeviceModels.json */,
 				058557BA273AAA24004C7B11 /* Assets.xcassets */,
 				7555FF82242A565900829871 /* ContentView.swift */,
 				7555FF8C242A565B00829871 /* Info.plist */,
@@ -143,6 +236,21 @@
 				2152FB032600AC8F00CF470E /* iOSApp.swift */,
 				6707B38A2DF7BF28003519BB /* GoogleService-Info.plist */,
 				058557D7273AAEEB004C7B11 /* Preview Content */,
+				408FECDEAA129FD28F690B03 /* VoicePanel.swift */,
+				FDC001000000000000000000 /* LocalWhistle.swift */,
+				EAA610000000000000000001 /* AppleSpeech.swift */,
+				FDC001000000000000000001 /* cactus.js */,
+				FDC001000000000000000002 /* cactus.wasm */,
+				FDC001000000000000000003 /* whistle.cact */,
+				FDC001000000000000000004 /* Cactus-LICENSE */,
+				8D2467A0511900001CE10002 /* Deepgram.swift */,
+				D0000000000000000001B001 /* Notebook.swift */,
+				D0000000000000000001B002 /* NotebookEditor.swift */,
+				D0000000000000000001B004 /* RingConsole.swift */,
+				D0000000000000000001B003 /* NotebookView.swift */,
+				D0000000000000000001B993 /* RingSetupView.swift */,
+				D0000000000000000001B994 /* DictationSetupGuide.swift */,
+				DA0011000000000000000004 /* PairMacView.swift */,
 			);
 			path = iosApp;
 			sourceTree = "<group>";
@@ -153,6 +261,14 @@
 				AB3632DC29227652001CCB65 /* Config.xcconfig */,
 			);
 			path = Configuration;
+			sourceTree = "<group>";
+		};
+		DB68FC1CFFA37C5124FB68D1 /* iOS */ = {
+			isa = PBXGroup;
+			children = (
+				4706DD3F5B0334860C008A12 /* Foundation.framework */,
+			);
+			name = iOS;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -166,19 +282,36 @@
 				7555FF77242A565900829871 /* Sources */,
 				B92378962B6B1156000C7307 /* Frameworks */,
 				7555FF79242A565900829871 /* Resources */,
+				7920916FE9ABD7C349C8D8FA /* Embed Keyboard */,
 				6065B47E070ACE50C8BFC442 /* [CP] Embed Pods Frameworks */,
-				3D40017A2DFF974800DBCD17 /* Upload firebase desym */,
-				3D6A68E62E60BEF300FD27DF /* Set versions */,
 				2FCBF04BA4B901948B2E3195 /* [CP] Copy Pods Resources */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				C4526C90E403945D1B2A9985 /* PBXTargetDependency */,
 			);
 			name = iosApp;
 			productName = iosApp;
 			productReference = 7555FF7B242A565900829871 /* Pebble.app */;
 			productType = "com.apple.product-type.application";
+		};
+		CD3DA2A68ED6FBC33C9B2EC2 /* JotringKeyboard */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C805EC6DCC269C6F892C96BF /* Build configuration list for PBXNativeTarget "JotringKeyboard" */;
+			buildPhases = (
+				F850A6B434FE8ED657D1455E /* Sources */,
+				8103F49728CB5BFCFC03D9FD /* Frameworks */,
+				2BE1BA3BB8D26E1068FFDB6C /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = JotringKeyboard;
+			productName = JotringKeyboard;
+			productReference = 32EEBC5EA4F486561957B2D1 /* JotringKeyboard.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -189,10 +322,24 @@
 				BuildIndependentTargetsInParallel = YES;
 				LastSwiftUpdateCheck = 1130;
 				LastUpgradeCheck = 1540;
-				ORGANIZATIONNAME = orgName;
+
 				TargetAttributes = {
 					7555FF7A242A565900829871 = {
 						CreatedOnToolsVersion = 11.3.1;
+
+						SystemCapabilities = {
+							com.apple.ApplicationGroups.iOS = {
+								enabled = 1;
+							};
+						};
+					};
+					CD3DA2A68ED6FBC33C9B2EC2 = {
+
+						SystemCapabilities = {
+							com.apple.ApplicationGroups.iOS = {
+								enabled = 1;
+							};
+						};
 					};
 				};
 			};
@@ -210,20 +357,32 @@
 			projectRoot = "";
 			targets = (
 				7555FF7A242A565900829871 /* iosApp */,
+				CD3DA2A68ED6FBC33C9B2EC2 /* JotringKeyboard */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		2BE1BA3BB8D26E1068FFDB6C /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		7555FF79242A565900829871 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				FDC002000000000000000001 /* cactus.js */,
+				FDC002000000000000000002 /* cactus.wasm */,
+				FDC002000000000000000003 /* whistle.cact */,
+				FDC002000000000000000004 /* Cactus-LICENSE */,
 				6707B38B2DF7BF28003519BB /* GoogleService-Info.plist in Resources */,
-				671C01502FFC4F2E00E76758 /* needle-pebble-ft-cq4.zip in Resources */,
 				67555A962E0212D1006BB488 /* JSTimeout.js in Resources */,
 				677B8EF62DBFE88C0060DBD6 /* startup.js in Resources */,
 				058557D9273AAEEB004C7B11 /* Preview Assets.xcassets in Resources */,
+				73900AAA0011112222333344 /* DeviceModels.json in Resources */,
 				058557BB273AAA24004C7B11 /* Assets.xcassets in Resources */,
 				7E8F9A122D5E6F780012345C /* ring-clock-alarm.caf in Resources */,
 			);
@@ -249,47 +408,6 @@
 			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-iosApp/Pods-iosApp-resources.sh\"\n";
 			showEnvVarsInLog = 0;
 		};
-		3D40017A2DFF974800DBCD17 /* Upload firebase desym */ = {
-			isa = PBXShellScriptBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-			);
-			inputPaths = (
-				"$(DWARF_DSYM_FOLDER_PATH)/$(DWARF_DSYM_FILE_NAME)/Contents/Resources/DWARF/$(APP_NAME)",
-				"$(BUILT_PRODUCTS_DIR)/$(INFOPLIST_PATH)",
-				"${PROJECT_DIR}/iosApp/GoogleService-Info.plist",
-			);
-			name = "Upload firebase desym";
-			outputFileListPaths = (
-			);
-			outputPaths = (
-				"$(DERIVED_FILE_DIR)/firebase-desym-uploaded.txt",
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "# Only mark done on success, or a failed upload is never retried.\nif [ \"${CONFIGURATION}\" = \"Debug\" ]; then\n  touch \"${SCRIPT_OUTPUT_FILE_0}\"\n  exit 0\nfi\n${PODS_ROOT}/FirebaseCrashlytics/upload-symbols -gsp \"${PROJECT_DIR}/iosApp/GoogleService-Info.plist\" -p ios \"${DWARF_DSYM_FOLDER_PATH}\" \"${PROJECT_DIR}/../composeApp/build/cocoapods/framework/ComposeApp.framework.dSYM\" && touch \"${SCRIPT_OUTPUT_FILE_0}\"\n";
-		};
-		3D6A68E62E60BEF300FD27DF /* Set versions */ = {
-			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-			);
-			inputPaths = (
-			);
-			name = "Set versions";
-			outputFileListPaths = (
-			);
-			outputPaths = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "#!/bin/sh\nset -e\n  \n# Get the most recent tag\nGIT_TAG=$(git describe --tags --abbrev=0)\necho \"GIT_TAG is: ${GIT_TAG}\" # For debugging\n\n# Function to signal an error and exit\nerror_exit() {\n  echo \"ERROR: $1\" >&2 # Print error message to stderr\n  exit 1\n}\n\n# Use parameter expansion and an array (Bash 4+)\nIFS='.' read -r -a tag_parts <<< \"$GIT_TAG\"\nnum_parts=\"${#tag_parts[@]}\"\n\n# Validate the number of parts and their content\nif [ \"$num_parts\" -eq 3 ]; then\n  # Expected X.Y.Z format\n  if [[ ! \"${tag_parts[0]}\" =~ ^[0-9]+$ ]] || \\\n     [[ ! \"${tag_parts[1]}\" =~ ^[0-9]+$ ]] || \\\n     [[ ! \"${tag_parts[2]}\" =~ ^[0-9]+$ ]]; then\n    error_exit \"GIT_TAG ('${GIT_TAG}') has 3 parts, but they are not all integers (expected X.Y.Z).\"\n  fi\n  CORE_VERSION_STRING=\"${tag_parts[0]}.${tag_parts[1]}.${tag_parts[2]}\"\n  CORE_BUILD_NUM=\"0\" # Default build number for X.Y.Z format\nelif [ \"$num_parts\" -eq 4 ]; then\n  # Expected X.Y.Z.B format\n  if [[ ! \"${tag_parts[0]}\" =~ ^[0-9]+$ ]] || \\\n     [[ ! \"${tag_parts[1]}\" =~ ^[0-9]+$ ]] || \\\n     [[ ! \"${tag_parts[2]}\" =~ ^[0-9]+$ ]] || \\\n     [[ ! \"${tag_parts[3]}\" =~ ^[0-9]+$ ]]; then # Also ensure the 4th part is an integer\n    error_exit \"GIT_TAG ('${GIT_TAG}') has 4 parts, but they are not all integers (expected X.Y.Z.B where B is an integer).\"\n  fi\n  CORE_VERSION_STRING=\"${tag_parts[0]}.${tag_parts[1]}.${tag_parts[2]}\"\n  CORE_BUILD_NUM=\"${tag_parts[3]}\"\nelse\n  error_exit \"GIT_TAG ('${GIT_TAG}') is invalid. Expected format X.Y.Z or X.Y.Z.B (where X, Y, Z, B are integers).\"\nfi\n\necho \"CORE_VERSION_STRING=${CORE_VERSION_STRING}\"\necho \"CORE_BUILD_NUM=${CORE_BUILD_NUM}\"\n    \n# Only write when changed; touching the built plist forces a re-codesign.\nPLIST=\"${TARGET_BUILD_DIR}/${INFOPLIST_PATH}\"\nCUR_VER=$(/usr/libexec/PlistBuddy -c \"Print :CFBundleShortVersionString\" \"$PLIST\" 2>/dev/null || true)\nCUR_BUILD=$(/usr/libexec/PlistBuddy -c \"Print :CFBundleVersion\" \"$PLIST\" 2>/dev/null || true)\nif [ \"$CUR_VER\" != \"$CORE_VERSION_STRING\" ]; then\n  /usr/libexec/PlistBuddy -c \"Delete :CFBundleShortVersionString\" \"$PLIST\" 2>/dev/null || true\n  /usr/libexec/PlistBuddy -c \"Add :CFBundleShortVersionString string ${CORE_VERSION_STRING}\" \"$PLIST\"\nfi\nif [ \"$CUR_BUILD\" != \"$CORE_BUILD_NUM\" ]; then\n  /usr/libexec/PlistBuddy -c \"Delete :CFBundleVersion\" \"$PLIST\" 2>/dev/null || true\n  /usr/libexec/PlistBuddy -c \"Add :CFBundleVersion string ${CORE_BUILD_NUM}\" \"$PLIST\"\nfi\n";
-		};
 		4E5D0B38FC08735745E80E4F /* [CP] Check Pods Manifest.lock */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
@@ -314,6 +432,7 @@
 		};
 		6065B47E070ACE50C8BFC442 /* [CP] Embed Pods Frameworks */ = {
 			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);
@@ -342,12 +461,63 @@
 				7E8F9A0E2D5E6F7800123458 /* SpeechAnalyzerBridge.swift in Sources */,
 				7E8F9A102D5E6F780012345A /* AlarmKitBridge.swift in Sources */,
 				7555FF83242A565900829871 /* ContentView.swift in Sources */,
+				16EA6FBD2430871CC58E0D67 /* Envelope.swift in Sources */,
+				DA0011000000000000000001 /* MacPairing.swift in Sources */,
+				DA0011010000000000000001 /* IndexStyle.swift in Sources */,
+				7969C345D4C527BD2F9DA0D9 /* VoicePanel.swift in Sources */,
+				FDC002000000000000000000 /* LocalWhistle.swift */,
+				EAA610000000000000000002 /* AppleSpeech.swift */,
+				8D2467A0511900001CE10001 /* Deepgram.swift in Sources */,
+				D0000000000000000001A001 /* Notebook.swift in Sources */,
+				D0000000000000000001A002 /* NotebookEditor.swift in Sources */,
+				D0000000000000000001A004 /* RingConsole.swift in Sources */,
+				D0000000000000000001A003 /* NotebookView.swift in Sources */,
+				D0000000000000000001A993 /* RingSetupView.swift in Sources */,
+				D0000000000000000001A994 /* DictationSetupGuide.swift in Sources */,
+				DA0011000000000000000003 /* PairMacView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F850A6B434FE8ED657D1455E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7C3155275E06B16E76274EE5 /* Envelope.swift in Sources */,
+				1F9539D60D05D3232FED4AE1 /* Keyboard.swift in Sources */,
+				0183BE1A999A774566330001 /* TypingKeys.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
 
+/* Begin PBXTargetDependency section */
+		C4526C90E403945D1B2A9985 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = JotringKeyboard;
+			target = CD3DA2A68ED6FBC33C9B2EC2 /* JotringKeyboard */;
+			targetProxy = 1511A6A55D209A5407CEF02A /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
 /* Begin XCBuildConfiguration section */
+		6A504DA26CA994B05140DB92 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = ../apple/Keyboard/Keyboard.entitlements;
+				CURRENT_PROJECT_VERSION = 1;
+				INFOPLIST_FILE = ../apple/Keyboard/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.6;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(JOTRING_APP_ID).keyboard";
+				PRODUCT_NAME = JotringKeyboard;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
 		7555FFA3242A565B00829871 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = AB3632DC29227652001CCB65 /* Config.xcconfig */;
@@ -384,6 +554,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = "$(JOTRING_TEAM_ID)";
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
@@ -401,6 +572,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
+
 				IPHONEOS_DEPLOYMENT_TARGET = 15.3;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
@@ -447,6 +619,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = "$(JOTRING_TEAM_ID)";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
@@ -458,6 +631,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
+
 				IPHONEOS_DEPLOYMENT_TARGET = 15.3;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
@@ -472,18 +646,16 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 2EB31172B477C48B1FE18840 /* Pods-iosApp.debug.xcconfig */;
 			buildSettings = {
-				APP_NAME = Pebble;
+				APP_NAME = "Jotring";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				BUNDLE_ID = coredevices.coreapp;
+
 				CODE_SIGN_ENTITLEMENTS = iosApp/iosApp.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_ASSET_PATHS = "\"iosApp/Preview Content\"";
-				DEVELOPMENT_TEAM = 2KK9392YQN;
 				ENABLE_PREVIEWS = YES;
-				FRAMEWORK_SEARCH_PATHS = (
-					"$(inherited)",
-				);
+				FRAMEWORK_SEARCH_PATHS = "$(inherited)";
 				INFOPLIST_FILE = iosApp/Info.plist;
 				INFOPLIST_PREPROCESS = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.6;
@@ -491,11 +663,12 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				MARKETING_VERSION = 1.0;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = "${BUNDLE_ID}${TEAM_ID}";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(JOTRING_APP_ID)";
 				PRODUCT_NAME = "${APP_NAME}";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -511,18 +684,16 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = D4856F81B1A7C6FB5B8CEFA0 /* Pods-iosApp.release.xcconfig */;
 			buildSettings = {
-				APP_NAME = Pebble;
+				APP_NAME = "Jotring";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				BUNDLE_ID = coredevices.coreapp;
+
 				CODE_SIGN_ENTITLEMENTS = iosApp/iosApp.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_ASSET_PATHS = "\"iosApp/Preview Content\"";
-				DEVELOPMENT_TEAM = 2KK9392YQN;
 				ENABLE_PREVIEWS = YES;
-				FRAMEWORK_SEARCH_PATHS = (
-					"$(inherited)",
-				);
+				FRAMEWORK_SEARCH_PATHS = "$(inherited)";
 				INFOPLIST_FILE = iosApp/Info.plist;
 				INFOPLIST_PREPROCESS = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.6;
@@ -530,11 +701,12 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				MARKETING_VERSION = 1.0;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = "${BUNDLE_ID}${TEAM_ID}";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(JOTRING_APP_ID)";
 				PRODUCT_NAME = "${APP_NAME}";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -543,6 +715,25 @@
 				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		F80513F979D4A13479BF9618 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = ../apple/Keyboard/Keyboard.entitlements;
+				CURRENT_PROJECT_VERSION = 1;
+				INFOPLIST_FILE = ../apple/Keyboard/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.6;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(JOTRING_APP_ID).keyboard";
+				PRODUCT_NAME = JotringKeyboard;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
 			};
 			name = Release;
 		};
@@ -563,6 +754,15 @@
 			buildConfigurations = (
 				7555FFA6242A565B00829871 /* Debug */,
 				7555FFA7242A565B00829871 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C805EC6DCC269C6F892C96BF /* Build configuration list for PBXNativeTarget "JotringKeyboard" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F80513F979D4A13479BF9618 /* Release */,
+				6A504DA26CA994B05140DB92 /* Debug */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

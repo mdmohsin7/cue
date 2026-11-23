@@ -4,19 +4,24 @@ import PlatformUiContext
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Dialog
+import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.Color
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
-import android.view.Gravity
+import android.view.MenuItem
 import android.view.KeyEvent
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.Button
+import android.widget.Toolbar
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -48,7 +53,8 @@ private suspend fun capture(activity: Activity, request: WebSignInRequest): Map<
     suspendCancellableCoroutine { cont ->
         var completed = false
         lateinit var view: WebSignInView
-        val dialog = Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val dark = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        val dialog = Dialog(activity, if (dark) android.R.style.Theme_Material_NoActionBar else android.R.style.Theme_Material_Light_NoActionBar)
 
         fun finish(value: Map<String, String>?) {
             if (completed) return
@@ -59,9 +65,16 @@ private suspend fun capture(activity: Activity, request: WebSignInRequest): Map<
             if (cont.isActive) cont.resume(value)
         }
 
-        view = WebSignInView(activity, request, onCaptured = { finish(it) }, onCancelled = { finish(null) })
+        view = WebSignInView(activity, request, dark, onCaptured = { finish(it) }, onCancelled = { finish(null) })
         dialog.setContentView(view.rootView)
         dialog.setOnCancelListener { finish(null) }
+        dialog.window?.let { window ->
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            WindowCompat.getInsetsController(window, view.rootView).apply {
+                isAppearanceLightStatusBars = !dark
+                isAppearanceLightNavigationBars = !dark
+            }
+        }
         dialog.show()
         view.load()
         cont.invokeOnCancellation { activity.runOnUiThread { finish(null) } }
@@ -70,6 +83,7 @@ private suspend fun capture(activity: Activity, request: WebSignInRequest): Map<
 private class WebSignInView(
     private val activity: Activity,
     private val request: WebSignInRequest,
+    private val dark: Boolean,
     private val onCaptured: (Map<String, String>) -> Unit,
     private val onCancelled: () -> Unit,
 ) {
@@ -83,6 +97,16 @@ private class WebSignInView(
         }
     }
     private val pages = mutableListOf<WebView>()
+    private val surface = if (dark) Color.rgb(25, 27, 24) else Color.rgb(249, 248, 244)
+    private val toolbar = Toolbar(android.view.ContextThemeWrapper(activity, if (dark) android.R.style.Theme_Material else android.R.style.Theme_Material_Light)).apply {
+        title = "Plugin sign-in"
+        subtitle = request.domain
+        setTitleTextColor(if (dark) Color.WHITE else Color.BLACK)
+        setSubtitleTextColor(if (dark) Color.LTGRAY else Color.DKGRAY)
+        setBackgroundColor(surface)
+        menu.add("Close").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+        setOnMenuItemClickListener { cancel(); true }
+    }
     private val pageContainer = FrameLayout(activity)
     private val webView: WebView = createWebView().also {
         pages.add(it)
@@ -121,11 +145,16 @@ private class WebSignInView(
                     if (window != null && window != webView && pages.remove(window)) {
                         pageContainer.removeView(window)
                         window.destroy()
+                        updateOrigin(pages.lastOrNull()?.url)
                     }
                 }
             }
         }
         webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                if (view === pages.lastOrNull()) updateOrigin(url)
+            }
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 // Run on the handler, not this callback stack: a hit tears the WebView down,
@@ -135,25 +164,21 @@ private class WebSignInView(
         }
     }
 
+    private fun updateOrigin(url: String?) {
+        toolbar.subtitle = url?.let(Uri::parse)?.host.orEmpty()
+    }
+
     private fun createRootView(): LinearLayout {
-        val top = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.WHITE)
-            setPadding(24, 16, 24, 16)
-            addView(Button(activity).apply { text = "Cancel"; setOnClickListener { cancel() } })
-            addView(TextView(activity).apply {
-                text = "Sign in to ${request.domain}"
-                textSize = 16f
-                setTextColor(Color.BLACK)
-                setPadding(24, 0, 0, 0)
-            })
-        }
         return LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.WHITE)
+            setBackgroundColor(surface)
             isFocusableInTouchMode = true
-            addView(top, LinearLayout.LayoutParams(-1, -2))
+            ViewCompat.setOnApplyWindowInsetsListener(this) { view, insets ->
+                val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
+                view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+                insets
+            }
+            addView(toolbar, LinearLayout.LayoutParams(-1, (56 * resources.displayMetrics.density).toInt()))
             addView(pageContainer, LinearLayout.LayoutParams(-1, 0, 1f))
             setOnKeyListener { _, keyCode, event ->
                 if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
@@ -164,6 +189,7 @@ private class WebSignInView(
                             pages.remove(current)
                             pageContainer.removeView(current)
                             current.destroy()
+                            updateOrigin(pages.lastOrNull()?.url)
                         }
                         else -> cancel()
                     }

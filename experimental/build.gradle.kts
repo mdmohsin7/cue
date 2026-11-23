@@ -136,7 +136,7 @@ kotlin {
             source = git("https://github.com/invertase/firestore-ios-sdk-frameworks.git") {
                 // 12.19.3 — keep in step with :composeApp, or the two modules resolve
                 // different Firestore builds
-                commit = "cc9a5e005ca9b5a08e0811490a76a189f50642bb"
+                tag = "12.19.3"
             }
         }
         pod("nanopb") {
@@ -218,7 +218,6 @@ kotlin {
                 implementation(project(":index-ai"))
                 implementation(project(":resampler"))
                 implementation(libs.coredevices.haversine)
-                implementation(project(":cactus"))
                 implementation(project(":libindex"))
                 implementation(project(":libpebble3"))
                 implementation(libs.settings)
@@ -249,6 +248,7 @@ kotlin {
                 implementation(libs.ktor.client.okhttp)
                 implementation(libs.androidx.credentials)
                 implementation(libs.zxing.core)
+                implementation(libs.androidx.work)
                 implementation(libs.androidx.documentfile)
                 implementation(libs.gms.location)
             }

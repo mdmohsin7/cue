@@ -152,6 +152,14 @@ object IOSDelegate : KoinComponent {
         libPebble.addQemuWatch(address, connect = true)
     }
 
+    private var ringServicesStarted = false
+
+    fun startRingServices() {
+        if (ringServicesStarted) return
+        ringServicesStarted = true
+        experimentalDevices.appInit()
+    }
+
     private fun initPebble() {
         val pebbleDelegate: PebbleAppDelegate = get()
         pebbleDelegate.init()
@@ -265,11 +273,16 @@ object IOSDelegate : KoinComponent {
         // Initialize NotifierManager early to prevent crashes when PushMessaging tries to use it
         NotifierManager.initialize(
             configuration = NotificationPlatformConfiguration.Ios(
-                showPushNotification = false
+                showPushNotification = false,
+                askNotificationPermissionOnStart = false
             )
         )
-        experimentalDevices.appInit()
+        if (!NSUserDefaults.standardUserDefaults.stringForKey("ring_paired").isNullOrBlank()) {
+            startRingServices()
+        }
         initPebble()
+        // Jotring can run agent plugins before the separate watch onboarding flow.
+        get<LibPebble>().initAgentPlugins()
         GlobalScope.launch(Dispatchers.Main) {
             // Don't do this before we request permissions (it requests permissions - we want to
             // manage that as part of onboarding).

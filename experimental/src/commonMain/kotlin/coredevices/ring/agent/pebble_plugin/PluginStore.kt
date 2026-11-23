@@ -11,6 +11,7 @@ data class StorePlugin(
     val metadata: PluginMetadata,
     /** Whether the plugin ships a settings page to open once installed. */
     val configurable: Boolean,
+    val iconUrl: String? = null,
 ) {
     val pluginUuid: Uuid get() = metadata.pluginUuid
     val title: String get() = metadata.name

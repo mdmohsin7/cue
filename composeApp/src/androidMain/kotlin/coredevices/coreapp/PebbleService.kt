@@ -99,8 +99,8 @@ class PebbleService: Service(), KoinComponent {
         )
 
         val notification = NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
-            .setContentTitle("Pebble")
-            .setContentText("Keeping Pebble connection alive")
+            .setContentTitle("Jotring")
+            .setContentText("Listening for your Index 01")
             .setOngoing(true)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentIntent(contentIntent)

@@ -55,7 +55,6 @@ class ButtonSwitchboardTest {
         assertEquals(
             listOf(
                 GestureDestination.IndexAgent,
-                GestureDestination.LocalAgent,
                 GestureDestination.WebSearch,
                 GestureDestination.WebhookOnly,
                 GestureDestination.Nothing,

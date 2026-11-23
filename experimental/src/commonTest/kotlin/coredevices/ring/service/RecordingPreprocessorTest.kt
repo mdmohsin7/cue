@@ -12,6 +12,7 @@ import kotlinx.io.Source
 import kotlinx.io.files.Path
 import kotlinx.io.writeShortLe
 import kotlin.random.Random
+import kotlin.test.assertContentEquals
 import kotlin.test.Test
 import kotlin.test.assertTrue
 import kotlin.time.measureTime
@@ -20,6 +21,16 @@ import kotlin.time.measureTimedValue
 class RecordingPreprocessorTest {
     companion object {
         private val random = Random(1234)
+    }
+
+    @Test
+    fun matchesPebblePcmForShortRingRecording() {
+        val samples = shortArrayOf(0, 300, -150, 30, 2000, -1000, 0, 50, 0, -700, 1600, 20, -250, 0, 0, 0)
+        RecordingPreprocessor.prepareSamples(samples, 16000)
+        assertContentEquals(
+            shortArrayOf(0, 2886, -1521, 235, 19275, -10300, -333, 137, -333, -7089, 15337, -392, -3004, -500, -490, -481),
+            samples
+        )
     }
 
     @Test

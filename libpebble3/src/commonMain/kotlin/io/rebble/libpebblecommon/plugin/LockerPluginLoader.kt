@@ -29,7 +29,10 @@ class LockerPluginLoader(
     /** uuid -> the version registered, so a re-sideload with a changed manifest re-registers. */
     private val registered = mutableMapOf<Uuid, String>()
 
+    private val started = kotlin.concurrent.atomics.AtomicBoolean(false)
+
     fun init() {
+        if (!started.compareAndSet(false, true)) return
         scope.launch {
             lockerEntryDao.getPluginEntriesFlow().collect { rows -> reconcile(rows) }
         }

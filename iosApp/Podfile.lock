@@ -152,7 +152,7 @@ PODS:
 
 DEPENDENCIES:
   - composeApp (from `../composeApp`)
-  - FirebaseFirestore (from `https://github.com/invertase/firestore-ios-sdk-frameworks.git`, commit `cc9a5e005ca9b5a08e0811490a76a189f50642bb`)
+  - FirebaseFirestore (from `https://github.com/invertase/firestore-ios-sdk-frameworks.git`, tag `12.19.3`)
   - Mixpanel-swift
 
 SPEC REPOS:
@@ -194,18 +194,18 @@ EXTERNAL SOURCES:
   composeApp:
     :path: "../composeApp"
   FirebaseFirestore:
-    :commit: cc9a5e005ca9b5a08e0811490a76a189f50642bb
     :git: https://github.com/invertase/firestore-ios-sdk-frameworks.git
+    :tag: 12.19.3
 
 CHECKOUT OPTIONS:
   FirebaseFirestore:
-    :commit: cc9a5e005ca9b5a08e0811490a76a189f50642bb
     :git: https://github.com/invertase/firestore-ios-sdk-frameworks.git
+    :tag: 12.19.3
 
 SPEC CHECKSUMS:
-  AppAuth: d4f13a8fe0baf391b2108511793e4b479691fb73
+  AppAuth: 58e37c546bb9bf2073c1392ccba8cef35ff283cb
   AppCheckCore: cc8fd0a3a230ddd401f326489c99990b013f0c4f
-  composeApp: c75e89946a8b563b1d50f7b9b2da71edb51d13a1
+  composeApp: 4c84862ff8a312f4c745569ee1f65ab9ecb6fd2e
   FirebaseAppCheckInterop: bd4b791ffaed7ae719304af6369d243ddee5e4a0
   FirebaseAuth: 8c38236f67e5e3dd6aacf3e0c46b3eed31e9c820
   FirebaseAuthInterop: f1ad187a0052276ad49a990538accfdf36fc595d
@@ -227,9 +227,9 @@ SPEC CHECKSUMS:
   FirebaseSharedSwift: c91f36aeaa566e12b682caacc40d34c8303c3124
   FirebaseStorage: 357354fbde2ba62983c0fe5d9cf10155046b5404
   GoogleDataTransport: a24e58982ab3ba2f64d79613e027fe7f57e88539
-  GoogleSignIn: ce8c89bb9b37fb624b92e7514cc67335d1e277e4
+  GoogleSignIn: e6b83a7093495f8ba4b7547460485f1e308c8df5
   GoogleUtilities: 00c88b9a86066ef77f0da2fab05f65d7768ed8e1
-  GTMAppAuth: f69bd07d68cd3b766125f7e072c45d7340dea0de
+  GTMAppAuth: 4a3fbbb34098b327feaa51cfbf98b0b12f6892e7
   GTMSessionFetcher: 5aea5ba6bd522a239e236100971f10cb71b96ab6
   leveldb-library: cc8b8f8e013647a295ad3f8cd2ddf49a6f19be19
   Mixpanel-swift: 4e4f8fbc99d6a412aab2adf1075313db7dee59a0
@@ -238,6 +238,6 @@ SPEC CHECKSUMS:
   PromisesSwift: 9d77319bbe72ebf6d872900551f7eeba9bce2851
   RecaptchaInterop: 11e0b637842dfb48308d242afc3f448062325aba
 
-PODFILE CHECKSUM: 36bb84885fc15774ff9c207df025d0724c4f11a7
+PODFILE CHECKSUM: 06f26b6d2d9900d92a8cd3f6e4129dbb858ac229
 
-COCOAPODS: 1.16.2
+COCOAPODS: 1.17.0

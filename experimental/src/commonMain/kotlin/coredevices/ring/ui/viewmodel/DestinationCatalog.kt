@@ -63,6 +63,13 @@ class DestinationCatalog(
     private val storeFetch = Mutex()
     private val storeCache = MutableStateFlow<List<StorePlugin>?>(null)
 
+    fun iconFor(item: DestinationItem): String? = when (item) {
+        is DestinationItem.InStore -> item.plugin.iconUrl
+        is DestinationItem.Installed -> storeCache.value?.firstOrNull {
+            PblPluginIntegrationProvider.idFor(it.pluginUuid) == item.id
+        }?.iconUrl
+    }
+
     /** Plugins with a locker page; built-in plugins have none to configure from. */
     val lockerPlugins: Flow<Set<Uuid>> = lockerUuids.map { it.toSet() }
 

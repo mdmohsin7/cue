@@ -1,4 +1,5 @@
 /local.properties
+/iosApp/Configuration/Signing.local.xcconfig
 /build
 /.idea
 /.gradle
@@ -17,3 +18,5 @@ iosApp/iosApp.xcodeproj/xcuserdata
 iosApp/iosApp.xcworkspace/xcuserdata
 iosApp/iosApp/GoogleService-Info.plist
 
+**/.cxx/
+/androidApp/src/google-services.json

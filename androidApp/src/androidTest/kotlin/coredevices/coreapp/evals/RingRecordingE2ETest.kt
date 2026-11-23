@@ -56,21 +56,16 @@ import coredevices.ring.util.trace.RingTraceSession
 import coredevices.util.Platform
 import coredevices.util.models.CactusSTTMode
 import coredevices.util.queue.TaskStatus
-import coredevices.util.transcription.CactusModelPathProvider
-import coredevices.util.transcription.CactusTranscriptionService
 import coredevices.util.transcription.HybridTranscriptionService
 import coredevices.util.transcription.KirinkiTranscriptionService
 import coredevices.util.transcription.LocalTranscriptionService
-import coredevices.util.transcription.NoOpInferenceBoost
 import coredevices.util.transcription.PlatformSpeechRecognizer
-import coredevices.util.models.ModelDownloadManager
 import coredevices.util.transcription.TranscriptionService
 import coredevices.util.CoreConfig
 import coredevices.util.CoreConfigFlow
 import coredevices.util.STTConfig
 import coredevices.api.WisprFlowAuth
 import coredevices.mcp.data.SemanticResult
-import coredevices.ring.model.CactusModelProvider
 import com.russhwolf.settings.SharedPreferencesSettings
 import coredevices.firestore.PebbleUser
 import coredevices.libindex.database.repository.RingTransferRepository
@@ -165,7 +160,6 @@ private fun normalizeTranscription(text: String): String {
 
 // ---- Eval Case Definition ----
 
-enum class SttMode { Local, Remote }
 
 /**
  * Defines an end-to-end eval case: a real audio recording with expected outcomes
@@ -178,8 +172,6 @@ data class EvalCase(
     val assetFile: String,
     /** Ground truth transcription (what was actually said) */
     val groundTruth: String,
-    /** Expected Cactus (local) transcription output — verified correct */
-    val expectedTranscriptionLocal: String,
     /** Expected Wispr Flow (remote) transcription output — verified correct */
     val expectedTranscriptionRemote: String,
     /** Expected MCP tool name (e.g. "set_timer", "create_note") */
@@ -195,7 +187,6 @@ val EVAL_CASES = listOf(
         name = "set_timer_15min",
         assetFile = "eval_set_timer_15min.raw",
         groundTruth = "Set a timer for fifteen minutes.",
-        expectedTranscriptionLocal = "Set a timer for fifteen minutes",
         expectedTranscriptionRemote = "Let's set a timer for 15 minutes.",
         expectedToolName = "builtin_clock.set_timer",
         expectedToolArgs = mapOf("time_human" to "15 minutes"),
@@ -210,7 +201,6 @@ val EVAL_CASES = listOf(
         name = "set_alarm_750am",
         assetFile = "eval_set_alarm_750am.raw",
         groundTruth = "Set an alarm for 7:50 a.m.",
-        expectedTranscriptionLocal = "Set an alarm for seven fifty AM.",
         expectedTranscriptionRemote = "Set an alarm for 7:50 a.m.",
         expectedToolName = "builtin_clock.set_alarm",
         expectedToolArgs = mapOf("time_hours" to "7", "time_minutes" to "50"),
@@ -224,7 +214,6 @@ val EVAL_CASES = listOf(
         name = "text_eric_shrimp",
         assetFile = "eval_text_eric_shrimp.raw",
         groundTruth = "Text Eric, the kids have breaded shrimp. We need raw shrimp. Maybe the Argentinian one would be good.",
-        expectedTranscriptionLocal = "Text Eric. The kids have breaded shrimp. Period. We need raw shrimp. Maybe the Argentinian one will be good.",
         expectedTranscriptionRemote = "Text Eric, the kids have breaded shrimp. We need raw shrimp. Maybe the Argentinian one would be good.",
         // Messaging tools not available on test emulator (no Beeper), so agent falls back to note
         expectedToolName = "builtin_note.create_note",
@@ -237,7 +226,6 @@ val EVAL_CASES = listOf(
         name = "shopping_list_shrimp",
         assetFile = "eval_shopping_list_shrimp.raw",
         groundTruth = "Add shrimp and cornstarch to my shopping list.",
-        expectedTranscriptionLocal = "Add print and cornstarch to my shopping list.",
         expectedTranscriptionRemote = "Add shrimp and cornstarch to my shopping list.",
         expectedToolName = "builtin_list.create_list_item",
         expectedToolArgs = mapOf("list_name" to "shopping"),
@@ -249,7 +237,6 @@ val EVAL_CASES = listOf(
         name = "reminder_11am_tomorrow",
         assetFile = "eval_reminder_11am_tomorrow.raw",
         groundTruth = "Remind me at 11am tomorrow to talk to Tommy about how Julian's going to Spanish school.",
-        expectedTranscriptionLocal = "Remind me at eleven AM tomorrow to talk to Tommy about how Julian's going to Spanish school.",
         expectedTranscriptionRemote = "Remind me at 11 a.m. tomorrow to talk to Tommy about how Julian's going to Spanish school.",
         expectedToolName = "builtin_reminder.create_reminder",
         expectedToolArgs = mapOf(), // Args vary by transcription wording — LLM normalizes differently
@@ -262,7 +249,6 @@ val EVAL_CASES = listOf(
         name = "reminder_30min",
         assetFile = "eval_reminder_30min.raw",
         groundTruth = "Remind me in thirty minutes to send out more ring invites.",
-        expectedTranscriptionLocal = "Remind me in thirty minutes to send out more ring invites.",
         expectedTranscriptionRemote = "Remind me in 30 minutes to send out more ring invites.",
         expectedToolName = "builtin_reminder.create_reminder",
         expectedToolArgs = mapOf(
@@ -277,7 +263,6 @@ val EVAL_CASES = listOf(
         name = "note_jared_size10",
         assetFile = "eval_note_jared_size10.raw",
         groundTruth = "Jared is a size 10 ring.",
-        expectedTranscriptionLocal = "Jared is a size ten ring.",
         expectedTranscriptionRemote = "Jared is a size 10 ring.",
         expectedToolName = "builtin_note.create_note",
         expectedToolArgs = mapOf(), // Text arg varies by STT provider ("ten" vs "10")
@@ -289,7 +274,6 @@ val EVAL_CASES = listOf(
         name = "note_long_half_sizes",
         assetFile = "eval_note_long_half_sizes.raw",
         groundTruth = "Note to self: half sizes on the rings, okay? Stretch your finger, and yeah. Make sure that there's somebody there, maybe a human being, to stretch out the rings. Also, maybe wine is not a good idea. Just try it. It's fine.",
-        expectedTranscriptionLocal = "Note itself. Um sizes on the ring. Okay. Stretch the finger and um yeah. Uh make sure that there's somebody there to maybe a human being to dress out the rings and the the people. Ultimately wine is not a good idea. Just try it. Like just",
         expectedTranscriptionRemote = "Note to self: Half sizes on the rings, okay? Stretch the finger, and make sure that there's somebody there (maybe a human being) to stretch out the rings and the keyboards. Ultimately, wine is not a good idea. Just try it.",
         expectedToolName = "builtin_note.create_note",
         expectedToolArgs = mapOf(),
@@ -301,7 +285,6 @@ val EVAL_CASES = listOf(
         name = "note_danny_lacurious",
         assetFile = "eval_note_danny_lacurious.raw",
         groundTruth = "Remember to tell Danny about the idea to call a liquor brand La Curious.",
-        expectedTranscriptionLocal = "Remember to tell Danny about the idea to call a liquor brand Lucurious?",
         expectedTranscriptionRemote = "Remember to tell Danny about the idea to call a liquor brand \"La Curious.\"",
         expectedToolName = "builtin_reminder.create_reminder",
         expectedToolArgs = mapOf(),
@@ -318,12 +301,11 @@ val EVAL_CASES = listOf(
 
 /**
  * End-to-end test that feeds real Ring recordings through the full production pipeline:
- * raw PCM audio → Cactus transcription → Nenya agent → MCP tool execution.
+ * raw PCM audio → remote transcription → Nenya agent → MCP tool execution.
  *
  * Runs in the composeApp module so Firebase auto-initializes and shares auth state
  * with the installed app. Requirements:
  * - App installed and signed in on the emulator
- * - Cactus STT model (parakeet-tdt-0.6b-v3) downloaded
  *
  * To add a new eval case:
  * 1. Add the .raw audio file to composeApp/src/androidMain/assets/
@@ -382,23 +364,10 @@ class RingRecordingE2ETest {
 
     // ---- Eval Runner ----
 
-    private fun runEval(caseName: String, mode: SttMode = SttMode.Local) = runBlocking {
+    private fun runEval(caseName: String) = runBlocking {
         val eval = EVAL_CASES.first { it.name == caseName }
 
-        // Update STT config for the requested mode
-        val configFlow = GlobalContext.get().get<CoreConfigFlow>()
-        (configFlow.flow as MutableStateFlow).value = when (mode) {
-            SttMode.Local -> CoreConfig(sttConfig = STTConfig(
-                mode = CactusSTTMode.LocalOnly,
-                modelName = "parakeet-tdt-0.6b-v3"
-            ))
-            SttMode.Remote -> CoreConfig(sttConfig = STTConfig(
-                mode = CactusSTTMode.RemoteOnly,
-                modelName = null
-            ))
-        }
-
-        val fileId = "e2e-${eval.name}-${mode.name.lowercase()}-${System.currentTimeMillis()}"
+        val fileId = "e2e-${eval.name}-remote-${System.currentTimeMillis()}"
         loadAudioAsset(eval.assetFile, fileId)
 
         queue.queueLocalAudioProcessing(fileId)
@@ -419,18 +388,15 @@ class RingRecordingE2ETest {
 
         // 1. Task succeeded
         assertEquals(
-            "[$mode] Task should succeed. Entry: [$entryInfo]. Messages: [$msgInfo]. Attempts: ${task.attempts}",
+            "[remote] Task should succeed. Entry: [$entryInfo]. Messages: [$msgInfo]. Attempts: ${task.attempts}",
             TaskStatus.Success, task.status
         )
 
         // 2. Exact transcription match (per STT mode)
-        val expectedTranscription = when (mode) {
-            SttMode.Local -> eval.expectedTranscriptionLocal
-            SttMode.Remote -> eval.expectedTranscriptionRemote
-        }
-        assertEquals("[$mode] Expected 1 recording entry", 1, entries.size)
-        assertEquals("[$mode] Entry should be completed", RecordingEntryStatus.completed, entries[0].status)
-        assertEquals("[$mode] Transcription mismatch", expectedTranscription, entries[0].transcription)
+        val expectedTranscription = eval.expectedTranscriptionRemote
+        assertEquals("[remote] Expected 1 recording entry", 1, entries.size)
+        assertEquals("[remote] Entry should be completed", RecordingEntryStatus.completed, entries[0].status)
+        assertEquals("[remote] Transcription mismatch", expectedTranscription, entries[0].transcription)
 
         // 3. Exact tool call match
         val toolCalls = messages
@@ -467,27 +433,17 @@ class RingRecordingE2ETest {
     // Each test method maps to an EvalCase by name.
     // To add a new eval: add an EvalCase to EVAL_CASES, drop the .raw file in assets, add a @Test method.
 
-    // Local (Cactus) evals
-    @Test fun eval_set_timer_15min_local() = runEval("set_timer_15min", SttMode.Local)
-    @Test fun eval_set_alarm_750am_local() = runEval("set_alarm_750am", SttMode.Local)
-    @Test fun eval_text_eric_shrimp_local() = runEval("text_eric_shrimp", SttMode.Local)
-    @Test fun eval_shopping_list_shrimp_local() = runEval("shopping_list_shrimp", SttMode.Local)
-    @Test fun eval_reminder_11am_tomorrow_local() = runEval("reminder_11am_tomorrow", SttMode.Local)
-    @Test fun eval_reminder_30min_local() = runEval("reminder_30min", SttMode.Local)
-    @Test fun eval_note_jared_size10_local() = runEval("note_jared_size10", SttMode.Local)
-    @Test fun eval_note_long_half_sizes_local() = runEval("note_long_half_sizes", SttMode.Local)
-    @Test fun eval_note_danny_lacurious_local() = runEval("note_danny_lacurious", SttMode.Local)
 
     // Remote (Wispr Flow) evals
-    @Test fun eval_set_timer_15min_remote() = runEval("set_timer_15min", SttMode.Remote)
-    @Test fun eval_set_alarm_750am_remote() = runEval("set_alarm_750am", SttMode.Remote)
-    @Test fun eval_text_eric_shrimp_remote() = runEval("text_eric_shrimp", SttMode.Remote)
-    @Test fun eval_shopping_list_shrimp_remote() = runEval("shopping_list_shrimp", SttMode.Remote)
-    @Test fun eval_reminder_11am_tomorrow_remote() = runEval("reminder_11am_tomorrow", SttMode.Remote)
-    @Test fun eval_reminder_30min_remote() = runEval("reminder_30min", SttMode.Remote)
-    @Test fun eval_note_jared_size10_remote() = runEval("note_jared_size10", SttMode.Remote)
-    @Test fun eval_note_long_half_sizes_remote() = runEval("note_long_half_sizes", SttMode.Remote)
-    @Test fun eval_note_danny_lacurious_remote() = runEval("note_danny_lacurious", SttMode.Remote)
+    @Test fun eval_set_timer_15min_remote() = runEval("set_timer_15min")
+    @Test fun eval_set_alarm_750am_remote() = runEval("set_alarm_750am")
+    @Test fun eval_text_eric_shrimp_remote() = runEval("text_eric_shrimp")
+    @Test fun eval_shopping_list_shrimp_remote() = runEval("shopping_list_shrimp")
+    @Test fun eval_reminder_11am_tomorrow_remote() = runEval("reminder_11am_tomorrow")
+    @Test fun eval_reminder_30min_remote() = runEval("reminder_30min")
+    @Test fun eval_note_jared_size10_remote() = runEval("note_jared_size10")
+    @Test fun eval_note_long_half_sizes_remote() = runEval("note_long_half_sizes")
+    @Test fun eval_note_danny_lacurious_remote() = runEval("note_danny_lacurious")
 
     // ---- Helpers ----
 
@@ -569,18 +525,7 @@ class RingRecordingE2ETest {
         singleOf(::WisprFlowRESTTranscriptionService)
         singleOf(::KirinkiTranscriptionService)
 
-        // Cactus local transcription
-        single { CactusModelProvider() }
-        single<CactusModelPathProvider> { get<CactusModelProvider>() }
-        // STT config — starts as LocalOnly, runEval() updates the flow for Remote mode
-        single {
-            CoreConfigFlow(MutableStateFlow(
-                CoreConfig(sttConfig = STTConfig(
-                    mode = CactusSTTMode.LocalOnly,
-                    modelName = "parakeet-tdt-0.6b-v3"
-                ))
-            ))
-        }
+        single { CoreConfigFlow(MutableStateFlow(CoreConfig(sttConfig = STTConfig(mode = CactusSTTMode.RemoteOnly)))) }
         single<coredevices.analytics.CoreAnalytics> {
             object : coredevices.analytics.CoreAnalytics {
                 override fun logEvent(name: String, parameters: Map<String, Any>?) {}
@@ -594,11 +539,7 @@ class RingRecordingE2ETest {
             }
         }
         single {
-            CactusTranscriptionService(get(), get<CactusModelPathProvider>(), get(), NoOpInferenceBoost(), get())
-        }
-        single { ModelDownloadManager(context) }
-        single {
-            HybridTranscriptionService(get(), get(), get(), get(), get(), PlatformSpeechRecognizer(), get())
+            HybridTranscriptionService(get(), get(), get(), get(), PlatformSpeechRecognizer())
         } binds arrayOf(TranscriptionService::class, LocalTranscriptionService::class)
 
         // MCP tools

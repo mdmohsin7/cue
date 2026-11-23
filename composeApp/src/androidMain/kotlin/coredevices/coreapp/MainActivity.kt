@@ -26,6 +26,7 @@ import theme.ThemeProvider
 
 
 class MainActivity : ComponentActivity() {
+    private val reminderEntry = androidx.compose.runtime.mutableStateOf<String?>(null)
     private val pebbleDeepLinkHandler: PebbleDeepLinkHandler by inject()
     private val pebbleDelegate: PebbleAndroidDelegate by inject()
     private val themeProvider: ThemeProvider by inject()
@@ -47,8 +48,9 @@ class MainActivity : ComponentActivity() {
             pebbleDelegate.initPostPermissions()
         }
 
+        reminderEntry.value = intent?.getStringExtra("jotring.entry")
         setContent {
-            App()
+            coredevices.jotring.JotringNotebook(reminderEntry.value) { reminderEntry.value = null; intent?.removeExtra("jotring.entry") }
         }
 
         lifecycleScope.launch {
@@ -64,6 +66,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        reminderEntry.value = intent.getStringExtra("jotring.entry")
         handleIntent(intent)
     }
 

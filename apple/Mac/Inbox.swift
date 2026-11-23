@@ -1,0 +1,393 @@
+import CryptoKit
+import SwiftUI
+import Network
+import ApplicationServices
+
+final class Inbox: ObservableObject {
+    struct Contact: Identifiable, Codable {
+        var phone: PhoneIdentity
+        var lastSeen: Date
+        var helloSentAt: Date?
+        var disconnectedAt: Date?
+        var id: UUID { phone.id }
+    }
+    @Published private(set) var phones: [Contact] = []
+    @Published var status = ""
+
+    @Published private(set) var notebooks: [UUID: [Capture]] = [:]
+    private var digests: [UUID: String] = [:]
+    private var transfers: [UUID: (digest: String, total: Int, bytes: Data)] = [:]
+    private let notebookDirectory: URL
+    private let port: NWEndpoint.Port
+
+    private func notebookFile(_ id: UUID) -> URL {
+        notebookDirectory.appendingPathComponent(id.uuidString + ".json")
+    }
+
+    func accept(_ chunk: NotebookChunk) throws -> NotebookReceipt {
+        let id = chunk.phone.id
+        guard chunk.phone.platform == "ios", chunk.digest.utf8.count == 64,
+              (1...NotebookChunk.maximumSize).contains(chunk.total),
+              !chunk.bytes.isEmpty, chunk.bytes.count <= NotebookChunk.chunkSize,
+              chunk.offset >= 0, chunk.offset <= chunk.total - chunk.bytes.count
+        else { throw CocoaError(.fileReadCorruptFile) }
+        if chunk.offset == 0 { transfers[id] = (chunk.digest, chunk.total, Data()) }
+        guard transfers[id]?.digest == chunk.digest, transfers[id]?.total == chunk.total,
+              transfers[id]?.bytes.count == chunk.offset else { throw CocoaError(.fileReadCorruptFile) }
+        transfers[id]?.bytes.append(chunk.bytes)
+        let next = chunk.offset + chunk.bytes.count
+        if next == chunk.total {
+            guard let data = transfers.removeValue(forKey: id)?.bytes, NotebookChunk.digest(of: data) == chunk.digest
+            else { throw CocoaError(.fileReadCorruptFile) }
+            let entries = try JSONDecoder().decode([Capture].self, from: data)
+            guard Set(entries.map(\.id)).count == entries.count else { throw CocoaError(.fileReadCorruptFile) }
+            try FileManager.default.createDirectory(at: notebookDirectory, withIntermediateDirectories: true)
+            try data.write(to: notebookFile(id), options: .atomic)
+            notebooks[id] = entries
+            digests[id] = chunk.digest
+        }
+        return NotebookReceipt(digest: chunk.digest, nextOffset: next)
+    }
+
+    func connectedPhones(at date: Date) -> [Contact] {
+        phones.filter { $0.disconnectedAt == nil && date.timeIntervalSince($0.lastSeen) < 40 }
+    }
+
+    private func disconnect(_ notice: MacDisconnect) {
+        guard let index = phones.firstIndex(where: { $0.id == notice.phone.id }),
+              notice.disconnectedAt >= (phones[index].helloSentAt ?? .distantPast),
+              notice.disconnectedAt > (phones[index].disconnectedAt ?? .distantPast) else { return }
+        phones[index].disconnectedAt = notice.disconnectedAt
+        transfers.removeValue(forKey: notice.phone.id)
+        persistPhones()
+    }
+
+    private func heard(_ phone: PhoneIdentity, hello: MacHello?) {
+        guard ["ios", "android"].contains(phone.platform), !phone.name.isEmpty, phone.name.count <= 128 else { return }
+        var contact = Contact(phone: phone, lastSeen: Date(), helloSentAt: hello?.sentAt)
+        if let index = phones.firstIndex(where: { $0.id == phone.id }) {
+            let previous = phones[index]
+            if let ended = previous.disconnectedAt {
+                guard let hello, hello.sentAt.map({ $0 > ended }) ?? true else { return }
+            }
+            contact.helloSentAt = max(hello?.sentAt ?? .distantPast, previous.helloSentAt ?? .distantPast)
+            if previous.disconnectedAt == nil && previous.phone == phone && contact.helloSentAt == previous.helloSentAt &&
+                contact.lastSeen.timeIntervalSince(previous.lastSeen) < 2 { return }
+            phones[index] = contact
+        } else {
+            phones.append(contact)
+            phones.sort { $0.phone.name.localizedCaseInsensitiveCompare($1.phone.name) == .orderedAscending }
+        }
+        persistPhones()
+    }
+
+    private func persistPhones() {
+        if let data = try? JSONEncoder().encode(phones) { defaults.set(data, forKey: "knownPhones") }
+    }
+    @Published var latest = ""
+    @Published private(set) var latestDate: Date?
+    @Published private(set) var capture: IndexCaptureActivity = .idle
+    private var latestCaptureTime = -Double.infinity
+    private var captureExpiry: DispatchWorkItem?
+
+    private func applyCapture(_ update: CaptureUpdate) {
+        let age = Date().timeIntervalSince1970 - update.sentAt
+        guard abs(age) < CaptureUpdate.lifetime, update.sentAt > latestCaptureTime else { return }
+        latestCaptureTime = update.sentAt
+        captureExpiry?.cancel()
+        captureExpiry = nil
+        if capture != update.activity { capture = update.activity }
+        guard capture != .idle else { return }
+        let expiry = DispatchWorkItem { [weak self] in self?.capture = .idle }
+        captureExpiry = expiry
+        DispatchQueue.main.asyncAfter(deadline: .now() + CaptureUpdate.lifetime - max(0, age), execute: expiry)
+    }
+
+    @Published private(set) var accessibilityGranted = AXIsProcessTrusted()
+    private var pastePending = false
+    @Published var automatic: Bool {
+        didSet { defaults.set(automatic, forKey: "autoInsert"); sampleFocus(reset: true) }
+    }
+    private var history = FocusHistory()
+    private var field: AXUIElement?
+    private var targetPID: pid_t?
+    private var window: AXUIElement?
+    private var selection: CFTypeRef?
+    private var fieldToken: UUID?
+    private var timer: Timer?
+    private var observers: [NSObjectProtocol] = []
+    private var awake = true
+    let token: String
+    @Published private(set) var invitation: PairingInvite?
+    private var expires = Date.distantPast
+    private var listener: NWListener?
+
+    func showPairingCode() {
+        startListening()
+        guard listener != nil, !token.isEmpty else { status = "Restart Jotring after unlocking your Keychain."; return }
+        let invite = PairingInvite(token: token)
+        invitation = invite
+        expires = Date().addingTimeInterval(120)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self] in
+            if self?.invitation?.secret == invite.secret { self?.closePairingCode() }
+        }
+    }
+
+    func closePairingCode() { invitation = nil; expires = .distantPast }
+
+    private func respond<T: Encodable>(_ value: T, key: SymmetricKey, to connection: NWConnection) {
+        guard let payload = try? JSONEncoder().encode(value), let sealed = try? Envelope.seal(payload, key: key)
+        else { connection.cancel(); return }
+        connection.send(content: sealed, contentContext: .finalMessage, isComplete: true,
+                        completion: .contentProcessed { _ in })
+    }
+
+    private func redeem(_ body: Data, on connection: NWConnection) {
+        guard Date() < expires, let invitation, let key = Envelope.key(invitation.secret),
+              let plain = try? Envelope.open(body, key: key),
+              let request = try? JSONDecoder().decode(PairRequest.self, from: plain)
+        else { connection.cancel(); return }
+        defaults.set(true, forKey: "pairedReceiver")
+        closePairingCode()
+        respond(PairResponse(claim: request.claim, credential: token), key: key, to: connection)
+    }
+    private let defaults: UserDefaults
+    init(defaults: UserDefaults = .standard, port: NWEndpoint.Port = 47391, notebookDirectory: URL? = nil) {
+        self.port = port
+        self.notebookDirectory = notebookDirectory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Jotring/Notebooks")
+        self.defaults = defaults
+        automatic = defaults.bool(forKey: "autoInsert")
+        if defaults === UserDefaults.standard {
+            do { token = try MacCredential.migrate(defaults: defaults, oldKey: "pairKey", create: true) ?? "" }
+            catch { token = ""; status = "Unlock your Keychain and restart Jotring to enable pairing." }
+        } else { token = Envelope.newKey() } // Isolated local test receiver
+        guard !token.isEmpty else { return }
+        if let data = defaults.data(forKey: "knownPhones"), let saved = try? JSONDecoder().decode([Contact].self, from: data) { phones = saved }
+        for contact in phones {
+            if let data = try? Data(contentsOf: notebookFile(contact.id)),
+               let entries = try? JSONDecoder().decode([Capture].self, from: data) {
+                notebooks[contact.id] = entries
+                digests[contact.id] = NotebookChunk.digest(of: data)
+            }
+        }
+        latest = defaults.string(forKey: "lastText") ?? ""
+        latestDate = defaults.object(forKey: "lastDictationDate") as? Date
+        let center = NSWorkspace.shared.notificationCenter
+        for (name, enabled) in [(NSWorkspace.screensDidSleepNotification, false), (NSWorkspace.sessionDidResignActiveNotification, false), (NSWorkspace.screensDidWakeNotification, true), (NSWorkspace.sessionDidBecomeActiveNotification, true)] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.awake = enabled; self?.sampleFocus(reset: true) })
+        }
+        timer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in self?.sampleFocus() }
+        if !phones.isEmpty || latestDate != nil || !latest.isEmpty || defaults.bool(forKey: "pairedReceiver") {
+            startListening()
+        }
+    }
+
+    private func startListening() {
+        guard listener == nil, !token.isEmpty else { return }
+        do {
+            listener = try NWListener(using: .tcp, on: port)
+            listener?.service = NWListener.Service(name: MacService.name(for: token), type: MacService.type)
+            listener?.stateUpdateHandler = { [weak self] state in
+                if case let .failed(error) = state { self?.listener = nil; self?.status = error.localizedDescription }
+            }
+            listener?.newConnectionHandler = { [weak self] conn in self?.receive(conn) }
+            listener?.start(queue: .main)
+        } catch { status = error.localizedDescription }
+    }
+    private func attribute(_ element: AXUIElement, _ key: CFString) -> CFTypeRef? {
+        var value: CFTypeRef?
+        AXUIElementSetMessagingTimeout(element, 0.15)
+        guard AXUIElementCopyAttributeValue(element, key, &value) == .success else { return nil }
+        return value
+    }
+    private func sampleFocus(reset: Bool = false) {
+        let now = Date().timeIntervalSince1970
+        if reset { fieldToken = nil }
+        let trusted = AXIsProcessTrusted()
+        if accessibilityGranted != trusted { accessibilityGranted = trusted }
+        guard automatic, awake, trusted,
+              let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+              let obj = attribute(AXUIElementCreateApplication(app.processIdentifier), kAXFocusedUIElementAttribute as CFString),
+              CFGetTypeID(obj) == AXUIElementGetTypeID() else { fieldToken = nil; return }
+        let current = obj as! AXUIElement
+        var writable: DarwinBoolean = false
+        let canReplaceSelection = AXUIElementIsAttributeSettable(current, kAXSelectedTextAttribute as CFString, &writable) == .success && writable.boolValue
+        let role = attribute(current, kAXRoleAttribute as CFString) as? String
+        guard attribute(current, kAXSubroleAttribute as CFString) as? String != "AXSecureTextField",
+              canReplaceSelection || role == (kAXTextAreaRole as String) || role == (kAXTextFieldRole as String),
+              let win = attribute(current,kAXWindowAttribute as CFString), CFGetTypeID(win) == AXUIElementGetTypeID(),
+              let range = attribute(current,kAXSelectedTextRangeAttribute as CFString) else { fieldToken = nil; return }
+        if fieldToken == nil || field != current || window != (win as! AXUIElement) || selection.map({ !CFEqual($0, range) }) != false {
+            fieldToken = UUID()
+        }
+        targetPID = app.processIdentifier
+        field = current; window = (win as! AXUIElement); selection = range
+        let idle = [CGEventType.keyDown, .leftMouseDown, .rightMouseDown].map {
+            CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0)
+        }.min() ?? .infinity
+        guard idle.isFinite, idle <= FocusHistory.maxAge else { fieldToken = nil; return }
+        let activity = floor((now-idle)*4)/4
+        history.observe(token: fieldToken, at: now, activity: activity)
+    }
+    deinit {
+        timer?.invalidate()
+        observers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
+    }
+    private func receive(_ conn: NWConnection) {
+        conn.start(queue: .main)
+        DispatchQueue.main.asyncAfter(deadline: .now()+8) { conn.cancel() }
+        conn.receive(minimumIncompleteLength: 4, maximumLength: 4) { data, _, _, _ in
+            guard let data, data.count == 4 else { conn.cancel(); return }
+            let count = data.reduce(0) { ($0 << 8) + Int($1) }
+            guard (29...131072).contains(count) else { conn.cancel(); return }
+            conn.receive(minimumIncompleteLength: count, maximumLength: count) { body, _, _, _ in
+                guard let body, body.count == count, let key = Envelope.key(self.token) else { conn.cancel(); return }
+                guard let plain = try? Envelope.open(body, key: key) else { self.redeem(body, on: conn); return }
+                if let notice = try? JSONDecoder().decode(MacDisconnect.self, from: plain) {
+                    self.disconnect(notice)
+                    self.respond(notice, key: key, to: conn)
+                    return
+                }
+                let hello = try? JSONDecoder().decode(MacHello.self, from: plain)
+                struct Sender: Decodable { var phone: PhoneIdentity? }
+                if let sender = try? JSONDecoder().decode(Sender.self, from: plain), let phone = sender.phone { self.heard(phone, hello: hello) }
+                if let hello {
+                    self.respond(MacHelloReply(challenge: hello.challenge, computerName: Host.current().localizedName ?? "Mac",
+                                               notebookVersion: 1, notebookDigest: hello.phone.flatMap { self.digests[$0.id] }),
+                                 key: key, to: conn)
+                    return
+                }
+                if let chunk = try? JSONDecoder().decode(NotebookChunk.self, from: plain) {
+                    do { self.respond(try self.accept(chunk), key: key, to: conn) }
+                    catch { conn.cancel() }
+                    return
+                }
+                if let update = try? JSONDecoder().decode(CaptureUpdate.self, from: plain) {
+                    self.applyCapture(update)
+                    self.respond(update, key: key, to: conn)
+                    return
+                }
+                self.sampleFocus()
+                if let probe = try? JSONDecoder().decode(FocusProbe.self, from: plain) {
+                    let reply = FocusReply(nonce: probe.nonce, focus: self.history.atPress(probe.pressedAt, now: Date().timeIntervalSince1970))
+                    guard let payload = try? JSONEncoder().encode(reply), let data = try? Envelope.seal(payload, key: key) else {conn.cancel(); return}
+                    conn.send(content: data, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in })
+                    return
+                }
+                guard let note = try? JSONDecoder().decode(Utterance.self, from: plain),
+                      !note.text.isEmpty, abs(Date().timeIntervalSince1970 - note.time) < 86400 else { conn.cancel(); return }
+                var seen = self.defaults.dictionary(forKey: "receipts") as? [String: Double] ?? [:]
+                seen = seen.filter { Date().timeIntervalSince1970 - $0.value < 172800 }
+                var receipt = "received:"
+                if seen[note.id] == nil, let field = note.field,
+                   field != self.fieldToken || self.history.atPress(note.time, now: Date().timeIntervalSince1970)?.token != field {
+                    receipt = "deferred:"
+                } else if seen[note.id] == nil {
+                    self.latest = note.text
+                    self.defaults.set(note.text, forKey: "lastText")
+                    self.latestDate = Date(timeIntervalSince1970: note.time)
+                    self.defaults.set(self.latestDate, forKey: "lastDictationDate")
+                    seen[note.id] = Date().timeIntervalSince1970
+                    self.defaults.set(seen, forKey: "receipts")
+                    self.status = "Received"
+                    if self.automatic, let wanted = note.field, wanted == self.fieldToken, let field = self.field,
+                       self.history.atPress(note.time, now: Date().timeIntervalSince1970)?.token == wanted {
+                        self.insert(note.text, into: field)
+                    } else { self.status = "Dictation saved. Copy when ready." }
+                }
+                if let ack = try? Envelope.seal(Data((receipt + note.id).utf8), key: key) {
+                    conn.send(content: ack, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in })
+                }
+            }
+        }
+    }
+    private func insert(_ text: String, into field: AXUIElement) {
+        guard let pid = targetPID,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+              let token = fieldToken,
+              let selected = selection, CFGetTypeID(selected) == AXValueGetTypeID(), AXValueGetType(selected as! AXValue) == .cfRange else {
+            status = "Focus changed. Use Copy dictation."
+            return
+        }
+        let before = selected as! AXValue
+        let app = AXUIElementCreateApplication(pid)
+        // Invoke the editor's ordinary Paste action so web composers receive a paste/input event.
+        // Some Electron editors report success for an AXSelectedText write but ignore the edit.
+        guard !pastePending else { status = "Another paste is finishing. Use Copy dictation."; return }
+        guard let menu = pasteItem(in: app) else {
+            // Native text fields may be writable even in an app with no Edit menu.
+            sampleFocus()
+            guard fieldToken == token,
+                  AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString) == .success else {
+                status = "This editor did not accept dictation. Use Copy dictation."
+                return
+            }
+            status = "Text edit requested"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.verifyInsertion(text, field: field, pid: pid, before: before)
+            }
+            return
+        }
+        let board = NSPasteboard.general
+        let oldCount = board.changeCount
+        var oldItems: [NSPasteboardItem] = []
+        for item in board.pasteboardItems ?? [] {
+            let copy = NSPasteboardItem()
+            for type in item.types {
+                guard let data = item.data(forType: type), copy.setData(data, forType: type) else {
+                    status = "Could not preserve the clipboard. Use Copy dictation."
+                    return
+                }
+            }
+            oldItems.append(copy)
+        }
+        sampleFocus()
+        guard board.changeCount == oldCount, fieldToken == token,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+            status = "Focus or clipboard changed. Use Copy dictation."
+            return
+        }
+        pastePending = true
+        board.clearContents()
+        let wrote = board.setString(text, forType: .string)
+        let stagedCount = board.changeCount
+        let pasted = wrote && AXUIElementPerformAction(menu, kAXPressAction as CFString) == .success
+        status = pasted ? "Paste requested in " + (NSWorkspace.shared.frontmostApplication?.localizedName ?? "editor") : "Paste failed. Use Copy dictation."
+        // Never overwrite a newer copy operation while the target is handling Paste.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            if board.changeCount == stagedCount {
+                board.clearContents()
+                if !oldItems.isEmpty { board.writeObjects(oldItems) }
+            }
+            self?.pastePending = false
+            if pasted { self?.verifyInsertion(text, field: field, pid: pid, before: before) }
+        }
+    }
+
+    private func verifyInsertion(_ text: String, field: AXUIElement, pid: pid_t, before: AXValue) {
+        guard latest == text, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+              let value = attribute(field, kAXValueAttribute as CFString) as? NSString else { return }
+        var range = CFRange()
+        let length = (text as NSString).length
+        guard AXValueGetValue(before, .cfRange, &range), range.location >= 0,
+              range.location <= value.length, length <= value.length - range.location else { return }
+        if value.substring(with: NSRange(location: range.location, length: length)) == text { status = "Inserted" }
+    }
+
+    private func pasteItem(in app: AXUIElement) -> AXUIElement? {
+        guard let object = attribute(app, kAXMenuBarAttribute as CFString),
+              CFGetTypeID(object) == AXUIElementGetTypeID(),
+              let headings = attribute(object as! AXUIElement, kAXChildrenAttribute as CFString) as? [AXUIElement] else { return nil }
+        for heading in headings {
+            guard let menus = attribute(heading, kAXChildrenAttribute as CFString) as? [AXUIElement],
+                  let menu = menus.first,
+                  let items = attribute(menu, kAXChildrenAttribute as CFString) as? [AXUIElement] else { continue }
+            for item in items {
+                let shortcut = attribute(item, kAXMenuItemCmdCharAttribute as CFString) as? String
+                let modifiers = attribute(item, kAXMenuItemCmdModifiersAttribute as CFString) as? NSNumber
+                if shortcut?.lowercased() == "v" && modifiers?.intValue == 0 { return item }
+            }
+        }
+        return nil
+    }
+}

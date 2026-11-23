@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.onStart
 
 /** A pbw ships one watchapp and at most one plugin, so its page names which it means. */
 object ConfigScriptIds {
@@ -69,6 +70,10 @@ class ConfigPageSessions(private val libPebble: LibPebble) {
             else combine(devices.map { it.currentPKJSSession }) { sessions ->
                 sessions.firstOrNull { it?.uuid?.toString() == uuid }
             }
+        }
+        .onStart {
+            // A ring-only installation may never load the watch list.
+            if (libPebble.configMessageTarget(uuid) != null) emit(null)
         }
         .distinctUntilChanged()
         .map { pkjs ->

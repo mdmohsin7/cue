@@ -44,7 +44,7 @@ class AppstorePluginStore(
             val storeApp = store.storeApp ?: return@mapNotNull null
             val metadata = storeApp.pluginMetadata() ?: return@mapNotNull null
             listed[app.uuid] = store
-            StorePlugin(metadata, configurable = storeApp.plugin?.configPage != null)
+            StorePlugin(metadata, configurable = storeApp.plugin?.configPage != null, iconUrl = app.listImageUrl)
         }
     }
 

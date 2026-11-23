@@ -121,7 +121,7 @@ fun missingAgentRoute(current: GestureDestination, agents: List<DestinationItem>
     (current as? GestureDestination.AgentPlugin)
         ?.takeIf { route -> agents != null && agents.none { it is DestinationItem.Installed && it.route == route } }
 
-/** Agent plugins are not listed here: the sheet groups them under "Other agents" after [GestureDestination.LocalAgent].
+/** Agent plugins are not listed here: the sheet groups them under "Other agents" after [GestureDestination.IndexAgent].
  *  [musicControl] is false where the platform can't control media; clicks can still go to a webhook or agent command. */
 fun destinationsFor(
     kind: GestureKind,
@@ -137,7 +137,6 @@ fun destinationsFor(
     )
     GestureKind.Recording -> listOf(
         GestureDestination.IndexAgent,
-        GestureDestination.LocalAgent,
         GestureDestination.WebSearch,
         GestureDestination.WebhookOnly,
         GestureDestination.Nothing,
@@ -184,8 +183,8 @@ private fun GestureDestination.optionLabel(agentTitles: Map<String, String>?): S
 
 private val GestureDestination.optionSub: String?
     get() = when (this) {
-        GestureDestination.IndexAgent -> "Takes actions for you in the cloud, on this phone when offline"
-        GestureDestination.LocalAgent -> "Runs on this phone only. Experimental, supports fewer actions"
+        GestureDestination.IndexAgent -> "Takes actions for you in the cloud, when connected"
+        GestureDestination.LocalAgent -> "Legacy route. Choose another agent."
         GestureDestination.WebSearch -> "Answer lands in your feed"
         GestureDestination.WebhookOnly -> "Recording to your endpoint, kept in your feed"
         GestureDestination.Webhook -> "Click count and your payload to your endpoint"
@@ -516,7 +515,7 @@ private fun GestureDestinationSheet(
                     },
                 )
                 val showOtherAgents = agentDestinations == null || agentDestinations.isNotEmpty() || missingAgent != null
-                if (option == GestureDestination.LocalAgent && showOtherAgents) {
+                if (option == GestureDestination.IndexAgent && showOtherAgents) {
                     OtherAgentsGroup(
                         agents = agentDestinations,
                         missing = missingAgent,

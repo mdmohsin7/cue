@@ -121,6 +121,7 @@ interface LibPebble : Scanning, RequestSync, LockerApi, NotificationApps, CallMa
     SystemGeolocation, Timeline, Vibrations, Weather, HealthDataApi, Plugins, AppPermissionsApi,
     PluginFileAccessApi, NotificationReplies, AppDataUsageApi, PluginActionLogApi {
     fun init()
+    fun initAgentPlugins()
 
     val config: StateFlow<LibPebbleConfig>
     fun updateConfig(config: LibPebbleConfig)
@@ -578,6 +579,8 @@ class LibPebble3(
     PluginActionLogApi by pluginActionLog {
     private val logger = Logger.withTag("LibPebble3")
     private val initialized = AtomicBoolean(false)
+
+    override fun initAgentPlugins() = lockerPluginLoader.init()
 
     override fun init() {
         if (!initialized.compareAndSet(expectedValue = false, newValue = true)) {

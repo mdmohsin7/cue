@@ -1,0 +1,170 @@
+package coredevices.jotring
+
+import android.content.Context
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
+import android.util.Base64
+import java.io.DataOutputStream
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import javax.crypto.Cipher
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONObject
+
+internal object MacLink {
+    private const val prefix = "indexvoice:pair:"
+    private const val type = "_indexvoice._tcp."
+    data class Presence(val name: String = "Mac connection", val label: String = "Not paired")
+    private val state = kotlinx.coroutines.flow.MutableStateFlow(Presence())
+    val presence: kotlinx.coroutines.flow.StateFlow<Presence> = state
+    private val checkLock = kotlinx.coroutines.sync.Mutex()
+    private var identity: JSONObject? = null
+    @Synchronized private fun phone(ctx: Context): JSONObject {
+        identity?.let { return it }
+        val prefs = ctx.getSharedPreferences("jotring.device", Context.MODE_PRIVATE)
+        val id = prefs.getString("id", null) ?: UUID.randomUUID().toString().also {
+            check(prefs.edit().putString("id", it).commit())
+        }
+        val name = android.provider.Settings.Global.getString(ctx.contentResolver, "device_name")
+            ?.takeIf { it.isNotBlank() } ?: android.os.Build.MODEL
+        return JSONObject().put("id", id).put("platform", "android").put("name", name.take(128)).also { identity = it }
+    }
+    suspend fun refresh(ctx: Context) = checkLock.withLock {
+        if (Secrets.read(ctx, "mac") == null) { state.value = Presence(); return@withLock }
+        val last = ctx.getSharedPreferences("jotring.device", Context.MODE_PRIVATE).getString("macName", null) ?: "Mac"
+        if (state.value.label in listOf("Not paired", "Paired")) state.value = Presence(last, "Checking…")
+        try {
+            val name = check(ctx)
+            state.value = Presence(name, "Connected")
+            ctx.getSharedPreferences("jotring.device", Context.MODE_PRIVATE).edit().putString("macName", name).apply()
+        } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+        catch (_: Exception) { state.value = Presence(last, "Unavailable") }
+    }
+    fun pauseChecks() {
+        if (state.value.label != "Not paired") state.value = presence.value.copy(label = "Paired")
+    }
+    private var cached: Pair<String, InetSocketAddress>? = null
+
+    private fun serviceName(token: String): String {
+        val hash = MessageDigest.getInstance("SHA-256").digest(token.toByteArray())
+        return "IndexDesk-" + hash.take(12).joinToString("") { "%02x".format(it) }
+    }
+
+    @Suppress("DEPRECATION")
+    @Synchronized private fun resolve(ctx: Context, name: String): InetSocketAddress {
+        cached?.takeIf { it.first == name }?.let { return it.second }
+        val nsd = ctx.getSystemService(NsdManager::class.java)
+        val future = CompletableFuture<InetSocketAddress>()
+        val discovery = object : NsdManager.DiscoveryListener {
+            override fun onServiceFound(info: NsdServiceInfo) {
+                if (info.serviceName != name || future.isDone) return
+                nsd.resolveService(info, object : NsdManager.ResolveListener {
+                    override fun onResolveFailed(s: NsdServiceInfo, error: Int) { future.completeExceptionally(IllegalStateException("Mac discovery failed")) }
+                    override fun onServiceResolved(s: NsdServiceInfo) { future.complete(InetSocketAddress(s.host, s.port)) }
+                })
+            }
+            override fun onDiscoveryStarted(t: String) {}
+            override fun onDiscoveryStopped(t: String) {}
+            override fun onStartDiscoveryFailed(t: String, error: Int) { future.completeExceptionally(IllegalStateException("Mac discovery unavailable")) }
+            override fun onStopDiscoveryFailed(t: String, error: Int) {}
+            override fun onServiceLost(s: NsdServiceInfo) {}
+        }
+        nsd.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, discovery)
+        try { return future.get(4, TimeUnit.SECONDS).also { cached = name to it } }
+        finally { runCatching { nsd.stopServiceDiscovery(discovery) } }
+    }
+
+    private fun exchange(ctx: Context, service: String, token: String, message: JSONObject): String {
+        val key = SecretKeySpec(Base64.decode(token, Base64.DEFAULT), "ChaCha20")
+        val nonce = ByteArray(12).also(SecureRandom()::nextBytes)
+        val cipher = Cipher.getInstance("ChaCha20/Poly1305/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key, IvParameterSpec(nonce))
+        val body = nonce + cipher.doFinal(message.put("phone", phone(ctx)).toString().toByteArray())
+        require(body.size <= 131072)
+        return try {
+            Socket().use { socket ->
+                socket.connect(resolve(ctx, service), 2500)
+                socket.soTimeout = 5000
+                DataOutputStream(socket.getOutputStream()).apply { writeInt(body.size); write(body); flush() }
+                val bytes = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(1024)
+                val input = socket.getInputStream()
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count == -1) break
+                    require(bytes.size() + count <= 8192)
+                    bytes.write(buffer, 0, count)
+                }
+                val reply = bytes.toByteArray()
+                require(reply.size >= 28)
+                cipher.init(Cipher.DECRYPT_MODE, key, IvParameterSpec(reply, 0, 12))
+                cipher.doFinal(reply, 12, reply.size - 12).decodeToString()
+            }
+        } catch (e: Exception) {
+            synchronized(this) { if (cached?.first == service) cached = null }
+            throw e
+        }
+    }
+
+    suspend fun pair(ctx: Context, code: String) = withContext(Dispatchers.IO) {
+        require(code.startsWith(prefix) && code.length <= 1024)
+        val invite = JSONObject(Base64.decode(code.removePrefix(prefix), Base64.DEFAULT).decodeToString())
+        val name = invite.getString("service")
+        require(invite.getInt("version") == 1 && name.matches(Regex("IndexDesk-[0-9a-f]{24}")))
+        val nonce = UUID.randomUUID().toString()
+        val reply = JSONObject(exchange(ctx, name, invite.getString("secret"), JSONObject().put("claim", nonce)))
+        val key = reply.getString("credential")
+        require(reply.getString("claim").equals(nonce, true) && Base64.decode(key, Base64.DEFAULT).size == 32 && serviceName(key) == name)
+        Secrets.save(ctx, "mac", key)
+    }
+
+    suspend fun check(ctx: Context): String = withContext(Dispatchers.IO) {
+        val key = requireNotNull(Secrets.read(ctx, "mac"))
+        val nonce = UUID.randomUUID().toString()
+        val reply = JSONObject(exchange(ctx, serviceName(key), key, JSONObject().put("challenge", nonce)))
+        require(reply.getString("challenge").equals(nonce, true))
+        reply.getString("computerName")
+    }
+
+    fun capture(ctx: Context, activity: String, time: Double) {
+        val key = Secrets.read(ctx, "mac") ?: return
+        runCatching { exchange(ctx, serviceName(key), key, JSONObject().put("activity", activity).put("sentAt", time)) }
+    }
+
+    fun route(ctx: Context, entry: Entry, pressed: Long): Boolean {
+        if (pressed <= 0 || System.currentTimeMillis() - pressed !in 0L..120000L) return true
+        val prefs = ctx.book()
+        val routeKey = "mac.field." + entry.id
+        val key = Secrets.read(ctx, "mac")
+        val phone = JotringKeyboard.atPress(pressed)
+        var field = prefs.getString(routeKey, null)
+        if (field == null && key != null) {
+            val nonce = UUID.randomUUID().toString()
+            val reply = runCatching { JSONObject(exchange(ctx, serviceName(key), key, JSONObject().put("nonce", nonce).put("pressedAt", pressed / 1000.0))) }.getOrNull()
+            val focus = reply?.takeIf { it.optString("nonce").equals(nonce, true) }?.optJSONObject("focus")
+            if (focus != null && (phone == null || focus.getDouble("activity") * 1000 > phone.activity + 1000)) {
+                field = focus.getString("token")
+                check(prefs.edit().putString(routeKey, field).commit())
+            }
+        }
+        if (field == null) {
+            phone?.let { JotringKeyboard.offer(entry, it.token) }
+            return true
+        }
+        if (key == null) return false
+        val note = JSONObject().put("id", entry.id).put("time", pressed / 1000.0).put("text", entry.text).put("field", field)
+        val reply = runCatching { exchange(ctx, serviceName(key), key, note) }.getOrNull()
+        return (reply == "received:" + entry.id || reply == "deferred:" + entry.id).also {
+            if (it) prefs.edit().remove(routeKey).apply()
+        }
+    }
+}

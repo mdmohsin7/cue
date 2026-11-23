@@ -112,7 +112,6 @@ class MainApplication : Application(), SingletonImageLoader.Factory, Configurati
         configureFileOpenAliases()
         setupExceptionHandler()
         experimentalDevices.appInit()
-        // Cactus telemetry is initialized via CommonAppDelegate.initCactus()
         pebbleAppDelegate.init()
         configureStrictMode()
         NotifierManager.initialize(
@@ -123,6 +122,7 @@ class MainApplication : Application(), SingletonImageLoader.Factory, Configurati
         )
         scheduleBackgroundJob(AppContext(this), coreConfigHolder.config.value)
         commonAppDelegate.init()
+        coredevices.jotring.startJotring(this)
         pebbleBackgroundManager.monitorToStartBackground()
     }
 

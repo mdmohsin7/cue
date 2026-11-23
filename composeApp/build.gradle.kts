@@ -52,11 +52,10 @@ kotlin {
     // Make xcode invoke gradle from the right place
     tasks.register("fixXcodeProject") {
         val xcodeProjectFile = project.file("../iosApp/Pods/Pods.xcodeproj/project.pbxproj")
-        val rootProjectPath = rootProject.projectDir.absolutePath
         doLast {
             if (xcodeProjectFile.exists()) {
                 var content = xcodeProjectFile.readText()
-                content = content.replace("gradlew\\\" -p \\\"\$REPO_ROOT\\\"", "gradlew\\\" -p \\\"$rootProjectPath\\\"")
+                content = content.replace("gradlew\\\" -p \\\"\$REPO_ROOT\\\"", "gradlew\\\" -p \\\"\$REPO_ROOT/..\\\"")
                 xcodeProjectFile.writeText(content)
             } else {
                 logger.warn("Xcode project file not found, skipping fix: ${xcodeProjectFile.path}")
@@ -86,7 +85,7 @@ kotlin {
             source = git("https://github.com/invertase/firestore-ios-sdk-frameworks.git") {
                 // 12.19.3 — pinned here by commit because the synthetic Podfile's lock lives
                 // under build/ and is never committed
-                commit = "cc9a5e005ca9b5a08e0811490a76a189f50642bb"
+                tag = "12.19.3"
             }
         }
         // The binary FirebaseFirestoreInternal is static, so its C deps must be linked here

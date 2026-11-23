@@ -53,8 +53,6 @@ internal val viewmodelModule = module {
         RingButtonViewModel(
             gestureRouting = get(),
             webhookPreferences = get(),
-            cactusModelProvider = get(),
-            appScope = get(),
             platform = get(),
             destinations = get(),
         )

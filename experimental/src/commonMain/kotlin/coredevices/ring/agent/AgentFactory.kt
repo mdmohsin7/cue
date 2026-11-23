@@ -1,6 +1,5 @@
 package coredevices.ring.agent
 
-import com.cactus.isCactusSupported
 import coredevices.indexai.agent.Agent
 import coredevices.indexai.data.entity.ConversationMessageDocument
 import coredevices.ring.database.Preferences
@@ -17,9 +16,6 @@ class AgentFactory: KoinComponent {
 
     private val signedIn get() = Firebase.auth.currentUser?.emailOrNull != null
 
-    private fun local(conversation: List<ConversationMessageDocument>): Agent =
-        get<IndexAgentCactus> { parametersOf(conversation) }
-
     private fun remote(conversation: List<ConversationMessageDocument>): Agent =
         get<IndexAgentNenya> { parametersOf(conversation, prefs.defaultCaptureType.value) }
 
@@ -28,21 +24,12 @@ class AgentFactory: KoinComponent {
         existingConversation: List<ConversationMessageDocument> = emptyList()
     ): Agent {
         return when (mode) {
-            ChatMode.Normal -> when {
-                !isCactusSupported() -> {
-                    if (!signedIn) {
-                        throw AgentAuthenticationException("User must be authenticated to use online LLM agent")
-                    }
-                    remote(existingConversation)
-                }
-                !signedIn -> local(existingConversation)
-                else -> FallbackAgent(
-                    primary = remote(existingConversation),
-                    fallback = local(existingConversation),
-                    initialConversation = existingConversation,
-                )
+            ChatMode.Normal -> {
+                if (!signedIn) throw AgentAuthenticationException("Sign in to use the online Index agent")
+                remote(existingConversation)
             }
-            ChatMode.Local -> local(existingConversation)
+            // A saved offline-only choice must never forward a conversation to a server.
+            ChatMode.Local -> throw IllegalStateException("The legacy offline Index agent is unavailable in Jotring")
             // Always online, because, well, search
             ChatMode.Search -> {
                 if (!signedIn) {
@@ -57,9 +44,9 @@ class AgentFactory: KoinComponent {
 class AgentAuthenticationException(message: String): Exception(message)
 
 sealed interface ChatMode {
-    /** The Index agent: online (Nenya), falling back to on-device (Cactus) where supported. */
+    /** The online Index agent. */
     data object Normal : ChatMode
-    /** The on-device (Cactus) Index agent only. */
+    /** Retained for previously saved offline-only routes. */
     data object Local : ChatMode
     data object Search : ChatMode
 }

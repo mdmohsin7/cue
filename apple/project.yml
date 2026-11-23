@@ -1,0 +1,24 @@
+name: Jotring
+targets:
+  Jotring:
+    type: application
+    platform: macOS
+    deploymentTarget: "13.0"
+    sources:
+      - Mac
+      - Shared
+      - path: ../iosApp/iosApp/Assets.xcassets/IndexSketch.imageset/ring.png
+        buildPhase: resources
+    configFiles:
+      Debug: ../iosApp/Configuration/Config.xcconfig
+      Release: ../iosApp/Configuration/Config.xcconfig
+    settings:
+      base:
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CURRENT_PROJECT_VERSION: 2
+        MARKETING_VERSION: "1.0"
+        PRODUCT_NAME: Jotring
+        PRODUCT_BUNDLE_IDENTIFIER: $(JOTRING_MAC_APP_ID)
+        INFOPLIST_FILE: Jotring-Info.plist
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: 5.0

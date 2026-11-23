@@ -14,5 +14,4 @@ interface CactusModelPathProvider {
     fun getIncompatibleModels(): List<String>
     fun deleteModel(modelName: String)
     fun getModelSizeBytes(modelName: String): Long
-    fun initTelemetry()
 }

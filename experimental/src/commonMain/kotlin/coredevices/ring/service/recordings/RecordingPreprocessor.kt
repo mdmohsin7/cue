@@ -1,6 +1,5 @@
 package coredevices.ring.service.recordings
 
-import co.touchlab.kermit.Logger
 import coredevices.ring.storage.RecordingStorage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -9,8 +8,6 @@ import kotlinx.io.Source
 import kotlinx.io.readShortLe
 import kotlinx.io.writeShortLe
 import kotlin.math.sqrt
-import kotlin.time.TimeSource
-import kotlin.time.measureTime
 
 class RecordingPreprocessor(
     private val recordingStorage: RecordingStorage
@@ -22,7 +19,15 @@ class RecordingPreprocessor(
         private const val MAX_GAIN = 17f
         // Frames with RMS below this are considered silence and excluded from measurement
         private const val NOISE_FLOOR_RMS = 100.0
-        private val logger = Logger.withTag("RecordingPreprocessor")
+
+        internal fun prepareSamples(samples: ShortArray, sampleRate: Int) {
+            ButterworthHighPassFilter(sampleRate, 30.0, order = 4).process(samples)
+            val gain = computeGain(samples, sampleRate * 20 / 1000)
+            for (i in samples.indices) {
+                samples[i] = (samples[i] * gain).toInt()
+                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+            }
+        }
 
         internal fun computeGain(samples: ShortArray, frameSize: Int): Float {
             // Compute RMS over voiced frames only (frames above the noise floor)
@@ -68,35 +73,10 @@ class RecordingPreprocessor(
             readAllSamples(fileSource, info.size)
         }
 
-        // Run high pass filter first so gain is calculated on the filtered audio
-        // (removes low-frequency noise/pressure noise from handling)
-        val took = measureTime {
-            withContext(Dispatchers.Default) {
-                val highPassFilter = ButterworthHighPassFilter(info.cachedMetadata.sampleRate, 30.0, order = 4)
-                highPassFilter.process(allSamples)
-            }
-        }
-        logger.d { "Applied high-pass filter to file $fileId in ${took.inWholeMilliseconds}ms" }
-
-        val frameDurationMs = 20
-        // Compute whole-file gain based on average RMS of voiced frames, then apply uniformly (preserving relative dynamics for AI)
-        val start = TimeSource.Monotonic.markNow()
-        val gain = withContext(Dispatchers.Default) {
-            computeGain(allSamples, (info.cachedMetadata.sampleRate * frameDurationMs) / 1000)
-        }
-        logger.d { "Computed gain of $gain for file $fileId in ${start.elapsedNow().inWholeMilliseconds}ms" }
-        // Write out processed audio to 'normal' file
-        recordingStorage.openRecordingSink(fileId, info.cachedMetadata.sampleRate, info.cachedMetadata.mimeType).use { sink ->
-            val took = TimeSource.Monotonic.measureTime {
-                for (s in allSamples) {
-                    val amplified = (s * gain)
-                        .toInt()
-                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-                        .toShort()
-                    sink.writeShortLe(amplified)
-                }
-            }
-            logger.d { "Applied gain to file $fileId in ${took.inWholeMilliseconds}ms" }
+        val rate = info.cachedMetadata.sampleRate
+        withContext(Dispatchers.Default) { prepareSamples(allSamples, rate) }
+        recordingStorage.openRecordingSink(fileId, rate, info.cachedMetadata.mimeType).use { sink ->
+            for (sample in allSamples) sink.writeShortLe(sample)
         }
     }
 

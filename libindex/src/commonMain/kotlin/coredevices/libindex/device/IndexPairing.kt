@@ -165,16 +165,20 @@ class RealIndexPairing(
                             logger.d { "Erased collections on satellite ${device.identifier.asString}" }
                             ringHacksDelegate.wipedCollectionsBeforeTransfer(satellite)
                         } ?: logger.w { "Could not find satellite with id ${device.identifier.asString} to erase collections" }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         logger.e(e) { "Failed to erase collections on satellite ${device.identifier.asString}" }
-                        return@withContext IndexPairingResult.EraseFailed(e)
+                        val failure = IndexPairingResult.EraseFailed(e)
+                        deviceRepo.setPairingState(device.identifier, device.name, IndexPairingState.Error(failure))
+                        return@withContext failure
                     }
                     prefs.setRingPaired(device.identifier.asString)
                     withTimeout(3.seconds) {
                         prefs.ringPaired.first { it == device.identifier.asString }
                     }
+                    IndexPairingResult.Success
                 }
-                IndexPairingResult.Success
             }
         }
     }
