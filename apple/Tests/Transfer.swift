@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Network
 import CryptoKit
@@ -5,6 +6,25 @@ import CryptoKit
 // Run as a separate CLI so the check never writes to the real app's inbox or pastes text.
 @main struct TransferCheck {
     static func main() {
+        _ = NSApplication.shared
+        let panel = DeskRecallPreview()
+        let source = RecallSource(id: "fixture", text: "Cedar Hall", created_at: 1)
+        var accepted = 0
+        func offer(_ hasFocus: Bool) -> UUID {
+            panel.show(query: "Where?", answer: source.text, sources: [source], pickField: false, canConfirm: true) {
+                if hasFocus { accepted += 1 }; return hasFocus
+            }!
+        }
+        let first = offer(true), second = offer(true)
+        precondition(panel.confirm(first) == "inactive" && accepted == 0)
+        precondition(panel.confirm(second) == "inserted" && accepted == 1)
+        precondition(panel.confirm(second) == "inactive" && accepted == 1)
+        let changed = offer(false)
+        precondition(panel.confirm(changed) == "focusChanged" && accepted == 1)
+        let dismissed = offer(true)
+        panel.close()
+        precondition(panel.confirm(dismissed) == "inactive" && accepted == 1)
+        print("Ring confirmation, supersession, focus changes and duplicate clicks passed.")
         let a = UUID(), b = UUID()
         var history = FocusHistory()
         history.observe(token:a, at:100, activity:99)
@@ -73,6 +93,18 @@ import CryptoKit
                 }
             }
         }
+        func checkRecallPreview() {
+            let endpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: port)
+            let packet: [String: Any] = ["type":"recall.preview", "id":"test-preview",
+                "query":"Where?", "answer":"Willow Lake", "sources":[],
+                "field":UUID().uuidString, "pressedAt":Date().timeIntervalSince1970]
+            MacExchange.send(try! JSONSerialization.data(withJSONObject: packet), to: endpoint, key: key) { data in
+                precondition(data == Data("deferred:test-preview".utf8))
+                precondition(inbox.latest.isEmpty)
+                print("Recall safely deferred on a changed field.")
+                checkDeliveries()
+            }
+        }
         func checkCapture() {
             let endpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: port)
             let now = Date().timeIntervalSince1970
@@ -93,7 +125,7 @@ import CryptoKit
                             sendActivity(.idle, at: now + 0.1, expecting: .idle) {
                                 precondition(inbox.latest.isEmpty && defaults.dictionary(forKey: "receipts") == nil)
                                 print("Authenticated capture updates, ordering, clearing and expiry passed.")
-                                checkDeliveries()
+                                checkRecallPreview()
                             }
                         }
                     }

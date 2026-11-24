@@ -3,20 +3,27 @@ import SwiftUI
 
 final class Notebook: ObservableObject {
     static let shared = Notebook(url: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("IndexVoice/Notebook.json"), legacy: olderCaptures)
+        .appendingPathComponent("IndexVoice/Notebook.json"), legacy: olderCaptures, restoreAccount: true)
     struct Archive: Codable {
         var entries: [Capture] = []
         var removedRingIDs: Set<String> = []
+        var cloud: CloudJournal? = nil
     }
     @Published private(set) var entries: [Capture] = []
     @Published var issue: String?
     @Published var openedReminder: String?
-    private let url: URL
+    let localURL: URL
+    private(set) var activeURL: URL
+    private(set) var cloudScope: String?
+    private(set) var cloudJournal: CloudJournal?
+    var removedRingIDs: Set<String> { removed }
+
     private var removed = Set<String>()
     private(set) var loaded = false
 
-    init(url: URL, legacy: () -> [Utterance]) {
-        self.url = url
+    init(url: URL, legacy: () -> [Utterance], restoreAccount: Bool = false) {
+        self.localURL = url
+        self.activeURL = url
         do {
             if FileManager.default.fileExists(atPath: url.path) {
                 let data = try JSONDecoder().decode(Archive.self, from: Data(contentsOf: url))
@@ -25,10 +32,29 @@ final class Notebook: ObservableObject {
             } else {
                 var ids = Set<String>()
                 let previous = legacy().filter { !$0.text.isEmpty && ids.insert($0.id).inserted }.map(Capture.init)
-                try commit(previous, removed: [])
+                try persist(Archive(entries: previous), at: url, scope: nil)
             }
             loaded = true
-        } catch { issue = "Couldn’t open the notebook. Unlock your iPhone and reopen Jotring." }
+            if restoreAccount, let account = CloudSession.read(), account.syncing {
+                try openCloud(scope: account.scope, importing: false)
+            }
+        } catch { loaded = false; issue = "Couldn’t open the notebook. Unlock your iPhone and reopen Jotring." }
+    }
+
+    private init(localURL: URL, archiveURL: URL, scope: String?) throws {
+        self.localURL = localURL
+        self.activeURL = archiveURL
+        try openArchive(archiveURL, scope: scope)
+    }
+
+    func notebook(for scope: String?) throws -> Notebook {
+        if scope == cloudScope { return self }
+        let url: URL
+        if let scope {
+            guard scope.count == 64, scope.allSatisfy({ $0.isHexDigit }) else { throw CloudIssue.invalidReply }
+            url = localURL.deletingLastPathComponent().appendingPathComponent("Accounts/\(scope)/Notebook.json")
+        } else { url = localURL }
+        return try Notebook(localURL: localURL, archiveURL: url, scope: scope)
     }
 
     private static func olderCaptures() -> [Utterance] {
@@ -45,13 +71,36 @@ final class Notebook: ObservableObject {
         return notes
     }
 
-    private func commit(_ values: [Capture], removed: Set<String>) throws {
-        let ordered = values.sorted { $0.created == $1.created ? $0.id > $1.id : $0.created > $1.created }
-        let data = try JSONEncoder().encode(Archive(entries: ordered, removedRingIDs: removed))
+    func localArchive() throws -> Archive {
+        try JSONDecoder().decode(Archive.self, from: Data(contentsOf: localURL))
+    }
+
+    func openArchive(_ url: URL, scope: String?) throws {
+        let archive = try JSONDecoder().decode(Archive.self, from: Data(contentsOf: url))
+        install(archive, at: url, scope: scope)
+    }
+
+    private func install(_ archive: Archive, at url: URL, scope: String?) {
+        activeURL = url
+        cloudScope = scope
+        cloudJournal = archive.cloud
+        removed = archive.removedRingIDs
+        entries = archive.entries.sorted { $0.created == $1.created ? $0.id > $1.id : $0.created > $1.created }
+        loaded = true
+    }
+
+    func persist(_ archive: Archive, at url: URL, scope: String?) throws {
+        let data = try JSONEncoder().encode(archive)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: url, options: .atomic)
-        self.removed = removed
-        entries = ordered
+        install(archive, at: url, scope: scope)
+    }
+
+    private func commit(_ values: [Capture], removed: Set<String>, change: Capture, deleted: Bool = false) throws {
+        var journal = cloudJournal
+        journal?.record(change, deleted: deleted)
+        try persist(Archive(entries: values, removedRingIDs: removed, cloud: journal), at: activeURL, scope: cloudScope)
+        if journal != nil { NotificationCenter.default.post(name: .jotringCloudChanged, object: nil) }
     }
 
     func containsRecording(_ id: String) -> Bool {
@@ -82,13 +131,27 @@ final class Notebook: ObservableObject {
 
     func save(_ item: Capture) throws {
         guard loaded else { throw CocoaError(.fileReadUnknown) }
-        try commit(entries.filter { $0.id != item.id } + [item], removed: removed)
+        try commit(entries.filter { $0.id != item.id } + [item], removed: removed, change: item)
+    }
+
+    private func otherLibraryHasRecording(_ id: String) -> Bool {
+        let accounts = localURL.deletingLastPathComponent().appendingPathComponent("Accounts")
+        var archives = [localURL]
+        if FileManager.default.fileExists(atPath: accounts.path) {
+            guard let folders = try? FileManager.default.contentsOfDirectory(at: accounts, includingPropertiesForKeys: nil) else { return true }
+            archives += folders.map { $0.appendingPathComponent("Notebook.json") }
+        }
+        for url in archives where url.standardizedFileURL != activeURL.standardizedFileURL {
+            guard let data = try? Data(contentsOf: url), let archive = try? JSONDecoder().decode(Archive.self, from: data) else { return true }
+            if archive.entries.contains(where: { $0.id == id && $0.fromRing }) { return true }
+        }
+        return false
     }
 
     func delete(_ item: Capture) throws {
         guard loaded else { throw CocoaError(.fileReadUnknown) }
-        try commit(entries.filter { $0.id != item.id }, removed: item.fromRing ? removed.union([item.id]) : removed)
-        if item.fromRing, !item.id.isEmpty, item.id.allSatisfy({ $0.isLetter || $0.isNumber || "_-".contains($0) }) {
+        try commit(entries.filter { $0.id != item.id }, removed: item.fromRing ? removed.union([item.id]) : removed, change: item, deleted: true)
+        if item.fromRing, !otherLibraryHasRecording(item.id), !item.id.isEmpty, item.id.allSatisfy({ $0.isLetter || $0.isNumber || "_-".contains($0) }) {
             let file = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent("IndexVoiceAudio").appendingPathComponent(item.id + ".wav")
             try? FileManager.default.removeItem(at: file)

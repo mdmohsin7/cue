@@ -28,7 +28,12 @@ internal data class Entry(
 ) {
     fun json() = JSONObject().put("time", time).put("text", text).put("kind", kind.name).put("done", done).put("due", due).toString()
     fun save(ctx: Context) {
-        check(ctx.book().edit().putString("note.$id", json()).commit())
+        synchronized(CloudNotebook) {
+            val edit = ctx.book().edit().putString("note.$id", json())
+            CloudNotebook.mark(ctx, edit, this)
+            check(edit.commit())
+        }
+        CloudNotebook.schedule(ctx)
     }
     fun delete(ctx: Context) {
         copy(due = 0).schedule(ctx)
@@ -47,7 +52,7 @@ internal data class Entry(
             val obj = JSONObject(value)
             return Entry(id, obj.getLong("time"), obj.getString("text"), Kind.valueOf(obj.getString("kind")), obj.optBoolean("done"), obj.optLong("due"))
         }
-        fun all(ctx: Context) = ctx.book().all.keys.filter { it.startsWith("note.") }.mapNotNull { load(ctx, it.removePrefix("note.")) }.sortedByDescending { it.time }
+        fun all(ctx: Context) = ctx.book().all.keys.filter { it.startsWith("note.") }.map { it.removePrefix("note.") }.filter { CloudNotebook.visible(ctx, it) }.mapNotNull { load(ctx, it) }.sortedByDescending { it.time }
     }
 }
 
@@ -58,7 +63,7 @@ class ReminderAlert : BroadcastReceiver() {
             return
         }
         val entry = Entry.load(context, intent.data?.schemeSpecificPart ?: return) ?: return
-        if (entry.done || entry.kind != Kind.REMINDER) return
+        if (!CloudNotebook.visible(context, entry.id) || entry.done || entry.kind != Kind.REMINDER) return
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel("jotring.reminders", "Reminders", NotificationManager.IMPORTANCE_DEFAULT))
         val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return

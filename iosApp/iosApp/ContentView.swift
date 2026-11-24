@@ -249,13 +249,15 @@ struct ContentView: View {
                     if (!ringID.isEmpty && speech.isConfigured) || !Notebook.shared.entries.isEmpty {
                         setupStep = .finished
                     } else {
-                        setupStep = ringID.isEmpty ? .pair : .speech
+                        setupStep = JotringAccount.shared.session == nil ? .account : (ringID.isEmpty ? .pair : .speech)
                     }
                 }
+            case .account:
+                JotringAccountView(continueSetup: { setupStep = ringID.isEmpty ? .pair : .speech })
             case .finished:
                 NotebookView(notebook: .shared, ringName: ringName, paired: !ringID.isEmpty,
                              needsSpeechKey: !speech.isConfigured,
-                             settings: { VoicePanel(reopenSetup: { setupStep = .pair }) },
+                             settings: { VoicePanel(reopenSetup: { setupStep = JotringAccount.shared.session == nil ? .account : .pair }) },
                              ring: { RingDetailsScreen() })
             case .pair, .speech, .record:
                 RingSetupView(step: $setupStep, paired: !ringID.isEmpty)
@@ -267,8 +269,12 @@ struct ContentView: View {
             guard phase == .active else { return }
             while !Task.isCancelled {
                 PairedMac.shared.check()
+                await JotringAccount.shared.refresh()
                 do { try await Task.sleep(nanoseconds: 15_000_000_000) } catch { return }
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .jotringCloudChanged).debounce(for: .milliseconds(500), scheduler: RunLoop.main)) { _ in
+            Task { await JotringAccount.shared.refresh() }
         }
         .onChange(of: phase) { if $0 == .background { PairedMac.shared.suspendChecks() } }
         .onChange(of: ringID) { id in hold.observe(id) }

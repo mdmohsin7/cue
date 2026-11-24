@@ -2,6 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>JotringAppleSignIn</key><string>$(JOTRING_APPLE_SIGN_IN)</string>
+	<key>JotringServerURL</key>
+	<string>$(JOTRING_SERVER_URL)</string>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>coredevices.coreapp.sync</string>

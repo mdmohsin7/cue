@@ -47,13 +47,33 @@ class JotringAgent internal constructor(
     private suspend fun storedHook() = connection() ?: webhook("$credential.webhook")
     suspend fun storedEndpoint() = storedHook()?.endpoint.orEmpty()
     suspend fun title() = if (connection() == null) "" else "Webhook"
-    suspend fun gestureEnabled() = connection()?.gesture == true
-    suspend fun gestureTitle() = if (gestureEnabled()) "Webhook" else "Off"
+    private val askScope = "jotring.ask.scope"
+    private val askSince = "jotring.ask.since"
+
+    suspend fun gestureEnabled() = settings.getStringOrNull(askScope) == null && connection()?.gesture == true
+    suspend fun gestureTitle() = when {
+        settings.getStringOrNull(askScope) != null -> "Ask Jotring"
+        gestureEnabled() -> "Webhook"
+        else -> "Off"
+    }
+
+    suspend fun setAskGesture(scope: String?) = lock.withLock {
+        if (scope == null) {
+            settings.remove(askScope)
+        } else {
+            require(scope.isNotBlank() && scope.length <= 128)
+            connection()?.takeIf { it.gesture }?.let { save(it.copy(gesture = false)) }
+            settings.putBoolean(unassignedOff, true)
+            settings.putLong(askSince, Clock.System.now().toEpochMilliseconds())
+            settings.putString(askScope, scope)
+        }
+    }
 
     suspend fun setGesture(enabled: Boolean) = lock.withLock {
         val current = connection()
         if (enabled) requireNotNull(current) { "Set up a webhook in Settings first." }
         settings.putBoolean(unassignedOff, !enabled)
+        settings.remove(askScope)
         if (current != null && current.gesture != enabled) {
             save(current.copy(gesture = enabled))
         }
@@ -84,9 +104,12 @@ class JotringAgent internal constructor(
         if (connection() != null) secrets.deleteToken(credential)
     }
 
-    suspend fun targetAt(pressed: Long?): String? = connection()?.takeIf {
-        it.gesture && pressed != null && pressed >= it.since && pressed <= Clock.System.now().toEpochMilliseconds() + 1000
-    }?.generation
+    suspend fun targetAt(pressed: Long?): String? = lock.withLock {
+        if (pressed == null || pressed > Clock.System.now().toEpochMilliseconds() + 1000) return@withLock null
+        val scope = settings.getStringOrNull(askScope)
+        if (scope != null) return@withLock if (pressed >= settings.getLong(askSince, Long.MAX_VALUE)) "ask:$scope" else null
+        connection()?.takeIf { it.gesture && pressed >= it.since }?.generation
+    }
 
     fun status(id: String): String = settings.getString("jotring.agent.status.$id", "")
 

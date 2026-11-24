@@ -10,6 +10,18 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class IndexButtonActionHandlerTest {
+    @Test
+    fun recallOnlyConsumesANewClickOnce() = kotlinx.coroutines.test.runTest {
+        val before = kotlin.time.Clock.System.now().toEpochMilliseconds() - 1_000
+        var count = 0
+        RecallClick.arm { count++; true }
+        assertEquals(false, RecallClick.consume(before))
+        val release = kotlin.time.Clock.System.now().toEpochMilliseconds()
+        assertEquals(true, RecallClick.consume(release))
+        assertEquals(false, RecallClick.consume(release))
+        assertEquals(1, count)
+    }
+
 
     private val routing = GestureRoutingPreferences(MapSettings(), PreferencesImpl(MapSettings()))
 

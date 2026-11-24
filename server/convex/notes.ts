@@ -1,0 +1,240 @@
+import { v, type Infer } from "convex/values";
+import { internalMutation, internalQuery } from "./_generated/server";
+import { internal } from "./_generated/api";
+import { paginationOptsValidator } from "convex/server";
+import type { Doc } from "./_generated/dataModel";
+import { embeddingPartition, noteValidator } from "./schema";
+
+type Note = Infer<typeof noteValidator>;
+function wire(n: Note): Note {
+  return {
+    id: n.id,
+    text: n.text,
+    created_at: n.created_at,
+    updated_at: n.updated_at,
+    deleted: n.deleted,
+  };
+}
+// A deterministic ordering makes repeat requests and equal-clock edits converge.
+function newer(a: Note, b: Note) {
+  if (a.updated_at !== b.updated_at) return a.updated_at > b.updated_at;
+  if (a.deleted !== b.deleted) return a.deleted;
+  if (a.text !== b.text) return a.text > b.text;
+  return a.created_at < b.created_at;
+}
+export const sync = internalMutation({
+  args: {
+    owner: v.string(),
+    cursor: v.number(),
+    changes: v.array(noteValidator),
+  },
+  handler: async (ctx, { owner, cursor, changes }) => {
+    const book = await ctx.db
+      .query("notebooks")
+      .withIndex("by_owner", (q) => q.eq("owner", owner))
+      .unique();
+    let revision = book?.revision ?? 0;
+    if (cursor > revision) return { invalidCursor: true as const };
+    const winners = new Map<string, Note>();
+    // Read conflicts before writing. Receipts can be larger than the submitted
+    // changes, for example when an offline client sends many stale tombstones.
+    const incoming = new Map<string, Note>();
+    for (const change of changes) {
+      const n = change.deleted ? { ...change, text: "" } : change;
+      const other = incoming.get(n.id);
+      if (!other || newer(n, other)) incoming.set(n.id, n);
+    }
+    const storedNotes = new Map<string, Doc<"notes">>();
+    let receiptBytes = 0;
+    const encoder = new TextEncoder();
+    for (const n of incoming.values()) {
+      const existing = await ctx.db
+        .query("notes")
+        .withIndex("by_owner_id", (q) => q.eq("owner", owner).eq("id", n.id))
+        .unique();
+      if (existing) storedNotes.set(n.id, existing);
+      const winner = existing && !newer(n, existing) ? existing : n;
+      receiptBytes += encoder.encode(JSON.stringify(wire(winner))).length;
+      if (receiptBytes > 1024 * 1024) return { oversized: true as const };
+    }
+    for (const n of incoming.values()) {
+      const stored = storedNotes.get(n.id);
+      if (stored && !newer(n, stored)) {
+        winners.set(n.id, wire(stored));
+        continue;
+      }
+      revision++;
+      const row = { ...n, revision, owner };
+      const docId = stored?._id ?? (await ctx.db.insert("notes", row));
+      if (stored) {
+        await ctx.db.replace(stored._id, row);
+        const emb = await ctx.db
+          .query("embeddings")
+          .withIndex("by_note", (q) => q.eq("note", docId))
+          .unique();
+        if (emb) await ctx.db.delete(emb._id);
+      }
+      if (n.text.trim() && process.env.JOTRING_EMBED_MODEL) {
+        await ctx.scheduler.runAfter(0, internal.models.indexNote, {
+          id: docId,
+          revision,
+          attempt: 0,
+        });
+      }
+      winners.set(n.id, wire(n));
+    }
+    if (revision !== (book?.revision ?? 0)) {
+      if (book) await ctx.db.patch(book._id, { revision });
+      else await ctx.db.insert("notebooks", { owner, revision });
+    }
+    const rows = await ctx.db
+      .query("notes")
+      .withIndex("by_owner_revision", (q) =>
+        q.eq("owner", owner).gt("revision", cursor),
+      )
+      .take(51);
+    let pageBytes = 0;
+    const page = [];
+    for (const row of rows.slice(0, 50)) {
+      const bytes = encoder.encode(JSON.stringify(wire(row))).length;
+      if (page.length && pageBytes + bytes > 512 * 1024) break;
+      pageBytes += bytes;
+      page.push(row);
+    }
+    for (const row of page) winners.set(row.id, wire(row));
+    return {
+      cursor: page.at(-1)?.revision ?? cursor,
+      changes: [...winners.values()],
+      has_more: rows.length > page.length,
+    };
+  },
+});
+
+export const lexical = internalQuery({
+  args: { owner: v.string(), terms: v.array(v.string()) },
+  handler: async (ctx, { owner, terms }) => {
+    const ranked = new Map<string, { row: Doc<"notes">; score: number }>();
+    for (const term of terms) {
+      const hits = await ctx.db
+        .query("notes")
+        .withSearchIndex("by_text", (q) =>
+          q.search("text", term).eq("owner", owner).eq("deleted", false),
+        )
+        .take(8);
+      hits.forEach((row, index) =>
+        ranked.set(row.id, {
+          row,
+          score: (ranked.get(row.id)?.score ?? 0) + 1 / (10 + index),
+        }),
+      );
+    }
+    return [...ranked.values()]
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 8)
+      .map((hit) => wire(hit.row));
+  },
+});
+export const readNote = internalQuery({
+  args: { id: v.id("notes") },
+  handler: (ctx, { id }) => ctx.db.get(id),
+});
+export const saveEmbedding = internalMutation({
+  args: {
+    id: v.id("notes"),
+    revision: v.number(),
+    model: v.string(),
+    vector: v.array(v.float64()),
+  },
+  handler: async (ctx, { id, revision, model, vector }) => {
+    const row = await ctx.db.get(id);
+    if (
+      !row ||
+      row.deleted ||
+      row.revision !== revision ||
+      model !== process.env.JOTRING_EMBED_MODEL
+    )
+      return;
+    const old = await ctx.db
+      .query("embeddings")
+      .withIndex("by_note", (q) => q.eq("note", id))
+      .unique();
+    const data = {
+      owner: row.owner,
+      partition: embeddingPartition(row.owner, model),
+      note: id,
+      revision,
+      model,
+      vector,
+    };
+    if (old) await ctx.db.replace(old._id, data);
+    else await ctx.db.insert("embeddings", data);
+  },
+});
+export const resolveEmbeddings = internalQuery({
+  args: {
+    owner: v.string(),
+    ids: v.array(v.id("embeddings")),
+    model: v.string(),
+  },
+  handler: async (ctx, { owner, ids, model }) => {
+    const result: Note[] = [];
+    for (const id of ids) {
+      const e = await ctx.db.get(id);
+      if (e?.owner !== owner || e.model !== model) continue;
+      const note = await ctx.db.get(e.note);
+      if (
+        note?.owner === owner &&
+        !note.deleted &&
+        note.revision === e.revision
+      )
+        result.push(wire(note));
+    }
+    return result;
+  },
+});
+export const allowRecall = internalMutation({
+  args: { owner: v.string() },
+  handler: async (ctx, { owner }) => {
+    const window = Math.floor(Date.now() / 60000);
+    const row = await ctx.db
+      .query("recallUsage")
+      .withIndex("by_owner", (q) => q.eq("owner", owner))
+      .unique();
+    if (row?.window === window && row.count >= 20) return false;
+    const data = {
+      owner,
+      window,
+      count: row?.window === window ? row.count + 1 : 1,
+    };
+    if (row) await ctx.db.replace(row._id, data);
+    else await ctx.db.insert("recallUsage", data);
+    return true;
+  },
+});
+
+// Administrator-only maintenance. Run after switching embedding models or
+// configuring embeddings on an existing deployment. Each job has bounded reads.
+export const reindex = internalMutation({
+  args: { paginationOpts: paginationOptsValidator },
+  handler: async (ctx, { paginationOpts }) => {
+    if (!process.env.JOTRING_EMBED_MODEL)
+      throw new Error("Configure JOTRING_EMBED_MODEL first");
+    const batch = await ctx.db
+      .query("notes")
+      .paginate({ cursor: paginationOpts.cursor, numItems: 20 });
+    for (const note of batch.page) {
+      if (!note.deleted && note.text.trim()) {
+        await ctx.scheduler.runAfter(0, internal.models.indexNote, {
+          id: note._id,
+          revision: note.revision,
+          attempt: 0,
+        });
+      }
+    }
+    if (!batch.isDone) {
+      await ctx.scheduler.runAfter(0, internal.notes.reindex, {
+        paginationOpts: { cursor: batch.continueCursor, numItems: 20 },
+      });
+    }
+  },
+});

@@ -2,4 +2,6 @@ APP_NAME = Jotring
 JOTRING_APP_ID = app.jotring.mobile
 JOTRING_MAC_APP_ID = app.jotring.mac
 
+JOTRING_IOS_ENTITLEMENTS = iosApp/iosApp.entitlements
+
 #include? "Signing.local.xcconfig"

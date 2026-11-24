@@ -8,10 +8,15 @@
 
 /* Begin PBXBuildFile section */
         DA0011030000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = DA0011030000000000000002 /* Assets.xcassets */; };
+		5FC3E62D4DFC4B27B92E9270 /* DeskAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00AC281C621F3A0E544F208F /* DeskAccount.swift */; };
+		69C1273A233EA040AF7C7E7C /* DeskAccountAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C69B01C791E0F4AC91F3763 /* DeskAccountAPI.swift */; };
+		9E155EFBC4D3BBB4AA193922 /* DeskCloudView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34A14B63FA53468E6C6FD1D3 /* DeskCloudView.swift */; };
+		D9F1B0925A7A566C376FC158 /* DeskRecallPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5B51E79ED1A746E3C4A236C /* DeskRecallPreview.swift */; };
 		408868CB686F0B86E80C2278 /* Inbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9CDFBD305388A6FBECD7CB1 /* Inbox.swift */; };
 		5803D1DE7F58FA5881DC3F5E /* JotringApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = E660C7AF71A97E3B8FF6EC9B /* JotringApp.swift */; };
 		DE055170F1DA5B1A5B98C372 /* Envelope.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFE43594A5B098B316AA3685 /* Envelope.swift */; };
 		DA0011000000000000000001 /* MacPairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0011000000000000000002 /* MacPairing.swift */; };
+		A41D00000000000000000112 /* BrowserLogin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A41D00000000000000000113 /* BrowserLogin.swift */; };
 		DA0011010000000000000001 /* IndexStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0011010000000000000002 /* IndexStyle.swift */; };
 		DA0011020000000000000001 /* ring.png in Resources */ = {isa = PBXBuildFile; fileRef = DA0011020000000000000002 /* ring.png */; };
 /* End PBXBuildFile section */
@@ -22,7 +27,12 @@
 		AB8BCCB08AB6572E7D0EEC10 /* Jotring.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Jotring.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		AFE43594A5B098B316AA3685 /* Envelope.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Envelope.swift; sourceTree = "<group>"; };
 		DA0011000000000000000002 /* MacPairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacPairing.swift; sourceTree = "<group>"; };
+		A41D00000000000000000113 /* BrowserLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserLogin.swift; sourceTree = "<group>"; };
 		DA0011010000000000000002 /* IndexStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IndexStyle.swift; sourceTree = "<group>"; };
+		00AC281C621F3A0E544F208F /* DeskAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeskAccount.swift; sourceTree = "<group>"; };
+		34A14B63FA53468E6C6FD1D3 /* DeskCloudView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeskCloudView.swift; sourceTree = "<group>"; };
+		5C69B01C791E0F4AC91F3763 /* DeskAccountAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeskAccountAPI.swift; sourceTree = "<group>"; };
+		D5B51E79ED1A746E3C4A236C /* DeskRecallPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeskRecallPreview.swift; sourceTree = "<group>"; };
 		C9CDFBD305388A6FBECD7CB1 /* Inbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Inbox.swift; sourceTree = "<group>"; };
 		E660C7AF71A97E3B8FF6EC9B /* JotringApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JotringApp.swift; sourceTree = "<group>"; };
 		DA0011020000000000000002 /* ring.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = ring.png; path = "../iosApp/iosApp/Assets.xcassets/IndexSketch.imageset/ring.png"; sourceTree = SOURCE_ROOT; };
@@ -34,6 +44,7 @@
 			children = (
 				AFE43594A5B098B316AA3685 /* Envelope.swift */,
 				DA0011000000000000000002 /* MacPairing.swift */,
+				A41D00000000000000000113 /* BrowserLogin.swift */,
 				DA0011010000000000000002 /* IndexStyle.swift */,
 			);
 			path = Shared;
@@ -43,6 +54,10 @@
 			isa = PBXGroup;
 			children = (
 				DA0011030000000000000002 /* Assets.xcassets */,
+				00AC281C621F3A0E544F208F /* DeskAccount.swift */,
+				5C69B01C791E0F4AC91F3763 /* DeskAccountAPI.swift */,
+				34A14B63FA53468E6C6FD1D3 /* DeskCloudView.swift */,
+				D5B51E79ED1A746E3C4A236C /* DeskRecallPreview.swift */,
                 C9CDFBD305388A6FBECD7CB1 /* Inbox.swift */,
 				E660C7AF71A97E3B8FF6EC9B /* JotringApp.swift */,
 			);
@@ -130,7 +145,12 @@
 			files = (
 				DE055170F1DA5B1A5B98C372 /* Envelope.swift in Sources */,
 				DA0011000000000000000001 /* MacPairing.swift in Sources */,
+				A41D00000000000000000112 /* BrowserLogin.swift in Sources */,
 				DA0011010000000000000001 /* IndexStyle.swift in Sources */,
+				5FC3E62D4DFC4B27B92E9270 /* DeskAccount.swift in Sources */,
+				69C1273A233EA040AF7C7E7C /* DeskAccountAPI.swift in Sources */,
+				9E155EFBC4D3BBB4AA193922 /* DeskCloudView.swift in Sources */,
+				D9F1B0925A7A566C376FC158 /* DeskRecallPreview.swift in Sources */,
 				408868CB686F0B86E80C2278 /* Inbox.swift in Sources */,
 				5803D1DE7F58FA5881DC3F5E /* JotringApp.swift in Sources */,
 			);

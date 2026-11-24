@@ -9,6 +9,7 @@ struct NotebookView<Settings: View, Ring: View>: View {
     @ViewBuilder let ring: () -> Ring
 
     @Environment(\.indexCaptureActivity) private var captureActivity
+    @ObservedObject private var account = JotringAccount.shared
     @State private var sheet: Sheet?
     @State private var search = ""
     @AppStorage("jotring.setup.nextSteps") private var showNextSteps = false
@@ -18,9 +19,9 @@ struct NotebookView<Settings: View, Ring: View>: View {
     @FocusState private var searchFocused: Bool
 
     private enum Sheet: Identifiable {
-        case settings, transcription, ring, keyboard, mac, editor(Capture, Bool)
+        case settings, transcription, ring, keyboard, mac, recall, editor(Capture, Bool)
         var id: String {
-            switch self { case .keyboard: return "keyboard"; case .mac: return "mac"; case .transcription: return "transcription"; case .settings: return "settings"; case .ring: return "ring"
+            switch self { case .recall: return "recall"; case .keyboard: return "keyboard"; case .mac: return "mac"; case .transcription: return "transcription"; case .settings: return "settings"; case .ring: return "ring"
             case let .editor(entry, _): return "edit." + entry.id }
         }
     }
@@ -46,6 +47,11 @@ struct NotebookView<Settings: View, Ring: View>: View {
                 .accessibilityLabel(paired ? (ringName.isEmpty ? "Index 01" : ringName) + ", paired" : "Pair Index 01")
                 .accessibilityHint("Opens ring details")
                 Spacer(minLength: 0)
+                if account.session?.syncing == true {
+                    Button { sheet = .recall } label: {
+                        Image(systemName: "text.magnifyingglass").frame(width: 44, height: 44)
+                    }.accessibilityLabel("Ask Jotring")
+                }
                 Button { sheet = .settings } label: {
                     Image(systemName: "gearshape")
                         .font(.title3.weight(.regular))
@@ -120,6 +126,7 @@ struct NotebookView<Settings: View, Ring: View>: View {
         .sheet(item: $sheet) { destination in
             Group {
                 switch destination {
+                case .recall: setupSheet("Ask Jotring") { RecallView() }
                 case .keyboard: setupSheet("iPhone keyboard") { KeyboardSettings() }
                 case .mac: setupSheet("Mac connection") { Form { PairMacSection() }.indexFormSurface() }
                 case .ring: ring()
@@ -135,6 +142,10 @@ struct NotebookView<Settings: View, Ring: View>: View {
                         .padding(.vertical, 8).background(IndexStyle.paper)
                 }
             }.tint(IndexStyle.accent)
+        }
+        .onReceive(account.$ringPresentation.compactMap { $0 }) { id in
+            sheet = .recall
+            DispatchQueue.main.async { account.didPresentRingResult(id) }
         }
         .onReceive(notebook.$openedReminder.compactMap { $0 }) { id in
             if let item = notebook.entries.first(where: { $0.id == id }) { sheet = .editor(item, false) }

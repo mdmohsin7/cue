@@ -2,7 +2,7 @@ import SwiftUI
 import CoreBluetooth
 
 enum RingSetupStep: String {
-    case initial, pair, speech, record, finished
+    case initial, account, pair, speech, record, finished
 }
 
 struct RingSetupView: View {
@@ -218,7 +218,7 @@ struct RingSetupView: View {
                         .font(.callout).foregroundStyle(.secondary)
                     Button("Open notebook") { step = .finished }
                 }
-            case .initial, .finished:
+            case .initial, .account, .finished:
                 EmptyView()
             }
         }

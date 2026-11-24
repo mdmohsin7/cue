@@ -1,5 +1,6 @@
 import SwiftUI
 import ComposeApp
+import UserNotifications
 
 private struct IndexCaptureActivityKey: EnvironmentKey {
     static let defaultValue: IndexCaptureActivity = .idle
@@ -75,47 +76,59 @@ struct RingReadout {
 }
 
 private struct RingGesturePicker: View {
+    @ObservedObject private var account = JotringAccount.shared
     @State private var configured = false
-    @State private var enabled = false
+    @State private var selected = "Off"
     @State private var busy = true
     @State private var issue: String?
 
     var body: some View {
         Form {
+            Section("Click, then hold") {
+                choice("Off")
+                if account.session?.syncing == true { choice("Ask Jotring") }
+                else { NavigationLink("Set up Recall") { JotringAccountView() } }
+                if configured { choice("Webhook") }
+            }.listRowBackground(IndexStyle.surface)
             Section {
-                if configured {
-                    Toggle("Send to webhook", isOn: Binding(get: { enabled }, set: { value in
-                        busy = true
-                        Task {
-                            defer { busy = false }
-                            do {
-                                try await IndexAgent().setWebhookGesture(enabled: value)
-                                enabled = value
-                                issue = nil
-                            } catch { issue = "Couldn’t save the shortcut." }
-                        }
-                    })).disabled(busy)
-                }
                 NavigationLink(configured ? "Webhook settings" : "Set up webhook") { AgentSettings() }
-                    .disabled(busy)
-            } footer: {
-                Text("Click once, then hold the ring to send what you say to your webhook.")
-            }
-            .listRowBackground(IndexStyle.surface)
+            }.listRowBackground(IndexStyle.surface)
             if let issue { Text(issue).foregroundStyle(.red) }
         }
         .indexFormSurface().tint(IndexStyle.accent)
-        .navigationTitle("Click, then hold").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Ring shortcut").navigationBarTitleDisplayMode(.inline)
         .task {
             defer { busy = false }
             do {
                 let service = IndexAgent()
                 configured = !(try await service.title()).isEmpty
-                enabled = try await service.gestureTitle() == "Webhook"
-                issue = nil
+                selected = try await service.gestureTitle()
             } catch { issue = "Couldn’t load the shortcut." }
         }
     }
+
+    private func choice(_ name: String) -> some View {
+        Button {
+            busy = true
+            Task { @MainActor in
+                defer { busy = false }
+                do {
+                    let service = IndexAgent()
+                    if name == "Ask Jotring", let account = account.session, account.syncing {
+                        try await service.setAskGesture(scope: account.generation)
+                        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])
+                    } else if name == "Webhook" { try await service.setWebhookGesture(enabled: true) }
+                    else {
+                        try await service.setAskGesture(scope: nil)
+                        try await service.setWebhookGesture(enabled: false)
+                    }
+                    selected = try await service.gestureTitle(); issue = nil
+                } catch { issue = "Couldn’t save the shortcut." }
+            }
+        } label: { HStack { Text(name); Spacer(); if selected == name { Image(systemName: "checkmark") } } }
+        .disabled(busy).accessibilityAddTraits(selected == name ? .isSelected : [])
+    }
+
 }
 
 struct RingConsole: View {

@@ -57,6 +57,7 @@ final class Inbox: ObservableObject {
         guard let index = phones.firstIndex(where: { $0.id == notice.phone.id }),
               notice.disconnectedAt >= (phones[index].helloSentAt ?? .distantPast),
               notice.disconnectedAt > (phones[index].disconnectedAt ?? .distantPast) else { return }
+        closeRecallPreview()
         phones[index].disconnectedAt = notice.disconnectedAt
         transfers.removeValue(forKey: notice.phone.id)
         persistPhones()
@@ -233,6 +234,37 @@ final class Inbox: ObservableObject {
         timer?.invalidate()
         observers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
     }
+    private let recallPanel = DeskRecallPreview()
+    private var previewReceipts: [String: Date] = [:]
+
+    func closeRecallPreview() { recallPanel.close() }
+
+    @discardableResult
+    func previewRecall(query: String, answer: String, sources: [RecallSource], field expected: UUID? = nil, canConfirm: Bool = false) -> UUID? {
+        recallPanel.show(query: query, answer: answer, sources: sources, pickField: expected == nil, canConfirm: canConfirm) { [weak self] in
+            guard let self else { return false }
+            self.sampleFocus()
+            guard let current = self.fieldToken, expected == nil || expected == current,
+                  let field = self.field, !self.pastePending else { return false }
+            return self.insert(answer, into: field)
+        }
+    }
+
+    private func acceptPreview(_ packet: RingRecallPacket) -> String {
+        let now = Date()
+        previewReceipts = previewReceipts.filter { now.timeIntervalSince($0.value) < 120 }
+        let receipt = "previewed:" + packet.id
+        let deferred = "deferred:" + packet.id
+        guard !packet.id.isEmpty, !packet.answer.isEmpty else { return deferred }
+        if previewReceipts[packet.id] != nil { return receipt }
+        guard packet.field == fieldToken,
+              history.atPress(packet.pressedAt, now: now.timeIntervalSince1970)?.token == packet.field else { return deferred }
+        let ticket = previewRecall(query: packet.query, answer: packet.answer, sources: packet.sources,
+                                   field: packet.field, canConfirm: packet.canConfirm == true)
+        previewReceipts[packet.id] = now
+        return ticket.map { receipt + ":" + $0.uuidString } ?? receipt
+    }
+
     private func receive(_ conn: NWConnection) {
         conn.start(queue: .main)
         DispatchQueue.main.asyncAfter(deadline: .now()+8) { conn.cancel() }
@@ -274,6 +306,18 @@ final class Inbox: ObservableObject {
                     conn.send(content: data, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in })
                     return
                 }
+                struct Confirmation: Decodable { let type: String; let ticket: UUID }
+                var recallReceipt: String?
+                if let confirm = try? JSONDecoder().decode(Confirmation.self, from: plain), confirm.type == "recall.insert" {
+                    recallReceipt = self.recallPanel.confirm(confirm.ticket)
+                } else if let packet = try? JSONDecoder().decode(RingRecallPacket.self, from: plain), packet.type == "recall.preview" {
+                    recallReceipt = self.acceptPreview(packet)
+                }
+                if let receipt = recallReceipt {
+                    guard let ack = try? Envelope.seal(Data(receipt.utf8), key: key) else { conn.cancel(); return }
+                    conn.send(content: ack, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in })
+                    return
+                }
                 guard let note = try? JSONDecoder().decode(Utterance.self, from: plain),
                       !note.text.isEmpty, abs(Date().timeIntervalSince1970 - note.time) < 86400 else { conn.cancel(); return }
                 var seen = self.defaults.dictionary(forKey: "receipts") as? [String: Double] ?? [:]
@@ -301,32 +345,32 @@ final class Inbox: ObservableObject {
             }
         }
     }
-    private func insert(_ text: String, into field: AXUIElement) {
+    @discardableResult private func insert(_ text: String, into field: AXUIElement) -> Bool {
         guard let pid = targetPID,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
               let token = fieldToken,
               let selected = selection, CFGetTypeID(selected) == AXValueGetTypeID(), AXValueGetType(selected as! AXValue) == .cfRange else {
             status = "Focus changed. Use Copy dictation."
-            return
+            return false
         }
         let before = selected as! AXValue
         let app = AXUIElementCreateApplication(pid)
         // Invoke the editor's ordinary Paste action so web composers receive a paste/input event.
         // Some Electron editors report success for an AXSelectedText write but ignore the edit.
-        guard !pastePending else { status = "Another paste is finishing. Use Copy dictation."; return }
+        guard !pastePending else { status = "Another paste is finishing. Use Copy dictation."; return false }
         guard let menu = pasteItem(in: app) else {
             // Native text fields may be writable even in an app with no Edit menu.
             sampleFocus()
             guard fieldToken == token,
                   AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString) == .success else {
                 status = "This editor did not accept dictation. Use Copy dictation."
-                return
+                return false
             }
             status = "Text edit requested"
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
                 self?.verifyInsertion(text, field: field, pid: pid, before: before)
             }
-            return
+            return true
         }
         let board = NSPasteboard.general
         let oldCount = board.changeCount
@@ -336,7 +380,7 @@ final class Inbox: ObservableObject {
             for type in item.types {
                 guard let data = item.data(forType: type), copy.setData(data, forType: type) else {
                     status = "Could not preserve the clipboard. Use Copy dictation."
-                    return
+                    return false
                 }
             }
             oldItems.append(copy)
@@ -345,7 +389,7 @@ final class Inbox: ObservableObject {
         guard board.changeCount == oldCount, fieldToken == token,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
             status = "Focus or clipboard changed. Use Copy dictation."
-            return
+            return false
         }
         pastePending = true
         board.clearContents()
@@ -362,10 +406,11 @@ final class Inbox: ObservableObject {
             self?.pastePending = false
             if pasted { self?.verifyInsertion(text, field: field, pid: pid, before: before) }
         }
+        return pasted
     }
 
     private func verifyInsertion(_ text: String, field: AXUIElement, pid: pid_t, before: AXValue) {
-        guard latest == text, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
               let value = attribute(field, kAXValueAttribute as CFString) as? NSString else { return }
         var range = CFRange()
         let length = (text as NSString).length

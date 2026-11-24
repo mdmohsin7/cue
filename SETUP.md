@@ -42,6 +42,25 @@ The keyboard and Mac keep a two-minute history of focus and activity. The phone 
 
 ## Build the Mac receiver
 
-Open `apple/Jotring.xcodeproj` or build its Jotring scheme. To run the local authenticated-transfer check, compile `apple/Shared/Envelope.swift`, `apple/Shared/MacPairing.swift`, `apple/Mac/Inbox.swift`, and `apple/Tests/Transfer.swift` together with swiftc and run the executable. It uses a temporary preferences domain and tests receipt and deduplication without inserting into another app.
+Open `apple/Jotring.xcodeproj` or build its Jotring scheme. To run the local authenticated-transfer check, compile `apple/Shared/Envelope.swift`, `apple/Shared/MacPairing.swift`, `apple/Mac/DeskAccountAPI.swift`, `apple/Mac/DeskRecallPreview.swift`, `apple/Mac/Inbox.swift`, and `apple/Tests/Transfer.swift` together with swiftc and run the executable. It uses a temporary preferences domain and tests receipt and deduplication without inserting into another app.
 
 Upstream pairing and transfers are in `libindex` and `experimental`. The custom iOS route enters at `RecordingProcessingQueue.handleRecording` for ring-originated recordings. The phone microphone workflow is unaffected.
+
+## Verify account sync and Recall
+
+With a configured hosted build, sign in from the welcome screen on both devices and enable sync on the phone. For self-hosting, follow [the server setup](server/README.md), then choose **Use a self-hosted server** and enter the same HTTP actions address on each device. For a physical phone, use a reachable HTTPS origin. A loopback address on the phone points to the phone itself.
+
+On macOS, the following check exercises the account mirror without touching your notebook or Keychain. For sync, deletion, Recall, account isolation and sign-out, prepare a disposable local deployment as described in the [server tests](server/README.md#test), then pipe its synthetic sessions into the test.
+
+```sh
+swiftc apple/Shared/BrowserLogin.swift apple/Mac/DeskAccountAPI.swift apple/Mac/DeskAccount.swift apple/Tests/AccountSync.swift -o /tmp/jotring-account-check
+/tmp/jotring-account-check
+(cd server && export JOTRING_TEST_URL=http://127.0.0.1:3211 && node tests/mac-sessions.mjs | /tmp/jotring-account-check)
+```
+
+For the iPhone notebook, run the isolated archive and merge checks on macOS:
+
+```sh
+swiftc apple/Shared/Envelope.swift iosApp/iosApp/AccountAPI.swift iosApp/iosApp/CloudNotebook.swift iosApp/iosApp/Notebook.swift iosApp/Tests/CloudNotebookSync.swift -o /tmp/jotring-ios-sync
+/tmp/jotring-ios-sync
+```

@@ -50,8 +50,10 @@ import kotlinx.coroutines.flow.first
 import org.koin.core.context.GlobalContext
 
 fun startJotring(context: Context) {
+    CloudNotebook.recoverSession(context)
     CaptureState.start(context)
     JotringSpeech.resume(context)
+    CloudNotebook.schedule(context)
 }
 
 @Composable private fun Action(text: String, click: () -> Unit, enabled: Boolean = true) {
@@ -69,7 +71,7 @@ internal fun day(time: Long): String {
     return if (label == fmt.format(calendar.time)) "Yesterday" else label
 }
 private enum class Screen(val title: String) {
-    Notebook("Jotring"), Settings("Settings"), Agent("Webhook"), GestureAgent("Click, then hold"), Transcription("Transcription"), Keyboard("Keyboard"),
+    Welcome("Welcome"), Account("Account and sync"), Recall("Ask Jotring"), Notebook("Jotring"), Settings("Settings"), Agent("Webhook"), GestureAgent("Click, then hold"), Transcription("Transcription"), Keyboard("Keyboard"),
     Mac("Mac connection"), Ring("Your ring"), Setup("Getting started"), Dictation("Universal dictation"), PhonePractice("On this phone"), MacPractice("On my Mac")
 }
 
@@ -93,9 +95,17 @@ private enum class Screen(val title: String) {
     var search by rememberSaveable { mutableStateOf("") }
     var editId by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(reminderEntry) { reminderEntry?.let {
-        if (Entry.load(ctx, it) != null) { editId = it }
+        if (it == Recall.destination) open(Screen.Recall)
+        else if (CloudNotebook.visible(ctx, it) && Entry.load(ctx, it) != null) { editId = it }
         opened()
     } }
+    val pendingRecall = remember(revision) { prefs.getString("cloud.result", null) }
+    LaunchedEffect(pendingRecall) {
+        if (pendingRecall != null) {
+            if (Recall.saved(ctx) != null) open(Screen.Recall)
+            prefs.edit().remove("cloud.result").apply()
+        }
+    }
     val allEntries = remember(revision) { Entry.all(ctx) }
     val query = search.trim()
     val entries = remember(allEntries, query) {
@@ -122,10 +132,16 @@ private enum class Screen(val title: String) {
     val activity by CaptureState.activity.collectAsState()
     val colors = journalColors()
     val start = rememberSaveable {
-        if (reminderEntry != null || prefs.getBoolean("setup.visited", false) || allEntries.isNotEmpty())
-            Screen.Notebook else Screen.Setup
+        when {
+            reminderEntry != null || prefs.getBoolean("setup.visited", false) -> Screen.Notebook
+            prefs.getBoolean("setup.accountDone", false) -> Screen.Setup
+            prefs.getBoolean("setup.started", false) -> Screen.Welcome
+            allEntries.isNotEmpty() -> Screen.Notebook
+            else -> Screen.Welcome
+        }
     }
     LaunchedEffect(start) {
+        if (start == Screen.Welcome) prefs.edit().putBoolean("setup.started", true).apply()
         if (start == Screen.Notebook) prefs.edit().putBoolean("setup.visited", true).apply()
     }
     fun finishSetup() {
@@ -139,24 +155,37 @@ private enum class Screen(val title: String) {
             val body: @Composable (Screen) -> Unit = { screen ->
                 var setupStep by rememberSaveable { mutableIntStateOf(0) }
                 val guideBack: () -> Unit = { if (setupStep > 0) setupStep-- else finishSetup() }
-                NotebookScreen(if (screen == Screen.Notebook) null else screen.title,
-                    if (screen == Screen.Notebook) null else if (screen == Screen.Setup) guideBack else ::back) {
+                NotebookScreen(if (screen == Screen.Notebook || screen == Screen.Welcome) null else screen.title,
+                    if (screen == Screen.Notebook || screen == Screen.Welcome) null else if (screen == Screen.Setup) guideBack else ::back) {
                     if (screen != Screen.Notebook && screen != Screen.Setup && activity != "idle") LiveLabel(activity)
                     when (screen) {
+                        Screen.Welcome -> AccountScreen(revision, continueSetup = {
+                            prefs.edit().putBoolean("setup.accountDone", true).apply()
+                            nav.navigate(Screen.Setup.name) { popUpTo(Screen.Welcome.name) { inclusive = true }; launchSingleTop = true }
+                        }) {}
+                        Screen.Account -> AccountScreen(revision) { open(Screen.Recall) }
+                        Screen.Recall -> RecallScreen(revision, { open(Screen.Account) }) { editId = it }
                         Screen.Notebook -> JournalHome(entries, search, { search = it }, pairedID != null, activity,
                             !SpeechProvider.selected(ctx).configured(ctx), { open(Screen.Transcription) },
-                            { open(Screen.Ring) }, { open(Screen.Settings) }, { editId = it })
+                            { open(Screen.Ring) }, { open(Screen.Settings) }, { editId = it },
+                            if (CloudNotebook.active(ctx) != null) ({ open(Screen.Recall) }) else null)
                         Screen.Setup -> RingGuide(setupStep, { setupStep = it }, pairedID != null, allEntries, activity, { open(Screen.Ring) },
                             { open(Screen.Transcription) }, { open(Screen.Dictation) }, ::finishSetup)
                         Screen.Dictation -> DictationDestinations({ open(Screen.PhonePractice) }, { open(Screen.MacPractice) })
                         Screen.PhonePractice -> PhonePractice(allEntries, { open(Screen.Keyboard) }, ::finishSetup)
                         Screen.MacPractice -> MacPractice(mac, { open(Screen.Mac) }, ::finishSetup)
                         Screen.Ring -> RingPage(ctx, index, paired, rings) { open(Screen.GestureAgent) }
-                        Screen.GestureAgent -> RingAgentPicker { open(Screen.Agent) }
+                        Screen.GestureAgent -> RingAgentPicker({ open(Screen.Agent) }, { open(Screen.Account) })
                         Screen.Settings -> Column(Modifier.verticalScroll(rememberScrollState()).padding(top = 10.dp)) {
+                            SectionTitle("Account")
+                            Panel {
+                                ControlRow("Account and sync", Icons.Outlined.AccountCircle, opensScreen = true) { open(Screen.Account) }
+                                ControlRow("Ask Jotring", Icons.Outlined.Search, opensScreen = true) { open(Screen.Recall) }
+                            }
+                            Spacer(Modifier.height(24.dp))
                             SectionTitle("Setup")
                             Panel {
-                                ControlRow("Ring setup", Icons.Outlined.Bluetooth, opensScreen = true) { open(Screen.Setup) }
+                                ControlRow("Ring setup", Icons.Outlined.Bluetooth, opensScreen = true) { open(if (CloudAccount.read(ctx) == null) Screen.Welcome else Screen.Setup) }
                                 ControlRow("Universal dictation", Icons.Outlined.Mic, opensScreen = true) { open(Screen.Dictation) }
                             }
                             Spacer(Modifier.height(24.dp))
