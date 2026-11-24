@@ -3,10 +3,21 @@ import CoreImage.CIFilterBuiltins
 
 @main struct JotringApp: App {
     @StateObject private var inbox = Inbox()
+    @StateObject private var account = DeskAccount()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup("Jotring", id: "notebook") {
-            DeskNotebook(inbox: inbox)
+            DeskNotebook(inbox: inbox, account: account)
+                .task(id: scenePhase == .active ? account.session : nil) {
+                    guard scenePhase == .active, account.session != nil else { return }
+                    while !Task.isCancelled {
+                        await account.sync()
+                        do { try await Task.sleep(nanoseconds: account.message == nil ? 30_000_000_000 : 60_000_000_000) }
+                        catch { return }
+                    }
+                }
+                .onChange(of: account.session) { _ in inbox.closeRecallPreview() }
         }
         .defaultSize(width: 800, height: 570)
         .windowResizability(.contentMinSize)
@@ -71,7 +82,7 @@ private struct DeskEntry: Identifiable {
 }
 
 private enum DeskPage: Hashable {
-    case notes, dictation
+    case notes, dictation, synced, recall
 }
 
 private enum DeskStyle {
@@ -83,7 +94,9 @@ private enum DeskStyle {
 
 struct DeskNotebook: View {
     @ObservedObject var inbox: Inbox
+    @ObservedObject var account: DeskAccount
     @State private var page = DeskPage.notes
+    @AppStorage("JotringAccountWelcomeComplete") private var welcomeComplete = false
     @State private var reading: DeskEntry.ID?
     @State private var devicesOpen = false
     @State private var pairing = false
@@ -102,8 +115,32 @@ struct DeskNotebook: View {
     }
 
     var body: some View {
+        Group {
+            if welcomeComplete || account.session != nil || !inbox.phones.isEmpty || !inbox.notebooks.isEmpty {
+                notebook
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        Image(nsImage: NSApplication.shared.applicationIconImage).resizable().frame(width: 54, height: 54)
+                        Text("Welcome to Jotring").font(.largeTitle.weight(.semibold))
+                        DeskSignIn(account: account)
+                        if let message = account.message { Text(message).font(.callout).foregroundStyle(.secondary) }
+                        Button("Continue without an account") { welcomeComplete = true }
+                            .buttonStyle(.link).disabled(account.authenticating)
+                    }.frame(maxWidth: 360, alignment: .leading).padding(32)
+                        .frame(maxWidth: .infinity)
+                }.frame(minWidth: 560, minHeight: 368).background(DeskStyle.page)
+            }
+        }.onAppear {
+            if account.session != nil || !inbox.phones.isEmpty || !inbox.notebooks.isEmpty { welcomeComplete = true }
+        }.onChange(of: account.session?.user) { user in
+            if user != nil && !welcomeComplete { page = .synced; welcomeComplete = true }
+        }
+    }
+
+    private var notebook: some View {
         let all = entries
-        HStack(spacing: 0) {
+        return HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
                     Image(nsImage: NSApplication.shared.applicationIconImage).resizable().frame(width: 26, height: 26)
@@ -111,7 +148,9 @@ struct DeskNotebook: View {
                 }.padding(.leading, 7).padding(.bottom, 24)
                 Text("Library").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     .padding(.leading, 11).padding(.bottom, 5)
-                navigation("Notes", "note.text", .notes)
+                navigation("Nearby notes", "iphone", .notes)
+                navigation("Account notes", "note.text", .synced)
+                navigation("Recall", "text.magnifyingglass", .recall)
                 Divider().padding(.horizontal, 9).padding(.vertical, 12)
                 navigation("Dictation", "waveform", .dictation)
                 Spacer(minLength: 10)
@@ -139,6 +178,7 @@ struct DeskNotebook: View {
             VStack(spacing: 0) {
                 switch page {
                 case .dictation: dictation
+                case .synced, .recall: DeskCloudView(account: account, inbox: inbox, recall: page == .recall)
                 case .notes:
                     if let reading, let entry = all.first(where: { $0.id == reading }) {
                         reader(entry)
@@ -188,7 +228,7 @@ struct DeskNotebook: View {
     }
 
     private func beginSearch() {
-        if page == .dictation { page = .notes }
+        page = .notes
         reading = nil
         searchOpen = true
         DispatchQueue.main.async { searching = true }

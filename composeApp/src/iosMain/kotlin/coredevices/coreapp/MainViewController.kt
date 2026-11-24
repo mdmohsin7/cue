@@ -35,12 +35,23 @@ import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.seconds
 
 class IndexAgent {
+    fun armRecallInsert(confirm: ((Boolean) -> Unit) -> Unit) {
+        coredevices.ring.service.RecallClick.arm {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
+                    confirm { accepted -> if (continuation.isActive) continuation.resumeWith(Result.success(accepted)) }
+                }
+            }
+        }
+    }
+
     @Throws(Exception::class) suspend fun gestureTitle() = service.gestureTitle()
     @Throws(Exception::class) suspend fun title() = service.title()
     private val service get() = coredevices.jotring.jotringAgent
     @Throws(Exception::class) suspend fun storedEndpoint() = service.storedEndpoint()
     @Throws(Exception::class) suspend fun saveWebhook(endpoint: String, token: String) = service.configure(endpoint, token)
     @Throws(Exception::class) suspend fun removeWebhook() = service.disconnect()
+    @Throws(Exception::class) suspend fun setAskGesture(scope: String?) = service.setAskGesture(scope)
     @Throws(Exception::class) suspend fun setWebhookGesture(enabled: Boolean) = service.setGesture(enabled)
     fun status(id: String) = service.status(id)
     @Throws(Exception::class) suspend fun send(id: String, text: String, target: String?) = service.send(id, text, target)

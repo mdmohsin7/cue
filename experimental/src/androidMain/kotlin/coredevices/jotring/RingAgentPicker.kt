@@ -1,63 +1,80 @@
 package coredevices.jotring
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Link
-import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-@Composable
-internal fun RingAgentPicker(openWebhook: () -> Unit) {
+@Composable internal fun RingAgentPicker(openWebhook: () -> Unit, accountSettings: () -> Unit) {
+    val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var configured by remember { mutableStateOf(false) }
-    var enabled by remember { mutableStateOf(false) }
+    var account by remember { mutableStateOf<CloudAccount?>(null) }
+    var webhook by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(true) }
     var issue by remember { mutableStateOf("") }
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(Unit) {
         try {
-            configured = jotringAgent.title().isNotEmpty()
-            enabled = jotringAgent.gestureEnabled()
-        } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { issue = "Couldn’t load the webhook." }
+            account = CloudAccount.read(ctx)
+            webhook = jotringAgent.title().isNotEmpty()
+            selected = jotringAgent.gestureTitle()
+        } catch (c: CancellationException) { throw c }
+        catch (_: Exception) { issue = "Couldn’t load this shortcut." }
         finally { busy = false }
     }
-    fun toggle(newValue: Boolean) {
+    fun pick(label: String) {
+        if (label == "Ask Jotring" && account == null) { accountSettings(); return }
+        if (label == "Webhook" && !webhook) { openWebhook(); return }
         busy = true
         scope.launch {
             try {
-                jotringAgent.setGesture(newValue)
-                enabled = newValue
+                if (label == "Ask Jotring") jotringAgent.setAskGesture(requireNotNull(account).scope)
+                else jotringAgent.setGesture(label == "Webhook")
+                if (label == "Ask Jotring" && Build.VERSION.SDK_INT >= 33 &&
+                    ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+                selected = label
                 issue = ""
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { issue = "Couldn’t save this shortcut. Try again." }
+            } catch (c: CancellationException) { throw c }
+            catch (_: Exception) { issue = "Couldn’t save this shortcut." }
             finally { busy = false }
         }
     }
-    Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SectionTitle("Ring shortcut")
-        Panel {
-            if (configured) {
-                Row(Modifier.fillMaxWidth().toggleable(value = enabled, enabled = !busy, role = Role.Switch,
-                    onValueChange = ::toggle).heightIn(min = 56.dp).padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text("Send to webhook", Modifier.weight(1f))
-                    Switch(checked = enabled, enabled = !busy, onCheckedChange = null)
+        Panel { Column(Modifier.selectableGroup()) {
+            listOf("Ask Jotring", "Webhook", "Off").forEach { name ->
+                val detail = when (name) {
+                    "Ask Jotring" -> if (account == null) "Connect an account" else "Ask about your synced notes"
+                    "Webhook" -> if (webhook) "Send the transcript to your endpoint" else "Set up an endpoint"
+                    else -> null
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(Modifier.fillMaxWidth().selectable(selected == name, enabled = !busy, role = Role.RadioButton) { pick(name) }
+                    .heightIn(min = 56.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    RadioButton(selected = selected == name, onClick = null)
+                    Column { Text(name); if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall) }
+                }
             }
-            ControlRow(if (configured) "Webhook settings" else "Set up webhook", Icons.Outlined.Link,
-                enabled = !busy, opensScreen = true, click = openWebhook)
-        }
-        Text("Click once, then hold the ring to send what you say to your webhook.",
-            Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (issue.isNotEmpty()) Text(issue, color = MaterialTheme.colorScheme.error)
+        } }
+        if (webhook) ControlRow("Webhook settings", Icons.Outlined.Link, opensScreen = true, click = openWebhook)
+        if (issue.isNotBlank()) Text(issue, color = MaterialTheme.colorScheme.error)
     }
 }

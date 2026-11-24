@@ -286,6 +286,8 @@ val properties = Properties().apply {
 buildkonfig {
     packageName = "coredevices.ring"
     defaultConfigs {
+        buildConfigField(FieldSpec.Type.STRING, "JOTRING_SERVER_URL",
+            providers.gradleProperty("jotringServerUrl").orNull ?: properties.getProperty("jotringServerUrl", ""))
         buildConfigField(FieldSpec.Type.STRING, "NENYA_URL", "https://nenya.repebble.com")
         buildConfigField(FieldSpec.Type.STRING, "NOTION_OAUTH_BACKEND_URL", "https://index-oauth.repebble.com")
 

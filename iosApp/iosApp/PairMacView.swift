@@ -62,6 +62,7 @@ final class PairedMac: ObservableObject {
             .sink { [weak self] _ in
                 guard let self else { return }
                 self.snapshot = nil
+                if Notebook.shared.cloudScope != nil { self.syncID = nil; return }
                 if self.reachable == true && self.syncID == nil { self.check() }
             }
     }
@@ -120,6 +121,10 @@ final class PairedMac: ObservableObject {
     }
 
     private func syncNotebook(remoteDigest: String?, credential: String) {
+        guard Notebook.shared.cloudScope == nil else {
+            snapshot = nil; syncID = nil; syncIssue = ""
+            return
+        }
         guard syncID == nil, Notebook.shared.loaded, let key = Envelope.key(credential) else { return }
         if snapshot == nil {
             let encoder = JSONEncoder()
@@ -138,6 +143,7 @@ final class PairedMac: ObservableObject {
         syncID = transfer
         let endpoint = MacService.endpoint(MacService.name(for: credential))
         func sendChunk(at offset: Int) {
+            guard Notebook.shared.cloudScope == nil else { snapshot = nil; syncID = nil; return }
             let end = min(offset + NotebookChunk.chunkSize, local.data.count)
             let chunk = NotebookChunk(phone: phone, digest: local.digest, offset: offset, total: local.data.count,
                                       bytes: local.data.subdata(in: offset..<end))

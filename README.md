@@ -13,13 +13,19 @@ This repository contains all three Jotring apps. Pair the ring with **one phone*
 
 On either phone, tap **Try dictation** after your first transcribed note, or open **Settings → Universal dictation** later. Choose the phone option to try the Jotring keyboard in a real text field, or **On my Mac** to set up the Mac app and dictate into an editor.
 
-For **Mac dictation**, run Jotring on the Mac and click **+** beside Phones. On the phone, open **Settings → Mac connection → Scan Mac code** and scan the QR code while both devices are on the same local network. On iPhone, **Check connection** shows when the Mac answers. The Mac’s **Notes** view keeps a read-only copy of your iPhone notebook, including changes made while offline. Open Jotring on the iPhone to catch up. Audio stays on the phone.
+For **Mac dictation**, run Jotring on the Mac and click **+** beside Phones. On the phone, open **Settings → Mac connection → Scan Mac code** and scan the QR code while both devices are on the same local network. On iPhone, **Check connection** shows when the Mac answers. The Mac’s **Nearby notes** view keeps a read-only copy of your iPhone notebook, including changes made while offline. Open Jotring on the iPhone to catch up. Audio stays on the phone.
 
 To insert dictation into another app, enable **Auto-insert text** on the Mac, grant Accessibility access, then click into a text field and dictate.
 
 For **webhooks**, add an HTTPS endpoint in **Settings → Webhook**. Click once, then hold the ring to send a transcript, or open a note and choose **Send to webhook**. See the [setup guide](SETUP.md) for the request format and gesture settings.
 
 The ring-to-Mac flow has been tested with an iPhone XR and a Nothing Phone (2). Both phones also transcribed saved ring recordings with Whistle.
+
+## Sync and Recall
+
+Use Google on iPhone, Android, or Mac, or Sign in with Apple on a configured iPhone. During setup you can choose **Continue without an account** to use the local notebook and dictation. You can sign in later from **Settings → Jotring account** on iPhone, **Settings → Account and sync** on Android, or **Account notes** on Mac. On your phone, enable notebook sync and choose whether to include existing notes. Sign in with the same account on your other devices. For your own [Jotring backend](server/README.md), choose **Use a self-hosted server** on each device before signing in. You can create, edit and delete notes on the Mac. Sync sends note text and timestamps. Ring audio stays on the phone.
+
+Open **Recall** and ask about a saved detail, such as “Where is the workshop?” Open the source note to check the answer. The hosted development backend can match English paraphrases and return the relevant passage from a note. A server operator can configure embeddings for semantic search and a chat model for answers based on the retrieved notes, including self-hosted models. On your phone’s ring page, you can assign Recall to **Click, then hold**. With a paired Mac editor in focus, its floating preview shows the answer and sources. Click the ring once within 30 seconds to insert into the same focused field, or use the preview’s Copy and Insert buttons.
 
 ## Build from source
 
@@ -73,7 +79,8 @@ The default Mac bundle ID is `app.jotring.mac`. An existing development install 
 | --- | --- |
 | iPhone app | [SwiftUI notebook, settings, and phone-to-Mac delivery](iosApp/iosApp), [Kotlin ring-service bridge](composeApp/src/iosMain/kotlin/coredevices/coreapp/MainViewController.kt) |
 | Android app | [App and manifest](androidApp), [Notebook, keyboard, and Mac connection](experimental/src/androidMain/kotlin/coredevices/jotring) |
-| Mac app | [Window, menu bar, pairing, and text insertion](apple/Mac) |
+| Mac app | [Notebook, Recall, pairing, and text insertion](apple/Mac) |
+| Backend | [Convex functions, Better Auth, self-host setup and Recall models](server/README.md) |
 | Apple keyboard and pairing protocol | [Keyboard extension](apple/Keyboard), [shared code](apple/Shared) |
 | Ring and webhooks | [Index device support](libindex), [webhook delivery](experimental/src/commonMain/kotlin/coredevices/jotring) |
 | Offline transcription | [Whistle runtime, model, licenses, and checksums](cactus-native/whistle/README.md) |

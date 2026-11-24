@@ -21,7 +21,7 @@ class JotringSpeech(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
         private val recovery = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         // Register the entry, attachment and pending job together, including on upgrade.
-        @Synchronized private fun register(ctx: Context, id: String, pressed: Long) {
+        private fun register(ctx: Context, id: String, pressed: Long): Unit = synchronized(CloudNotebook) {
             val prefs = ctx.book()
             val file = recordingFile(ctx, id)
             if (prefs.getBoolean("removed.$id", false)) {
@@ -34,10 +34,12 @@ class JotringSpeech(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
             val time = pressed.takeIf { it > 0 } ?: file.lastModified()
             val edit = prefs.edit()
             if (entry == null) edit.putString("note.$id", Entry(id = id, time = time).json())
+            CloudNotebook.bindQuestion(ctx, edit, id)
             val ready = entry?.text?.isNotBlank() == true
             edit.putString("clip.$id", if (ready) "ready" else "pending")
             if (!ready) edit.putLong("audio.$id", pressed)
             check(edit.commit())
+            Unit
         }
 
         fun enqueue(ctx: Context, id: String, pressed: Long) {
@@ -57,16 +59,25 @@ class JotringSpeech(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
         }
 
         @Synchronized internal fun delete(ctx: Context, id: String) {
+            synchronized(CloudNotebook) {
+                val prefs = ctx.book()
+                val existing = Entry.load(ctx, id)
+                val edit = prefs.edit().remove("note.$id").remove("audio.$id").remove("clip.$id").remove("agent.$id")
+                if (existing != null) CloudNotebook.mark(ctx, edit, existing, deleted = true)
+                if (prefs.contains("clip.$id")) edit.putBoolean("removed.$id", true)
+                check(edit.commit())
+                removeLocalAudio(ctx, id)
+            }
+            CloudNotebook.schedule(ctx)
+        }
+
+        internal fun removeLocalAudio(ctx: Context, id: String) {
             val file = recordingFile(ctx, id)
-            check(!file.exists() || file.delete())
+            file.delete()
             File(File(ctx.cacheDir, "JotringTranscriptionV1"), file.name).delete()
             File(File(ctx.cacheDir, "JotringSpeechV2"), file.name).delete()
             File(File(ctx.cacheDir, NOTEBOOK_SPEECH_CACHE), file.name).delete()
             File(File(ctx.cacheDir, "JotringSpeechV1"), file.name).delete()
-            val prefs = ctx.book()
-            val edit = prefs.edit().remove("note.$id").remove("audio.$id").remove("clip.$id").remove("agent.$id")
-            if (prefs.contains("clip.$id")) edit.putBoolean("removed.$id", true)
-            check(edit.commit())
             WorkManager.getInstance(ctx).cancelUniqueWork("jotring.upload.$id")
         }
 
@@ -78,7 +89,7 @@ class JotringSpeech(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
             WorkManager.getInstance(ctx).enqueueUniqueWork("jotring.upload.$id", if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP, builder.build())
         }
 
-        @Synchronized private fun transcribed(ctx: Context, id: String, words: String): Entry? {
+        @Synchronized private fun transcribed(ctx: Context, id: String, words: String): Entry? = synchronized(CloudNotebook) {
             val current = Entry.load(ctx, id) ?: return null
             val edit = ctx.book().edit()
             if (words.isBlank()) {
@@ -86,8 +97,10 @@ class JotringSpeech(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
                 return null
             }
             val entry = current.copy(text = current.text.ifBlank { words })
+            CloudNotebook.mark(ctx, edit, entry)
             check(edit.putString("note.$id", entry.json()).putString("clip.$id", "ready").commit())
-            return entry.copy(text = words)
+            CloudNotebook.schedule(ctx)
+            entry.copy(text = words)
         }
 
         @Synchronized private fun issue(ctx: Context, id: String, message: String) {
@@ -134,7 +147,14 @@ class JotringSpeech(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
         }
         if (!prefs.contains("audio.$id")) return@withContext Result.success()
         val target = prefs.getString("agent.$id", null)
-        if (target != null) jotringAgent.send(id, entry.text, target)
+        if (target?.startsWith("ask:") == true) {
+            try { Recall.fromRing(ctx, target, entry, pressed) }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (error: Exception) {
+                prefs.edit().putString("cloud.error", if (error is CloudFailure) error.message else "Couldn’t recall from this recording. Check your server connection.").apply()
+                if (error is java.io.IOException && (error !is CloudFailure || error.status == 429 || error.status >= 500)) return@withContext Result.retry()
+            }
+        } else if (target != null) jotringAgent.send(id, entry.text, target)
         else if (!MacLink.route(ctx, entry, pressed)) return@withContext Result.retry()
         check(prefs.edit().remove("audio.$id").remove("speech.issue").commit())
         Result.success()

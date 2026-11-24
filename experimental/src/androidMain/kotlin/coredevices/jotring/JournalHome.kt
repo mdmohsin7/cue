@@ -18,7 +18,7 @@ import java.util.Date
 
 @Composable internal fun JournalHome(entries: List<Entry>, search: String, searchChanged: (String) -> Unit,
     paired: Boolean, activity: String, needsKey: Boolean, transcription: () -> Unit,
-    ring: () -> Unit, settings: () -> Unit, note: (String) -> Unit) {
+    ring: () -> Unit, settings: () -> Unit, note: (String) -> Unit, recall: (() -> Unit)?) {
     val colors = MaterialTheme.colorScheme
     var searching by remember { mutableStateOf(false) }
     val groups = remember(entries) { entries.groupBy { day(it.time) } }
@@ -32,6 +32,7 @@ import java.util.Date
                 Text(if (paired) "Index 01" else "Pair Index 01")
             }
             Spacer(Modifier.weight(1f))
+            if (recall != null) IconButton(onClick = recall) { Icon(Icons.Outlined.QuestionAnswer, "Ask Jotring", tint = colors.primary) }
             IconButton(onClick = settings) { Icon(Icons.Outlined.Settings, "Settings", tint = colors.onSurfaceVariant) }
         }
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 20.dp)) {

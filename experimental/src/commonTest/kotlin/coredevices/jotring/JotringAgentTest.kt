@@ -50,6 +50,25 @@ class JotringAgentTest {
         assertNotEquals(first.headers["Idempotency-Key"], requests.last().headers["Idempotency-Key"])
     }
 
+    @Test fun askGestureIsBoundToItsSessionAndNeverCallsTheWebhook() = runTest {
+        agent.configure(address, "sample")
+        val oldWebhook = assertNotNull(agent.targetAt(now()))
+        agent.setAskGesture("session-a")
+        assertEquals("Ask Jotring", agent.gestureTitle())
+        assertFalse(agent.gestureEnabled())
+        assertNull(agent.targetAt(1))
+        val askA = assertNotNull(agent.targetAt(now()))
+        assertEquals("ask:session-a", askA)
+        agent.setAskGesture("session-b")
+        assertEquals("ask:session-b", agent.targetAt(now()))
+        agent.setGesture(true)
+        assertNotEquals(oldWebhook, agent.targetAt(now()))
+        assertContains(agent.send("question", "private question", askA), "settings changed")
+        assertTrue(requests.isEmpty())
+        agent.setGesture(false)
+        assertNull(agent.targetAt(now()))
+    }
+
     @Test fun oldGesturesCannotSendToANewDestination() = runTest {
         agent.configure(address, "sample")
         val target = assertNotNull(agent.targetAt(now()))

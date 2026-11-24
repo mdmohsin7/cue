@@ -24,7 +24,9 @@ final class LocalWhistle {
             _ = try await view.evaluateJavaScript(String(decoding: js, as: UTF8.self) + "\nvoid 0")
             let wasm = try bytes("cactus", "wasm").base64EncodedString()
             let weights = try bytes("whistle", "cact").base64EncodedString()
-            _ = try await view.callAsyncJavaScript("""
+            // Call WebKit’s Objective-C entry point directly. Its Swift overlay is missing
+            // on some iOS 18 runtimes, which can prevent even the welcome screen from launching.
+            _ = try await view.__callAsyncJavaScript("""
                 const decode = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
                 const m = await createCactus({wasmBinary: decode(wasm)});
                 const data = decode(weights), p = m._malloc(data.length);
@@ -33,7 +35,7 @@ final class LocalWhistle {
                 if (m._cactus_load(p,BigInt(data.length)) !== 0) throw Error('Model load failed');
                 window.whistle = m;
                 return true;
-                """, arguments: ["wasm": wasm, "weights": weights], in: nil, contentWorld: .page)
+                """, arguments: ["wasm": wasm, "weights": weights], inFrame: nil, in: .page)
             return view
         }
         loading = task
@@ -46,7 +48,7 @@ final class LocalWhistle {
         let audio = try Data(contentsOf: wav).base64EncodedString()
         let result: Any?
         do {
-            result = try await view.callAsyncJavaScript("""
+            result = try await view.__callAsyncJavaScript("""
                 const m = window.whistle;
                 const bytes = Uint8Array.from(atob(audio), c => c.charCodeAt(0));
                 const d = new DataView(bytes.buffer);
@@ -73,7 +75,7 @@ final class LocalWhistle {
                     if (end < out || end >= out+65536) throw Error('Invalid transcription result');
                     return JSON.parse(new TextDecoder().decode(m.HEAPU8.subarray(out,end))).text;
                 } finally { m._free(p); m._free(out); }
-                """, arguments: ["audio": audio], in: nil, contentWorld: .page)
+                """, arguments: ["audio": audio], inFrame: nil, in: .page)
         } catch { loading = nil; throw error }
         guard let text = result as? String else { throw Deepgram.Failure.unreadable }
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)

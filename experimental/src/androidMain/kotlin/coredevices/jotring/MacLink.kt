@@ -162,6 +162,38 @@ internal object MacLink {
         runCatching { exchange(ctx, serviceName(key), key, JSONObject().put("activity", activity).put("sentAt", time)) }
     }
 
+    private fun macField(ctx: Context, key: String, pressed: Long, phone: JotringKeyboard.Focus?): String? {
+        val nonce = UUID.randomUUID().toString()
+        val reply = runCatching { JSONObject(exchange(ctx, serviceName(key), key,
+            JSONObject().put("nonce", nonce).put("pressedAt", pressed / 1000.0))) }.getOrNull()
+        val focus = reply?.takeIf { it.optString("nonce").equals(nonce, true) }?.optJSONObject("focus") ?: return null
+        return focus.getString("token").takeIf { phone == null || focus.getDouble("activity") * 1000 > phone.activity + 1000 }
+    }
+
+    fun previewRecall(ctx: Context, id: String, query: String, answer: JSONObject, pressed: Long, accountScope: String): Boolean {
+        if (pressed <= 0 || System.currentTimeMillis() - pressed !in 0L..120000L) return false
+        val key = Secrets.read(ctx, "mac") ?: return false
+        val field = macField(ctx, key, pressed, JotringKeyboard.atPress(pressed)) ?: return false
+        val packet = JSONObject().put("type", "recall.preview").put("id", id).put("query", query)
+            .put("answer", answer.getString("answer")).put("sources", answer.getJSONArray("sources"))
+            .put("field", field).put("pressedAt", pressed / 1000.0)
+        packet.put("canConfirm", true)
+        val receipt = runCatching { exchange(ctx, serviceName(key), key, packet) }.getOrNull() ?: return false
+        if (receipt == "previewed:$id") return true
+        val prefix = "previewed:$id:"
+        if (!receipt.startsWith(prefix)) return false
+        val ticket = runCatching { UUID.fromString(receipt.removePrefix(prefix)) }.getOrNull() ?: return false
+        coredevices.ring.service.RecallClick.arm {
+            withContext(Dispatchers.IO) {
+                if (CloudAccount.read(ctx)?.scope != accountScope || Secrets.read(ctx, "mac") != key) return@withContext false
+                val command = JSONObject().put("type", "recall.insert").put("ticket", ticket.toString())
+                // An absent receipt is ambiguous. Avoid triggering a second action.
+                runCatching { exchange(ctx, serviceName(key), key, command) != "inactive" }.getOrDefault(true)
+            }
+        }
+        return true
+    }
+
     fun route(ctx: Context, entry: Entry, pressed: Long): Boolean {
         if (pressed <= 0 || System.currentTimeMillis() - pressed !in 0L..120000L) return true
         val prefs = ctx.book()
@@ -170,13 +202,8 @@ internal object MacLink {
         val phone = JotringKeyboard.atPress(pressed)
         var field = prefs.getString(routeKey, null)
         if (field == null && key != null) {
-            val nonce = UUID.randomUUID().toString()
-            val reply = runCatching { JSONObject(exchange(ctx, serviceName(key), key, JSONObject().put("nonce", nonce).put("pressedAt", pressed / 1000.0))) }.getOrNull()
-            val focus = reply?.takeIf { it.optString("nonce").equals(nonce, true) }?.optJSONObject("focus")
-            if (focus != null && (phone == null || focus.getDouble("activity") * 1000 > phone.activity + 1000)) {
-                field = focus.getString("token")
-                check(prefs.edit().putString(routeKey, field).commit())
-            }
+            field = macField(ctx, key, pressed, phone)
+            if (field != null) check(prefs.edit().putString(routeKey, field).commit())
         }
         if (field == null) {
             phone?.let { JotringKeyboard.offer(entry, it.token) }

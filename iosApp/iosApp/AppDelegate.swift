@@ -65,6 +65,10 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
         let identifier = response.notification.request.identifier
+        if identifier.hasPrefix("jotring.recall.") {
+            Task { @MainActor in JotringAccount.shared.openRingNotification(identifier); completionHandler() }
+            return
+        }
         if identifier.hasPrefix(NotebookAlerts.prefix) {
             DispatchQueue.main.async { Notebook.shared.openedReminder = String(identifier.dropFirst(NotebookAlerts.prefix.count)) }
             completionHandler()

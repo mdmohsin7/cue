@@ -18,10 +18,15 @@ class IndexButtonActionHandler(
     companion object {
         private val logger = Logger.withTag("IndexButtonActionHandler")
     }
-    private val sequenceEvents = sequenceRecorder.sequenceEvents()
+    private val sequenceEvents = sequenceRecorder.gestureEvents()
 
     suspend fun handleButtonActions() {
-        sequenceEvents.collect { handleSequence(it) }
+        sequenceEvents.collect { event ->
+            val presses = event.sequence.trim().parseAsButtonSequence()
+            val released = event.releaseTimestamp?.toEpochMilliseconds()
+            if (released != null && presses == RingGesture.Click.sequence && RecallClick.consume(released)) return@collect
+            handleSequence(presses)
+        }
     }
 
     private suspend fun handleSequence(buttonPresses: List<ButtonPress>) {

@@ -3,9 +3,6 @@ package coredevices.ring.service
 import co.touchlab.kermit.Logger
 import coredevices.haversine.ButtonSequenceDebouncer
 import coredevices.haversine.TransferStatus
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 
 class IndexButtonSequenceRecorder(scope: RecordingBackgroundScope) {
@@ -23,11 +20,8 @@ class IndexButtonSequenceRecorder(scope: RecordingBackgroundScope) {
      * Returns a flow of button press sequences, debounced to get the
      * final sequence after successive rapid transfers.
      */
-    fun sequenceEvents(): Flow<List<ButtonPress>> =
-        debouncer.buttonGestures
-            .onEach { logger.d { "Debounced gesture: $it" } }
-            .map { it.sequence.trim().parseAsButtonSequence() }
-            .filter { it.isNotEmpty() }
+    fun gestureEvents() = debouncer.buttonGestures.onEach { logger.d { "Debounced gesture: $it" } }
+
 }
 
 enum class ButtonPress {
