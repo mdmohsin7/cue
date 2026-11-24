@@ -15,11 +15,11 @@ On iPhone, **Settings → Mac connection → Forget Mac** removes the saved pair
 
 ## Android
 
-Build with JDK 17 and the Android SDK using `./gradlew :androidApp:assembleDebug`. For a clean checkout, copy `androidApp/src/google-services-dummy.json` to `androidApp/src/google-services.json` first. The package ID is `app.jotring.mobile`. Jotring opens directly to Notebook and can be installed alongside the Pebble app.
+Build with JDK 17 and the Android SDK using `./gradlew :androidApp:assembleDebug`. For a clean checkout, copy `androidApp/src/google-services-dummy.json` to `androidApp/src/google-services.json` first. The package ID is `app.jotring.mobile`. On a fresh install, Jotring guides you through pairing, transcription, and your first note. **Skip for now** opens the journal. You can reopen the guide in **Settings → Ring setup**. Jotring can be installed alongside the Pebble app.
 
 1. Open **Index 01 → Scan for ring**, allow Nearby devices, then choose your ring. Pairing can clear recordings still on the ring. Sync them on the currently paired phone first. If Android already remembers the ring, Jotring can reuse the bond. Open **Index 01 → Previously paired ring? → Use existing pairing** if needed. To start over, choose **Forget this ring**, confirm in Jotring or Android Bluetooth settings, then return and scan.
 2. Open **Settings → Transcription** and select **Cactus Whistle** under **On this phone** for offline transcription, or save a key for a cloud provider. The app encrypts credentials with Android Keystore. Notes and queued recordings are kept in app-private storage.
-3. In **Settings → Keyboard**, enable Jotring in Android’s input methods and choose it in an editor. Use the letter keys, saved phrases, or ring dictation. The IME checks the active field before automatically inserting a transcript.
+3. In **Settings → Keyboard**, enable Jotring in Android’s input methods and choose it in an editor. Use the letter keys, saved phrases, or ring dictation. The IME checks the active field before automatically inserting a transcript. Open **Settings → Universal dictation** to practice on the phone or a paired Mac.
 4. To use a Mac, choose **Pair phone** in Jotring on the Mac, then **Settings → Mac connection → Scan Mac code** on Android. Photograph the code or choose its image. Both devices use the same local network.
 
 Index 01 recording and Mac dictation have been tested with an iPhone XR and a Nothing Phone (2). Both phones also transcribed saved ring audio with Whistle. Android emulator checks cover note creation and search, typing and saved phrases, QR pairing, and encrypted delivery to a test Mac.

@@ -1,6 +1,6 @@
 package coredevices.jotring
 
-import android.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.StateListDrawable
@@ -22,6 +22,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.*
 import java.lang.ref.WeakReference
 import java.util.UUID
+import kotlinx.coroutines.*
 
 class JotringKeyboard : InputMethodService() {
     internal data class Focus(val token: String, val since: Long, val activity: Long, val until: Long = Long.MAX_VALUE)
@@ -42,10 +43,35 @@ class JotringKeyboard : InputMethodService() {
         internal fun offer(entry: Entry, token: String) {
             Handler(Looper.getMainLooper()).post {
                 val service = instance.get() ?: return@post
-                if (current?.token == token && service.isInputViewShown && !service.secure() &&
-                    !service.book().contains("inserted." + entry.id) && service.currentInputConnection?.commitText(entry.text, 1) == true)
+                if (!service.isInputViewShown || service.secure() || service.book().contains("inserted." + entry.id)) return@post
+                if (current?.token == token && service.currentInputConnection?.commitText(entry.text, 1) == true) {
                     service.book().edit().putBoolean("inserted." + entry.id, true).apply()
+                } else {
+                    service.pending = entry
+                    service.showStatus()
+                }
             }
+        }
+    }
+    private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var activityJob: Job? = null
+    private var status: TextView? = null
+    private var wave: RecordingWave? = null
+    private var capture = "idle"
+    private var pending: Entry? = null
+
+    private fun showStatus() {
+        wave?.visibility = if (capture == "recording") View.VISIBLE else View.GONE
+        status?.apply {
+            val offer = pending != null && !secure()
+            text = when {
+                capture == "recording" -> "Recording on ring"
+                capture == "transcribing" -> "Transcribing…"
+                offer -> "Insert dictation"
+                else -> "Ring dictation"
+            }
+            isClickable = offer && capture == "idle"
+            alpha = if (capture == "idle" && !offer) 0.65f else 1f
         }
     }
     private lateinit var board: LinearLayout
@@ -64,9 +90,10 @@ class JotringKeyboard : InputMethodService() {
         }
     }
     private val dark: Boolean get() = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
-    private val paper get() = if (dark) Color.rgb(21,22,21) else Color.rgb(234,235,232)
-    private val ink get() = if (dark) Color.rgb(245,244,237) else Color.rgb(35,39,34)
-    private val keyColor get() = if (dark) Color.rgb(47,49,47) else Color.WHITE
+    private lateinit var palette: androidx.compose.material3.ColorScheme
+    private val paper get() = palette.surfaceContainer.toArgb()
+    private val ink get() = palette.onSurface.toArgb()
+    private val keyColor get() = palette.surfaceBright.toArgb()
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
     private val compact get() = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     private val keyRowHeight get() = dp(if (compact) 40 else 58)
@@ -77,6 +104,7 @@ class JotringKeyboard : InputMethodService() {
             (type and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_NUMBER && type and InputType.TYPE_MASK_VARIATION == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
     }
     override fun onCreateInputView(): View {
+        palette = journalPalette(this, dark)
         board = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_LTR
@@ -100,6 +128,8 @@ class JotringKeyboard : InputMethodService() {
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         instance = WeakReference(this)
+        activityJob?.cancel()
+        activityJob = uiScope.launch { CaptureState.activity.collect { capture = it; showStatus() } }
         newFocus()
         capsLocked = false
         lastShift = 0L
@@ -112,6 +142,8 @@ class JotringKeyboard : InputMethodService() {
     }
     override fun onFinishInputView(finishingInput: Boolean) {
         repeatHandler.removeCallbacks(repeatDelete)
+        activityJob?.cancel()
+        pending = null
         focus(null)
         super.onFinishInputView(finishingInput)
     }
@@ -172,11 +204,10 @@ class JotringKeyboard : InputMethodService() {
                     command: Boolean = false, primary: Boolean = false, hint: String? = null,
                     letter: Char? = null, blank: Boolean = false, longPress: (() -> Unit)? = null,
                     click: () -> Unit): View {
-        val tint = if (primary) Color.rgb(39, 29, 22) else ink
+        val tint = if (primary) palette.onPrimaryContainer.toArgb() else ink
         val fill = when {
-            primary -> Color.rgb(255, 166, 121)
-            command && dark -> Color.rgb(60, 62, 60)
-            command -> Color.rgb(211, 215, 210)
+            primary -> palette.primaryContainer.toArgb()
+            command -> palette.surfaceContainerHighest.toArgb()
             else -> keyColor
         }
         fun shape(color: Int) = GradientDrawable().apply {
@@ -184,8 +215,8 @@ class JotringKeyboard : InputMethodService() {
             cornerRadius = dp(if (primary) 24 else 7).toFloat()
         }
         val states = StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_pressed), shape(if (dark) Color.rgb(96, 100, 95) else Color.rgb(195, 202, 192)))
-            addState(intArrayOf(android.R.attr.state_selected), shape(if (dark) Color.rgb(99, 85, 70) else Color.rgb(253, 207, 178)))
+            addState(intArrayOf(android.R.attr.state_pressed), shape(palette.secondaryContainer.toArgb()))
+            addState(intArrayOf(android.R.attr.state_selected), shape(palette.secondaryContainer.toArgb()))
             addState(intArrayOf(), shape(fill))
         }
         val cell = FrameLayout(this).apply {
@@ -239,7 +270,29 @@ class JotringKeyboard : InputMethodService() {
 
     private fun drawKeys() {
         repeatHandler.removeCallbacks(repeatDelete)
+        palette = journalPalette(this, dark)
+        board.setBackgroundColor(paper)
         board.removeAllViews()
+        status = TextView(this).apply {
+            setTextColor(ink)
+            gravity = Gravity.CENTER
+            textSize = 13f
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            setOnClickListener {
+                val entry = pending ?: return@setOnClickListener
+                if (!secure() && !book().contains("inserted." + entry.id) && currentInputConnection?.commitText(entry.text, 1) == true) {
+                    book().edit().putBoolean("inserted." + entry.id, true).apply()
+                    pending = null
+                    showStatus()
+                }
+            }
+        }
+        val strip = row(dp(if (compact) 32 else 44))
+        strip.gravity = Gravity.CENTER
+        wave = RecordingWave(this, ink)
+        strip.addView(wave, LinearLayout.LayoutParams(dp(22), dp(20)).apply { marginEnd = dp(6) })
+        strip.addView(status, -2, -1)
+        showStatus()
         letters.clear()
         shiftKey = null
         if (page == Page.Phrases) {
@@ -343,5 +396,6 @@ class JotringKeyboard : InputMethodService() {
             if (!sendDefaultEditorAction(true)) insert("\n")
         }
     }
+    override fun onDestroy() { uiScope.cancel(); super.onDestroy() }
     override fun onEvaluateFullscreenMode() = false
 }

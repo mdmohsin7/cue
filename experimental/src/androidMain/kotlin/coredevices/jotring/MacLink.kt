@@ -26,6 +26,28 @@ internal object MacLink {
     data class Presence(val name: String = "Mac connection", val label: String = "Not paired")
     private val state = kotlinx.coroutines.flow.MutableStateFlow(Presence())
     val presence: kotlinx.coroutines.flow.StateFlow<Presence> = state
+    data class Delivery(val pressed: Long, val text: String)
+    private val delivered = kotlinx.coroutines.flow.MutableStateFlow<Delivery?>(null)
+    val lastReceipt: kotlinx.coroutines.flow.StateFlow<Delivery?> = delivered
+    private fun appleTime() = System.currentTimeMillis() / 1000.0 - 978307200.0
+
+    suspend fun forget(ctx: Context) = withContext(Dispatchers.IO) {
+        checkLock.withLock {
+            val key = Secrets.read(ctx, "mac")
+            check(ctx.getSharedPreferences("jotring.credentials", Context.MODE_PRIVATE).edit().remove("mac").commit())
+            ctx.getSharedPreferences("jotring.device", Context.MODE_PRIVATE).edit().remove("macName").apply()
+            val prefs = ctx.book()
+            val edit = prefs.edit()
+            prefs.all.keys.filter { it.startsWith("mac.field.") }.forEach(edit::remove)
+            edit.apply()
+            delivered.value = null
+            state.value = Presence()
+            if (key != null) runCatching {
+                exchange(ctx, serviceName(key), key, JSONObject().put("disconnectedAt", appleTime()))
+            }
+            Unit
+        }
+    }
     private val checkLock = kotlinx.coroutines.sync.Mutex()
     private var identity: JSONObject? = null
     @Synchronized private fun phone(ctx: Context): JSONObject {
@@ -130,7 +152,7 @@ internal object MacLink {
     suspend fun check(ctx: Context): String = withContext(Dispatchers.IO) {
         val key = requireNotNull(Secrets.read(ctx, "mac"))
         val nonce = UUID.randomUUID().toString()
-        val reply = JSONObject(exchange(ctx, serviceName(key), key, JSONObject().put("challenge", nonce)))
+        val reply = JSONObject(exchange(ctx, serviceName(key), key, JSONObject().put("challenge", nonce).put("sentAt", appleTime())))
         require(reply.getString("challenge").equals(nonce, true))
         reply.getString("computerName")
     }
@@ -164,7 +186,10 @@ internal object MacLink {
         val note = JSONObject().put("id", entry.id).put("time", pressed / 1000.0).put("text", entry.text).put("field", field)
         val reply = runCatching { exchange(ctx, serviceName(key), key, note) }.getOrNull()
         return (reply == "received:" + entry.id || reply == "deferred:" + entry.id).also {
-            if (it) prefs.edit().remove(routeKey).apply()
+            if (it) {
+                prefs.edit().remove(routeKey).apply()
+                if (reply == "received:" + entry.id) delivered.value = Delivery(pressed, entry.text)
+            }
         }
     }
 }

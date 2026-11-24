@@ -23,19 +23,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.*
@@ -43,7 +37,6 @@ import androidx.core.content.FileProvider
 import coredevices.libindex.database.repository.RingTransferRepository
 import coredevices.libindex.LibIndex
 import coredevices.libindex.device.*
-import coredevices.ring.R
 import coredevices.ring.battery.*
 import coredevices.ring.database.Preferences
 import coredevices.ring.ui.components.decodeQrCode
@@ -61,20 +54,13 @@ fun startJotring(context: Context) {
     JotringSpeech.resume(context)
 }
 
-private val paper = Color(0xFFF7F6F1)
-private val graphite = Color(0xFF222623)
-private val rust = Color(0xFFAB4018)
-private val paperDark = Color(0xFF191919)
-private val mono = FontFamily.Monospace
-
 @Composable private fun Action(text: String, click: () -> Unit, enabled: Boolean = true) {
-    Button(onClick = click, enabled = enabled, colors = ButtonDefaults.buttonColors(containerColor = rust, contentColor = Color.White),
-        shape = RoundedCornerShape(9.dp)) { Text(text) }
+    Button(onClick = click, enabled = enabled) { Text(text) }
 }
 @Composable private fun Line(text: String, click: () -> Unit) {
     TextButton(onClick = click) { Text(text) }
 }
-private fun day(time: Long): String {
+internal fun day(time: Long): String {
     val calendar = Calendar.getInstance()
     val fmt = DateFormat.getDateInstance(DateFormat.MEDIUM)
     val label = fmt.format(Date(time))
@@ -84,7 +70,7 @@ private fun day(time: Long): String {
 }
 private enum class Screen(val title: String) {
     Notebook("Jotring"), Settings("Settings"), Agent("Webhook"), GestureAgent("Click, then hold"), Transcription("Transcription"), Keyboard("Keyboard"),
-    Mac("Mac connection"), Ring("Your ring"), Entry("Note")
+    Mac("Mac connection"), Ring("Your ring"), Setup("Getting started"), Dictation("Universal dictation"), PhonePractice("On this phone"), MacPractice("On my Mac")
 }
 
 @Composable fun JotringNotebook(reminderEntry: String?, opened: () -> Unit) {
@@ -105,15 +91,15 @@ private enum class Screen(val title: String) {
     }
     fun back() { nav.popBackStack() }
     var search by rememberSaveable { mutableStateOf("") }
-    var editId by rememberSaveable { mutableStateOf("") }
+    var editId by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(reminderEntry) { reminderEntry?.let {
-        if (Entry.load(ctx, it) != null) { editId = it; open(Screen.Entry) }
+        if (Entry.load(ctx, it) != null) { editId = it }
         opened()
     } }
     val allEntries = remember(revision) { Entry.all(ctx) }
     val query = search.trim()
     val entries = remember(allEntries, query) {
-        if (query.isEmpty()) allEntries else allEntries.filter { it.text.ifBlank { "Ring recording" }.contains(query, ignoreCase = true) }
+        if (query.isEmpty()) allEntries else allEntries.filter { it.text.ifBlank { "Voice note" }.contains(query, ignoreCase = true) }
     }
     val index = remember { GlobalContext.get().get<LibIndex>() }
     val rings by index.rings.collectAsState()
@@ -134,76 +120,46 @@ private enum class Screen(val title: String) {
     }
     val playback = rememberRecordingPlayback(backStack?.destination?.route.orEmpty())
     val activity by CaptureState.activity.collectAsState()
-    val dark = isSystemInDarkTheme()
-    val colors = if (dark) darkColorScheme(primary = Color(0xFFFF9B71), surface = paperDark, background = paperDark, onSurface = Color(0xFFF5F3EE), onBackground = Color(0xFFF5F3EE), surfaceVariant = Color(0xFF272727), onSurfaceVariant = Color(0xFFB9B6B0), outlineVariant = Color(0xFF42403E))
-        else lightColorScheme(primary = rust, surface = paper, background = paper, onSurface = graphite, onBackground = graphite, surfaceVariant = Color(0xFFEDEDE7), onSurfaceVariant = Color(0xFF65625D), outlineVariant = Color(0xFFD8DAD2))
+    val colors = journalColors()
+    val start = rememberSaveable {
+        if (reminderEntry != null || prefs.getBoolean("setup.visited", false) || allEntries.isNotEmpty())
+            Screen.Notebook else Screen.Setup
+    }
+    LaunchedEffect(start) {
+        if (start == Screen.Notebook) prefs.edit().putBoolean("setup.visited", true).apply()
+    }
+    fun finishSetup() {
+        prefs.edit().putBoolean("setup.visited", true).apply()
+        if (!nav.popBackStack(Screen.Notebook.name, false)) {
+            nav.navigate(Screen.Notebook.name) { popUpTo(nav.graph.id) { inclusive = false }; launchSingleTop = true }
+        }
+    }
     MaterialTheme(colorScheme = colors) {
         Surface(Modifier.fillMaxSize(), color = colors.surface) {
             val body: @Composable (Screen) -> Unit = { screen ->
-                val listState = rememberLazyListState()
-                val ringCardVisible by remember(listState) { derivedStateOf {
-                    val layout = listState.layoutInfo
-                    layout.visibleItemsInfo.any { it.key == "device-card" && it.offset + it.size / 2 > layout.viewportStartOffset }
-                } }
-                NotebookScreen(screen.title, if (screen == Screen.Notebook) null else ::back, subtitle = if (screen == Screen.Notebook) ({
-                    if (activity == "idle" || ringCardVisible) {
-                        val unit = if (query.isEmpty()) {
-                            if (entries.size == 1) "note" else "notes"
-                        } else if (entries.size == 1) "match" else "matches"
-                        Text("${entries.size} $unit", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-                    } else LiveLabel(activity)
-                }) else null, actions = {
-                    if (screen == Screen.Notebook) {
-                        if (mac.label != "Not paired") MacStatusButton(mac) { open(Screen.Mac) }
-                        IconButton(onClick = { open(Screen.Settings) }) { Icon(painterResource(R.drawable.jotring_settings), "Settings") }
-                        FilledIconButton(onClick = { editId = ""; open(Screen.Entry) },
-                            colors = IconButtonDefaults.filledIconButtonColors(containerColor = rust, contentColor = Color.White)) {
-                            Icon(Icons.Outlined.Edit, "New note")
-                        }
-                    }
-                }) {
-                    if (screen != Screen.Notebook && activity != "idle") LiveLabel(activity)
+                var setupStep by rememberSaveable { mutableIntStateOf(0) }
+                val guideBack: () -> Unit = { if (setupStep > 0) setupStep-- else finishSetup() }
+                NotebookScreen(if (screen == Screen.Notebook) null else screen.title,
+                    if (screen == Screen.Notebook) null else if (screen == Screen.Setup) guideBack else ::back) {
+                    if (screen != Screen.Notebook && screen != Screen.Setup && activity != "idle") LiveLabel(activity)
                     when (screen) {
-                        Screen.Notebook -> {
-                            NotebookSearch(search) { search = it }
-                            val selectedSpeech = SpeechProvider.selected(ctx)
-                            val needsKey = remember(revision, selectedSpeech) { !selectedSpeech.configured(ctx) }
-                            LazyColumn(Modifier.weight(1f), state = listState, contentPadding = PaddingValues(top = 20.dp, bottom = 20.dp)) {
-                                if (query.isEmpty()) {
-                                    item(key = "device-card") { RingPlate(pairedID != null, expanded = false, activity = activity) { open(Screen.Ring) } }
-                                    if (needsKey) item { Line("Set up transcription", { open(Screen.Transcription) }) }
-                                }
-                                if (entries.isEmpty()) item {
-                                    Column(Modifier.fillMaxWidth().padding(vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text(if (query.isEmpty()) "Your first note" else "No matching notes", style = MaterialTheme.typography.titleMedium)
-                                        Text(if (query.isEmpty()) "Hold your ring to capture a thought, or tap New note." else "Try a different word.",
-                                            style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-                                    }
-                                }
-                                entries.groupBy { day(it.time) }.forEach { (group, records) ->
-                                    item { Text(group, Modifier.padding(top = 22.dp, bottom = 2.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = colors.onSurfaceVariant) }
-                                    items(records, key = { it.id }) { entry ->
-                                        Column(Modifier.fillMaxWidth().clickable { editId = entry.id; open(Screen.Entry) }.padding(vertical = 13.dp),
-                                            verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                            Text(entry.text.ifBlank { "Ring recording" }, style = MaterialTheme.typography.bodyLarge,
-                                                maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                            Text(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(entry.time)),
-                                                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                                        }
-                                        HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
-
-                                    }
-                                }
-                            }
-                        }
+                        Screen.Notebook -> JournalHome(entries, search, { search = it }, pairedID != null, activity,
+                            !SpeechProvider.selected(ctx).configured(ctx), { open(Screen.Transcription) },
+                            { open(Screen.Ring) }, { open(Screen.Settings) }, { editId = it })
+                        Screen.Setup -> RingGuide(setupStep, { setupStep = it }, pairedID != null, allEntries, activity, { open(Screen.Ring) },
+                            { open(Screen.Transcription) }, { open(Screen.Dictation) }, ::finishSetup)
+                        Screen.Dictation -> DictationDestinations({ open(Screen.PhonePractice) }, { open(Screen.MacPractice) })
+                        Screen.PhonePractice -> PhonePractice(allEntries, { open(Screen.Keyboard) }, ::finishSetup)
+                        Screen.MacPractice -> MacPractice(mac, { open(Screen.Mac) }, ::finishSetup)
                         Screen.Ring -> RingPage(ctx, index, paired, rings) { open(Screen.GestureAgent) }
                         Screen.GestureAgent -> RingAgentPicker { open(Screen.Agent) }
-                        Screen.Entry -> key(editId) {
-                            val initial = remember { Entry() }
-                            val entry = remember(revision) { Entry.load(ctx, editId) } ?: initial
-                            Editor(ctx, entry, playback, ::back)
-                        }
                         Screen.Settings -> Column(Modifier.verticalScroll(rememberScrollState()).padding(top = 10.dp)) {
+                            SectionTitle("Setup")
+                            Panel {
+                                ControlRow("Ring setup", Icons.Outlined.Bluetooth, opensScreen = true) { open(Screen.Setup) }
+                                ControlRow("Universal dictation", Icons.Outlined.Mic, opensScreen = true) { open(Screen.Dictation) }
+                            }
+                            Spacer(Modifier.height(24.dp))
                             SectionTitle("Dictation")
                             Panel {
                                 ControlRow("Transcription", Icons.Outlined.GraphicEq, SpeechProvider.selected(ctx).let { "${it.label} · ${it.model}" }, opensScreen = true) { open(Screen.Transcription) }
@@ -235,18 +191,24 @@ private enum class Screen(val title: String) {
                 }
             }
             val currentBody by rememberUpdatedState(body)
-            NavHost(nav, Screen.Notebook.name, Modifier.fillMaxSize().safeDrawingPadding().imePadding(),
+            NavHost(nav, start.name, Modifier.fillMaxSize().safeDrawingPadding().imePadding(),
                 enterTransition = { slideInHorizontally(tween(210)) { it / 4 } + fadeIn(tween(160)) },
                 exitTransition = { fadeOut(tween(110)) },
                 popEnterTransition = { slideInHorizontally(tween(190)) { -it / 5 } + fadeIn(tween(150)) },
                 popExitTransition = { slideOutHorizontally(tween(180)) { it / 4 } + fadeOut(tween(120)) }) {
                 Screen.entries.forEach { screen -> composable(screen.name) { currentBody(screen) } }
             }
+            editId?.let { id ->
+                val entry = if (id.isEmpty()) rememberSaveableNewEntry() else allEntries.firstOrNull { it.id == id }
+                if (entry != null) key(entry.id) {
+                    Editor(ctx, entry, playback, id.isEmpty()) { editId = null }
+                }
+            }
         }
     }
 }
 
-@Composable private fun LiveLabel(activity: String) {
+@Composable internal fun LiveLabel(activity: String) {
     Text(if (activity == "recording") "●  Recording on ring" else "Transcribing…", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
 }
 
@@ -309,7 +271,7 @@ private enum class Screen(val title: String) {
     var signal by remember(paired?.identifier) { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 16.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(32.dp)) {
-        RingPlate(paired != null, expanded = true)
+        RingPortrait(paired != null)
         val gestureTitle by produceState("…") { value = jotringAgent.gestureTitle() }
         Column {
             SectionTitle("Gestures")
@@ -458,64 +420,7 @@ private enum class Screen(val title: String) {
         } }) { Text("Pair ring") } }, dismissButton = { Line("Cancel", { pairing = null }) }) }
 }
 
-private fun clipLabel(status: String) = when (status) {
-    "ready" -> "Ring audio"
-    "failed" -> "Audio saved · Transcription failed"
-    "silent" -> "Audio saved · No words detected"
-    else -> "Audio saved"
-}
-
-@Composable private fun Editor(ctx: Context, entry: Entry, playback: RecordingPlayback, close: () -> Unit) {
-    var draft by rememberSaveable { mutableStateOf<String?>(null) }
-    val text = draft ?: entry.text
-    val clip = ctx.book().getString("clip.${entry.id}", null)
-    val reviewScope = rememberCoroutineScope()
-    var reviewing by remember { mutableStateOf(false) }
-    var reviewStatus by remember { mutableStateOf("") }
-    var deleting by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        if (clip != null) {
-            PlayRecording(entry.id, playback)
-            val provider = SpeechProvider.selected(ctx)
-            if (provider.configured(ctx)) {
-                val retryLabel = if (provider == SpeechProvider.OnDevice) "Transcribe again on this phone" else "Transcribe again with ${provider.label}"
-                Line(if (reviewing) "Transcribing…" else retryLabel, {
-                    if (!reviewing) {
-                        reviewing = true
-                        reviewStatus = ""
-                        reviewScope.launch {
-                            try {
-                                val words = withContext(Dispatchers.IO) {
-                                    provider.transcribe(ctx, speechFile(ctx, entry.id))
-                                }
-                                if (words.isNotBlank()) draft = words
-                                reviewStatus = if (words.isBlank()) "No speech was recognized." else "Review the text and tap Save to keep it."
-                            } catch (cancel: CancellationException) { throw cancel }
-                            catch (_: Exception) { reviewStatus = if (provider == SpeechProvider.OnDevice) "Couldn’t transcribe this recording on this phone." else "Couldn’t transcribe this recording. Check your connection and provider key." }
-                            finally { reviewing = false }
-                        }
-                    }
-                })
-            }
-            if (reviewStatus.isNotEmpty()) Text(reviewStatus, style = MaterialTheme.typography.bodySmall)
-            if (clip == "failed" || clip == "silent") Text(clipLabel(clip), style = MaterialTheme.typography.bodySmall)
-        }
-        OutlinedTextField(text, { draft = it }, Modifier.fillMaxWidth(), minLines = 5, readOnly = reviewing, label = { Text("Note") })
-        Action("Save", {
-            entry.copy(text = text.trim()).save(ctx)
-            close()
-        }, text.isNotBlank() || clip != null)
-        if (Entry.load(ctx, entry.id) != null) {
-            NoteAgentAction(entry.id, text)
-            Line("Delete entry", { deleting = true })
-        }
-    }
-    if (deleting) AlertDialog(onDismissRequest = { deleting = false }, title = { Text("Delete this entry?") },
-        confirmButton = { Line("Delete", { entry.delete(ctx); close() }) },
-        dismissButton = { Line("Cancel", { deleting = false }) })
-}
-
-@Composable private fun SpeechSettings(ctx: Context) {
+@Composable internal fun SpeechSettings(ctx: Context) {
     var provider by remember { mutableStateOf(SpeechProvider.selected(ctx)) }
     var setup by rememberSaveable { mutableStateOf<SpeechProvider?>(null) }
     val configured = provider.configured(ctx)
@@ -554,13 +459,19 @@ private fun clipLabel(status: String) = when (status) {
 }
 
 @Composable private fun ProviderRow(name: String, selected: Boolean, cloud: Boolean, needsKey: Boolean = false, open: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = open).heightIn(min = 54.dp).padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(name, Modifier.weight(1f))
-        if (needsKey) Text("Set up", style = MaterialTheme.typography.bodySmall)
-        else if (selected) Icon(Icons.Outlined.Check, "Selected", tint = MaterialTheme.colorScheme.primary)
-        if (cloud) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
+    val colors = MaterialTheme.colorScheme
+    ListItem(modifier = Modifier.fillMaxWidth().clickable(onClick = open),
+        colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+        headlineContent = { Text(name) }, leadingContent = {
+            Icon(if (cloud) Icons.Outlined.Cloud else Icons.Outlined.PhoneAndroid, null, tint = colors.primary)
+        }, trailingContent = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (needsKey) Text("Set up", style = MaterialTheme.typography.labelMedium, color = colors.primary)
+                else if (selected) Icon(Icons.Outlined.Check, "Selected", tint = colors.primary)
+                if (cloud) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = colors.onSurfaceVariant)
+            }
+        })
+
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -639,15 +550,36 @@ private fun clipLabel(status: String) = when (status) {
     }
     val mac by MacLink.presence.collectAsState()
     val paired = mac.label != "Not paired"
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        if (paired) Detail(mac.name, mac.label)
-        else Text("In Jotring on your Mac, click + next to Phones.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    var forget by remember { mutableStateOf(false) }
+    var forgetting by remember { mutableStateOf(false) }
+    if (forget) AlertDialog(onDismissRequest = { forget = false }, title = { Text("Forget ${mac.name}?") },
+        text = { Text("To dictate on this Mac again, scan a new pairing code.") },
+        confirmButton = { TextButton(onClick = {
+            forget = false
+            forgetting = true
+            scope.launch {
+                try { MacLink.forget(ctx); message = "" }
+                catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { message = "Couldn’t remove the pairing. Try again." }
+                finally { forgetting = false }
+            }
+        }) { Text("Forget Mac", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = { forget = false }) { Text("Cancel") } })
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        if (!paired) Text("Open Jotring on your Mac and show its pairing code. Keep both devices on the same Wi-Fi.",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Panel {
-            ControlRow("Scan Mac code", Icons.Outlined.QrCodeScanner) { runCatching { camera.launch(uri) }.onFailure { message = "Camera unavailable. Choose a QR image instead." } }
-            HorizontalDivider()
-            ControlRow("Choose QR image", Icons.Outlined.Image) { photo.launch("image/*") }
-            if (paired) {
+            if (!paired) {
+                ControlRow("Scan Mac code", Icons.Outlined.QrCodeScanner, enabled = !forgetting) { runCatching { camera.launch(uri) }.onFailure { message = "Camera unavailable. Choose a QR image instead." } }
+                HorizontalDivider()
+                ControlRow("Choose QR image", Icons.Outlined.Image, enabled = !forgetting) { photo.launch("image/*") }
+            } else {
+                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Icon(Icons.Outlined.LaptopMac, null)
+                    Column { Text(mac.name, fontWeight = FontWeight.SemiBold); Text(mac.label, style = MaterialTheme.typography.bodySmall) }
+                }
                 HorizontalDivider()
                 ControlRow("Check connection", Icons.Outlined.LaptopMac, enabled = message != "Checking connection…") {
                     message = "Checking connection…"
@@ -657,27 +589,9 @@ private fun clipLabel(status: String) = when (status) {
                         message = if (result.label == "Connected") "Connected to ${result.name}." else "Mac unavailable. Open Jotring on your Mac and check that both devices are on the same Wi-Fi."
                     }
                 }
+                ControlRow("Forget Mac", Icons.Outlined.LinkOff, destructive = true, enabled = !forgetting) { forget = true }
             }
         }
         if (message.isNotBlank()) Text(message)
     }
-}
-
-@Composable private fun NoteAgentAction(id: String, text: String) {
-    val scope = rememberCoroutineScope()
-    var enabled by remember { mutableStateOf(false) }
-    var sending by remember { mutableStateOf(false) }
-    val revision by jotringAgent.statusChanges.collectAsState()
-    val status = remember(id, revision) { jotringAgent.status(id) }
-    val context = LocalContext.current
-    LaunchedEffect(id) { enabled = jotringAgent.title().isNotEmpty() }
-    if (text.isNotBlank()) Line("Share text to an app", {
-        val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
-        context.startActivity(Intent.createChooser(intent, "Send note to"))
-    })
-    if (enabled) Action(if (sending) "Sending…" else "Send to webhook", {
-        sending = true
-        scope.launch { try { jotringAgent.send(id, text, null) } finally { sending = false } }
-    }, !sending && text.isNotBlank())
-    if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodySmall)
 }

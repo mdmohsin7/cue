@@ -11,7 +11,7 @@ This repository contains all three Jotring apps. Pair the ring with **one phone*
 3. In **Settings → Transcription**, under **On this iPhone**, choose **Apple Speech** on a supported iPhone and allow Speech Recognition, or choose **Cactus Whistle**. On Android, choose **Cactus Whistle** under **On this phone**. The bundled Cactus Whistle model transcribes English on the phone without an API key or model download. You can also select Deepgram or AssemblyAI and supply your own key. The selected cloud provider receives the recording for transcription.
 4. Hold the ring button, say a sentence, and release. Open the new Notebook entry to read the text or play the audio.
 
-On iPhone, tap **Try dictation** after your first transcribed note, or open **Settings → Universal dictation** later. Choose **On this iPhone** to try the Jotring keyboard in a real text field, or **On my Mac** to set up the Mac app and dictate into an editor.
+On either phone, tap **Try dictation** after your first transcribed note, or open **Settings → Universal dictation** later. Choose the phone option to try the Jotring keyboard in a real text field, or **On my Mac** to set up the Mac app and dictate into an editor.
 
 For **Mac dictation**, run Jotring on the Mac and click **+** beside Phones. On the phone, open **Settings → Mac connection → Scan Mac code** and scan the QR code while both devices are on the same local network. On iPhone, **Check connection** shows when the Mac answers. The Mac’s **Notes** view keeps a read-only copy of your iPhone notebook, including changes made while offline. Open Jotring on the iPhone to catch up. Audio stays on the phone.
 
