@@ -10,6 +10,7 @@ import androidx.core.app.NotificationManagerCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.util.UUID
 
 internal object Recall {
     const val destination = "jotring.recall-result"
@@ -23,7 +24,7 @@ internal object Recall {
         if (id != null) saved(ctx)?.takeIf { it.optString("request") == id }?.let { return@withContext it }
         if (CloudNotebook.enabled(ctx)) CloudNotebook.sync(ctx, account)
         check(CloudNotebook.active(ctx) == account.owner) { "The signed-in account changed." }
-        val reply = CloudApi.request(account, "/v1/recall", JSONObject().put("query", question.trim()))
+        val reply = ChatStore.send(ctx, account, question, id ?: UUID.randomUUID().toString())
         reply.getString("answer")
         reply.getJSONArray("sources")
         synchronized(CloudNotebook) {
@@ -35,22 +36,31 @@ internal object Recall {
     }
 
     suspend fun fromRing(ctx: Context, target: String, entry: Entry, pressed: Long) {
-        val account = CloudAccount.read(ctx)?.takeIf { "ask:" + it.scope == target } ?: return
+        val account = CloudAccount.read(ctx)?.takeIf { it.scope == target.substringAfter(':') } ?: return
         val reply = ask(ctx, account, entry.text, entry.id)
         if (CloudAccount.read(ctx)?.scope != account.scope) return
-        if (MacLink.previewRecall(ctx, entry.id, entry.text, reply, pressed, account.scope)) return
-        val pending = ctx.book().edit().putString("cloud.result", entry.id)
-        check(pending.commit())
+        if (target.startsWith("ask:") && MacLink.previewRecall(ctx, entry.id, entry.text, reply, pressed, account.scope)) return
+        synchronized(CloudNotebook) {
+            if (CloudAccount.read(ctx)?.scope != account.scope) return
+            check(ctx.book().edit().putString("cloud.result", entry.id).commit())
+            notifyReply(ctx, reply.getString("answer"))
+        }
+        try { PrivateReplyAudio.read(ctx, account, reply.getString("answer")) }
+        catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+        catch (_: Exception) { /* The text answer remains available when audio is unavailable. */ }
+    }
+
+    fun notifyReply(ctx: Context, answer: String) {
         val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName) ?: return
         if (android.os.Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val manager = NotificationManagerCompat.from(ctx)
         if (!manager.areNotificationsEnabled()) return
-        manager.createNotificationChannel(NotificationChannel("jotring.recall", "Recall answers", NotificationManager.IMPORTANCE_DEFAULT))
+        manager.createNotificationChannel(NotificationChannel("jotring.recall", "Ring replies", NotificationManager.IMPORTANCE_DEFAULT))
         launch.putExtra("jotring.entry", destination)
         val open = PendingIntent.getActivity(ctx, 3138, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notification = NotificationCompat.Builder(ctx, "jotring.recall")
-            .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Your Recall answer is ready")
-            .setContentText("Open Jotring to read the answer and its sources.").setContentIntent(open).setAutoCancel(true).build()
+            .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Jotring replied")
+            .setContentText(answer).setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setContentIntent(open).setAutoCancel(true).build()
         manager.notify(3138, notification)
     }
 }

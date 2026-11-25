@@ -1,0 +1,202 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import test from "node:test";
+import { setTimeout as wait } from "node:timers/promises";
+import { parseEnv } from "node:util";
+import { ConvexHttpClient } from "convex/browser";
+import { makeFunctionReference } from "convex/server";
+import { session } from "./sessions.mjs";
+
+const site = new URL(process.env.JOTRING_TEST_SITE || "http://127.0.0.1:3321");
+if (!["localhost", "127.0.0.1", "[::1]"].includes(site.hostname))
+  throw Error("Use an isolated loopback test deployment");
+async function until(fn) {
+  for (let i = 0; i < 80; i++) {
+    const value = await fn();
+    if (value) return value;
+    await wait(100);
+  }
+  throw Error("Timed out awaiting capture state");
+}
+test("linked actions recover from real inference failures, validate ownership, and stay invalid after edits or deletion", async () => {
+  const fixtures = new Map();
+  const server = createServer(async (req, res) => {
+    let text = "";
+    for await (const c of req) text += c;
+    const body = JSON.parse(text);
+    const system = body.messages?.[0]?.content ?? "",
+      input = JSON.parse(body.messages?.at(-1)?.content ?? "{}");
+    const f = fixtures.get(input.message);
+    let value = { ops: [] };
+    if (system.startsWith("Read the entire") && f) {
+      f.calls++;
+      if (f.fail) {
+        res.writeHead(502).end();
+        return;
+      }
+      if (f.gate) await f.gate;
+      value = {
+        ops: [
+          { action: "add", list: "Field", title: f.title, due_local: null },
+        ],
+      };
+    } else if (system.startsWith("Verify each proposed action"))
+      value = { allowed: true };
+    else if (system.startsWith("Classify"))
+      value = {
+        intent: "change",
+        ops: [
+          {
+            action: "delete",
+            ref: input.items.find((i) => i.title === "Glass prism").ref,
+          },
+        ],
+      };
+    else if (system.includes('"allowed":true')) value = { allowed: true };
+    res
+      .writeHead(200, { "Content-Type": "application/json" })
+      .end(
+        JSON.stringify({
+          choices: [{ message: { content: JSON.stringify(value) } }],
+        }),
+      );
+  });
+  server.listen(3377, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const a = await session(site),
+      b = await session(site);
+    const post = async (path, body, token = a.token, status = 200) => {
+      const r = await fetch(new URL(path, site), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token && { Authorization: "Bearer " + token }),
+        },
+        body: JSON.stringify(body),
+      });
+      assert.equal(r.status, status, path);
+      return r.json();
+    };
+    const state = (id, token = a.token) =>
+      post("/v1/notes/actions", { id }, token);
+    const retry = (id, token = a.token) =>
+      post("/v1/notes/actions/retry", { id }, token);
+    const none = { state: "none", items: [] };
+    const sync = (n, token = a.token) =>
+      post("/v1/sync", { cursor: 0, changes: [n] }, token);
+    const make = (title) => {
+      const text = "Add " + title + " to my Field checklist";
+      const f = { fail: true, calls: 0, title };
+      fixtures.set(text, f);
+      const now = Date.now(),
+        n = {
+          id: randomUUID(),
+          text,
+          created_at: now,
+          updated_at: now,
+          deleted: false,
+          capture_zone: "UTC",
+        };
+      return { f, n };
+    };
+    const { f, n } = make("Glass prism");
+    assert.deepEqual(await state(n.id), none);
+    await post("/v1/notes/actions/retry", { id: n.id }, null, 401);
+    await sync(n);
+    assert.deepEqual(await state(n.id), { state: "failed", items: [] });
+    assert.deepEqual(await retry(n.id, b.token), none);
+    await sync({ ...n, capture_zone: undefined }, b.token);
+    assert.deepEqual(await state(n.id, b.token), none);
+    f.fail = false;
+    let release;
+    f.gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const responses = await Promise.all(
+      Array.from({ length: 8 }, () => retry(n.id)),
+    );
+    assert.ok(responses.every((r) => r.state === "pending"));
+    await until(() => f.calls === 2);
+    assert.equal((await state(n.id)).state, "pending");
+    release();
+    const done = await until(async () => {
+      const r = await state(n.id);
+      return r.state === "done" && r;
+    });
+    const item = done.items[0];
+    assert.deepEqual(done.items, [
+      {
+        id: item.id,
+        title: "Glass prism",
+        list: "Field",
+        done: false,
+        due_at: null,
+      },
+    ]);
+    await post("/v1/chat/item", { id: item.id, done: true });
+    assert.deepEqual((await state(n.id)).items, [{ ...item, done: true }]);
+    await post("/v1/chat", {
+      id: randomUUID(),
+      query: "Remove the glass prism",
+      timezone: "UTC",
+    });
+    assert.deepEqual(await retry(n.id), { state: "done", items: [] });
+    assert.equal(f.calls, 2);
+    for (const deleted of [false, true]) {
+      const { f, n } = make(deleted ? "Deletion fixture" : "Edit fixture");
+      await sync(n);
+      assert.equal((await state(n.id)).state, "failed");
+      f.fail = false;
+      let release;
+      f.gate = new Promise((resolve) => {
+        release = resolve;
+      });
+      await retry(n.id);
+      await until(() => f.calls === 2);
+      await sync({
+        ...n,
+        text: deleted ? "" : "Changed the note",
+        deleted,
+        updated_at: n.updated_at + 1,
+        capture_zone: undefined,
+      });
+      assert.deepEqual(await retry(n.id), none);
+      release();
+      await wait(150);
+      assert.deepEqual(await state(n.id), none);
+      assert.ok(
+        !(await post("/v1/chat/state", {})).items.some(
+          (i) => i.title === f.title,
+        ),
+      );
+    }
+    const legacy = make("Legacy fixture");
+    legacy.f.fail = false;
+    await sync({ ...legacy.n, capture_zone: undefined });
+    const config = parseEnv(
+      readFileSync(process.env.JOTRING_TEST_ENV || ".env.self-host", "utf8"),
+    );
+    const adminURL = new URL(config.CONVEX_SELF_HOSTED_URL);
+    assert.ok(["127.0.0.1", "localhost", "[::1]"].includes(adminURL.hostname));
+    const admin = new ConvexHttpClient(adminURL.origin);
+    admin.setAdminAuth(config.CONVEX_SELF_HOSTED_ADMIN_KEY);
+    await admin.mutation(
+      makeFunctionReference("sessionFixture:legacyCapture"),
+      { owner: a.user, id: legacy.n.id },
+    );
+    await Promise.all([state(legacy.n.id), state(legacy.n.id)]);
+    const source = await until(async () => {
+      const r = await state(legacy.n.id);
+      return r.state === "done" && r;
+    });
+    assert.equal(legacy.f.calls, 1);
+    assert.equal(source.items[0].title, "Legacy fixture");
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});

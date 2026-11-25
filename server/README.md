@@ -1,6 +1,6 @@
 # Jotring server
 
-The native apps can share a notebook using this optional Convex backend. Better Auth manages Apple and Google sign-in and revocable sessions. Sync sends note text, IDs, timestamps and deletions. Original audio, pairing credentials, transcription keys and webhook secrets stay on the device.
+The native apps can share a notebook using this optional Convex backend. Better Auth manages Apple and Google sign-in and revocable sessions. Sync sends note text, IDs, timestamps and deletions. With server transcription selected, the phone uploads audio to this backend. The server operator configures the speech and reasoning models.
 
 ## Self-host with Docker
 
@@ -39,7 +39,7 @@ To set the default sign-in server in your own builds, set `jotringServerUrl=http
 
 For Google, create a **Web application** OAuth client for this server in Google Auth Platform. Register the exact HTTPS return URL `<CONVEX_SITE_URL>/api/auth/callback/google`. If your external consent screen is in Testing, add the accounts you want to try under Test users. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in the Convex dashboard for this deployment. Keep the secret server-side. iOS, Android and Mac share that client and open the system browser. A short-lived, single-use code and PKCE verifier deliver the Jotring session back to the initiating app.
 
-For native Sign in with Apple on iPhone, enable the capability on your Apple team's App ID. Set `JOTRING_APPLE_BUNDLE_ID` on the deployment to the signed app's bundle ID. In the local iOS xcconfig, set `JOTRING_IOS_ENTITLEMENTS = iosApp/SocialSignIn.entitlements`, `JOTRING_APPLE_SIGN_IN = YES`, and your hosted `JOTRING_SERVER_URL`. Refresh the provisioning profile in Xcode. The native flow verifies Apple's signed ID token, including its audience and nonce. This flow needs no Apple web client secret. The iPhone offers Apple sign-in for the configured server origin. Configure Google for Android and Mac. An existing user with only a password needs a verified provider linked to the same account before this change rolls out to keep access to that notebook.
+For native Sign in with Apple on iPhone, enable the capability on your Apple team's App ID. Set `JOTRING_APPLE_BUNDLE_ID` on the deployment to the signed app's bundle ID. In the local iOS xcconfig, set `JOTRING_IOS_ENTITLEMENTS = iosApp/SocialSignIn.entitlements`, `JOTRING_APPLE_SIGN_IN = YES`, and your hosted `JOTRING_SERVER_URL`. Refresh the provisioning profile in Xcode. The native flow verifies Apple's signed ID token, including its audience and nonce. This flow needs no Apple web client secret. The iPhone offers Apple sign-in for the configured server origin. For macOS, enable Sign in with Apple on the Mac App ID under the same team and [group it with your iPhone primary App ID](https://developer.apple.com/help/account/capabilities/group-apps-for-sign-in-with-apple). In the same local xcconfig set `JOTRING_MAC_ENTITLEMENTS = Mac/SocialSignIn.entitlements` and `JOTRING_TEAM_ID` to the signing team. Set `JOTRING_APPLE_MAC_BUNDLE_ID` on Convex to that exact Mac bundle identifier. Both apps use the same Apple provider and verify the audience and nonce. Configure Google for Android. An existing user with only a password needs a verified provider linked to the same account before this change rolls out to keep access to that notebook.
 
 ## Account policy
 
@@ -47,7 +47,7 @@ New users can register through a configured provider. Better Auth applies a data
 
 ## Recall
 
-Recall returns a passage from the matching note and keeps corrections alongside the original sentence. Full-text search works by itself. For English semantic search inside Convex, set the following deployment variable, then run the reindex command below once. The bundled [Potion encoder](recall/NOTICE.md) runs within a backend action and requires no external service or API key.
+Recall can return relevant passages from multiple notes for lists and follow-ups. A direct lookup returns the strongest passage. With a chat model configured, Recall can synthesize an answer and cite the notes it used. Full-text search works by itself. For English semantic search inside Convex, set the following deployment variable, then run the reindex command below once. The bundled [Potion encoder](recall/NOTICE.md) runs within a backend action and requires no external service or API key.
 
 ```sh
 npx convex env set JOTRING_EMBED_MODEL jotring-potion-2m-int8-v1
@@ -63,6 +63,8 @@ For an external embedding service or synthesized answers, configure either or bo
 | `JOTRING_CHAT_URL` | Base URL for `/chat/completions`. |
 | `JOTRING_CHAT_MODEL` | Chat model capable of returning JSON answers with source numbers. |
 | `JOTRING_CHAT_KEY` | Optional bearer credential for the chat service. |
+
+On a gateway-enabled Convex team, set `JOTRING_CHAT_URL=https://ai-gateway.convex.dev/v1` and `JOTRING_CHAT_MODEL=openai/gpt-4o-mini`. The action obtains a short-lived gateway credential. On the free plan, use a compatible inference endpoint and its server-side credential.
 
 Set deployment variables through the dashboard or `npx convex env set NAME --env-file .env.self-host` with the value on stdin. For Cloud, select the correct dev or production deployment instead of passing the self-host environment file. Model hosts must be reachable from the backend process. Inside Docker, loopback refers to the container itself.
 
@@ -98,6 +100,28 @@ docker compose exec -T backend curl -fsS http://models:11434/v1/chat/completions
   -H 'Content-Type: application/json' -d '{"model":"gemma3:4b","messages":[{"role":"user","content":"Reply with OK"}]}'
 ```
 
+## Conversation, checklists and reminders
+
+The configured chat model can answer general questions, search your notes, summarize a note, save a new note, and manage list items and timed reminders. Each account has one persistent conversation shared across devices. The backend stores the text of turns and their citations. It sends the current question, bounded recent conversation, relevant note excerpts or item details to the configured chat provider as needed. Historical answers remain in the conversation when a source note is edited later. A model outage returns a retryable error. Existing passage-based Recall remains available separately.
+
+A new message uses up to eight prior turns, with up to 1,000 characters of each prior question and 1,200 characters of each answer. For date-based notebook recaps it reads up to twelve newest notes in the requested calendar window, with up to 1,400 characters per excerpt. The user's IANA time zone determines calendar dates and reminder times. A natural-language write is planned separately from answering with retrieved notes. The server checks the user's write intent independently and commits the turn and its changes in one transaction. An ambiguous reminder should prompt for clarification. A nonexistent or ambiguous local timestamp during a clock change needs a different time. The client schedules notifications on the user's device using the item's absolute due time; the backend persists reminder data.
+
+Hosted speech accepts an authenticated WAV upload at `POST /v1/audio` (up to 16 MiB). Send `X-Jotring-Destination: text` for literal transcription or review. For a notebook recording send `notebook` plus `X-Jotring-Recording`, `X-Jotring-Recorded-At` (Unix milliseconds) and `X-Jotring-Timezone` (IANA). Jotring forwards the audio to the speech service, normalizes whitespace and applies synced vocabulary. It stores the original note text and extracts requested actions using the recording’s local clock. The response includes `text` and, when applicable, a confirmation or clarification in `receipt`. Raw audio is not persisted by the Jotring backend.
+
+Choose the speech service on the Convex deployment (or in your self-hosted deployment environment). Both phones use the same configuration. `JOTRING_CHAT_MODEL`, `JOTRING_CHAT_URL` and the chat credential configure reminder and list reasoning independently of the speech service.
+
+| `JOTRING_SPEECH_PROVIDER` | Speech configuration |
+| --- | --- |
+| `openai` (default) | OpenAI defaults to `gpt-transcribe`. Set `JOTRING_SPEECH_KEY` or reuse the chat key when both endpoints are OpenAI. For your own OpenAI-compatible speech server, set `JOTRING_SPEECH_URL` to its base URL and `JOTRING_SPEECH_MODEL` to its model name. Set its key if required. |
+| `deepgram` | Set `DEEPGRAM_API_KEY`. Defaults to Nova-3 with English and smart formatting. |
+| `assemblyai` | Set `ASSEMBLYAI_API_KEY`. Defaults to Universal-3.6 Pro through the synchronous API. |
+
+`JOTRING_SPEECH_MODEL` overrides the selected speech service’s default. Update or unset that override when changing providers. Self-hosting both inference endpoints keeps speech and reasoning on infrastructure you control. Choosing a commercial provider sends the corresponding audio or text to that provider.
+
+For text recognized elsewhere, a new notebook capture can include `capture_zone` on the sync change. A retry or subsequent edit never creates a second reminder. Existing entries, imports and keyboard dictation are synced without this field. Ordinary captures remain silent, and the optional `capture_replies` array on the sync response contains confirmations for completed actions or clarification questions. Scheduled jobs retry processing after transient failures.
+
+State returns the latest 40 turns, all active items, and the latest 40 completed items. Each account supports up to 100 open items and a single message can request up to 16 operations. To create more items at capacity, complete or remove existing ones. The model can propose list changes for the user who made the request and the server validates all target IDs against that user's state.
+
 ## Native HTTP contract
 
 All paths use one site origin. Send JSON with `Content-Type: application/json`. On authentication requests include the same site origin in the `Origin` header.
@@ -107,6 +131,14 @@ All paths use one site origin. Send JSON with `Content-Type: application/json`. 
 - `POST /v1/sync` accepts `{cursor,changes}`. The first cursor is zero. Each change has `id`, `text`, `created_at`, `updated_at`, and `deleted`. Dates are integer Unix milliseconds. IDs can have up to 192 UTF-16 code units and text up to 32,768. A batch accepts up to 100 changes and 1 MiB of JSON. On 413, split the batch and retry from the original cursor.
 - Sync returns `{cursor,changes,has_more}`. Results include the winner for every submitted ID and a page of newer records. Apply the result before saving the cursor and acknowledging the uploads. Pull with an empty batch while `has_more` is true. Keep cursors per origin and user ID. A 409 requires resuming from zero. Retried identical writes preserve the revision. Newer update timestamps win, then deletion, lexicographically greater text, then earlier creation. Deletion tombstones persist for offline clients.
 - `POST /v1/recall` accepts `{query}` and returns `{answer,sources,mode}`. Each source has `id,text,created_at`. Mode is `model`, `extractive`, or `no_match`. Each account can issue 20 requests per minute. The answer is plain text.
+- `POST /v1/chat` accepts `{id,query,timezone}` and returns `{answer,sources,mode}`. Generate a stable ID per outgoing message and reuse it if the network request needs a retry. The existing reply is returned for an identical replay. Reusing the ID with a different query returns 409. Simultaneous edits can also return a retryable 409. Queries have a 2,000-character limit. Unavailable inference returns 503 and leaves the message retryable. Chat, Recall and explicit summaries share the account's 20-request/minute allowance.
+- `POST /v1/chat/state` with `{}` returns `{turns,items}`. Turns are in chronological order and contain `id,question,answer,sources,created_at`. Items contain `id,list,title,due_at,done`. Dates are Unix milliseconds, with null due dates for ordinary checklist items. Fetch state after a successful chat request to reconcile changes and notifications.
+- Chat replies and turns in state include `item_changes`, an array of `{id,list,title,due_at,done,removed}`. Each is the snapshot at the time of the turn. A removal includes the last item values with `removed:true`. No-op edits, ordinary conversation, earlier turns without receipts, and note-only captures return an empty array. Retrying a message returns its original receipt even if somebody subsequently changed the item.
+- `POST /v1/notes/actions` with `{id}` reads action items for one notebook note using its sync ID. `POST /v1/notes/actions/retry` with the same body queues a retry if extraction failed. Both return `{state,items}`. State is `none`, `pending`, `done` or `failed`. Missing, deleted and other-account notes return `none` and an empty array. Items have `id,list,title,due_at,done` and reflect the current checklist, including changes made on another device. A removed item disappears. A completed capture may have no items.
+- Capture failures persist and appear immediately. The server schedules bounded retries after transient failures. A manual retry replaces the pending backoff job and can safely be repeated while processing. Editing an unresolved capture or deleting it cancels outstanding work for its original text. Opening a pending note created by an older deployment recovers a stranded job.
+- `POST /v1/items/create` accepts `{id,title,list,due_at}` and returns `{item:{id,list,title,due_at,done}}`. This writes directly to the library without calling the model or adding a chat turn. Generate a stable request UUID for retries. The returned item ID identifies the item for updates. A different body for the same request ID returns 409. The list and title accept 80 and 240 characters, respectively. A due time is either null or a future Unix timestamp in milliseconds.
+- `POST /v1/chat/item` accepts `{id,done}` and returns the updated item. An unavailable or unowned item returns 404. Reopening an item beyond capacity returns 409.
+- `POST /v1/summary` accepts `{text}` (up to 32,768 characters) and returns `{summary}`. It summarizes the supplied text without changing the note or adding a turn.
 - `GET /health` returns `{"ok":true}` when the HTTP routes are installed.
 
 ## Test
@@ -116,3 +148,7 @@ Run `npm run typecheck`. On a dedicated disposable loopback deployment, run `nod
 For model integration tests, use a separate disposable **native loopback** deployment so its backend can reach a fixture on the same machine. Set both model URLs to `http://127.0.0.1:3377/v1`, set the model names to `test-embedding` and `test-chat`, export `JOTRING_TEST_ENV` pointing to its admin env file, run `node tests/prepare.mjs`, then run `JOTRING_TEST_SITE=http://127.0.0.1:3321 npm run test:models` using the test deployment's site port. The deterministic model fixture checks actual Convex vector indexing, semantic retrieval, citation validation and deletion. Model accuracy needs evaluation against the inference service you choose.
 
 [Convex self-hosting](https://github.com/convex/convex-backend/tree/main/self-hosted) · [Better Auth bearer sessions](https://www.better-auth.com/docs/plugins/bearer)
+
+Run `node --test tests/chat.mjs` against the same disposable model fixture deployment to exercise authenticated conversation state, grounded recaps, write authorization, idempotency, reminders and follow-ups.
+
+Run `node --test tests/capture-actions.mjs` against the disposable model-test deployment to exercise failed inference, concurrent retries, invalidated work and per-note item ownership.

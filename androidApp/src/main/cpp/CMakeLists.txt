@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.22)
+project(jotring_reply C)
+add_library(jotring_reply SHARED private_reply.c)
+target_link_libraries(jotring_reply aaudio)
+target_link_options(jotring_reply PRIVATE "-Wl,-z,max-page-size=16384")

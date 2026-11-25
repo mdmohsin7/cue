@@ -1,21 +1,51 @@
 import SwiftUI
 import CoreImage.CIFilterBuiltins
+import UserNotifications
+
+fileprivate final class ReminderDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+    fileprivate static var openingReminders = false
+    fileprivate static var reminderID: String?
+    static let opened = Notification.Name("JotringOpenReminders")
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        UNUserNotificationCenter.current().delegate = self
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completion: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completion([.banner, .sound])
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler completion: @escaping () -> Void) {
+        DispatchQueue.main.async {
+            NSApp.activate(ignoringOtherApps: true)
+            Self.openingReminders = true
+            Self.reminderID = response.notification.request.content.userInfo["itemId"] as? String
+            NotificationCenter.default.post(name: Self.opened, object: nil)
+            completion()
+        }
+    }
+}
 
 @main struct JotringApp: App {
+    @Environment(\.openWindow) private var openWindow
+    @NSApplicationDelegateAdaptor(ReminderDelegate.self) private var reminderDelegate
     @StateObject private var inbox = Inbox()
     @StateObject private var account = DeskAccount()
-    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup("Jotring", id: "notebook") {
             DeskNotebook(inbox: inbox, account: account)
-                .task(id: scenePhase == .active ? account.session : nil) {
-                    guard scenePhase == .active, account.session != nil else { return }
+                .task(id: account.session) {
+                    guard account.session != nil else { return }
                     while !Task.isCancelled {
                         await account.sync()
-                        do { try await Task.sleep(nanoseconds: account.message == nil ? 30_000_000_000 : 60_000_000_000) }
+                        do { try await Task.sleep(nanoseconds: account.message == nil ? 15_000_000_000 : 60_000_000_000) }
                         catch { return }
                     }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                    Task { await account.sync() }
                 }
                 .onChange(of: account.session) { _ in inbox.closeRecallPreview() }
         }
@@ -26,11 +56,15 @@ import CoreImage.CIFilterBuiltins
         MenuBarExtra {
             DeskMenu(inbox: inbox)
         } label: {
-            if inbox.capture == .idle {
-                Image(nsImage: Self.menuIcon).accessibilityLabel("Jotring")
-            } else {
-                Label(inbox.capture.label, systemImage: inbox.capture == .recording ? "record.circle" : "waveform")
-                    .labelStyle(.titleAndIcon)
+            Group {
+                if inbox.capture == .idle {
+                    Image(nsImage: Self.menuIcon).accessibilityLabel("Jotring")
+                } else {
+                    Label(inbox.capture.label, systemImage: inbox.capture == .recording ? "record.circle" : "waveform")
+                        .labelStyle(.titleAndIcon)
+                }
+            }.onReceive(NotificationCenter.default.publisher(for: ReminderDelegate.opened)) { _ in
+                openWindow(id: "notebook")
             }
         }
 
@@ -81,8 +115,8 @@ private struct DeskEntry: Identifiable {
     var title: String { capture.text.isEmpty ? "Ring recording" : capture.text }
 }
 
-private enum DeskPage: Hashable {
-    case notes, dictation, synced, recall
+enum DeskPage: Hashable {
+    case notes, dictation, account, recall, lists, reminders
 }
 
 private enum DeskStyle {
@@ -96,6 +130,8 @@ struct DeskNotebook: View {
     @ObservedObject var inbox: Inbox
     @ObservedObject var account: DeskAccount
     @State private var page = DeskPage.notes
+    @State private var selectedItem: String?
+    @State private var chatDraft = ""
     @AppStorage("JotringAccountWelcomeComplete") private var welcomeComplete = false
     @State private var reading: DeskEntry.ID?
     @State private var devicesOpen = false
@@ -131,10 +167,13 @@ struct DeskNotebook: View {
                         .frame(maxWidth: .infinity)
                 }.frame(minWidth: 560, minHeight: 368).background(DeskStyle.page)
             }
+        }.onReceive(NotificationCenter.default.publisher(for: ReminderDelegate.opened)) { _ in
+            openReminder()
         }.onAppear {
+            if ReminderDelegate.openingReminders { openReminder() }
             if account.session != nil || !inbox.phones.isEmpty || !inbox.notebooks.isEmpty { welcomeComplete = true }
         }.onChange(of: account.session?.user) { user in
-            if user != nil && !welcomeComplete { page = .synced; welcomeComplete = true }
+            if user != nil { welcomeComplete = true }; page = .notes; selectedItem = nil; chatDraft = ""; reading = nil; endSearch()
         }
     }
 
@@ -148,9 +187,11 @@ struct DeskNotebook: View {
                 }.padding(.leading, 7).padding(.bottom, 24)
                 Text("Library").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     .padding(.leading, 11).padding(.bottom, 5)
-                navigation("Nearby notes", "iphone", .notes)
-                navigation("Account notes", "note.text", .synced)
-                navigation("Recall", "text.magnifyingglass", .recall)
+                navigation("Notes", "note.text", .notes)
+                if account.session == nil { navigation("Sign in", "person.crop.circle", .account) }
+                navigation("Lists", "checklist", .lists)
+                navigation("Reminders", "bell", .reminders)
+                navigation("Chat", "bubble.left.and.bubble.right", .recall)
                 Divider().padding(.horizontal, 9).padding(.vertical, 12)
                 navigation("Dictation", "waveform", .dictation)
                 Spacer(minLength: 10)
@@ -178,9 +219,15 @@ struct DeskNotebook: View {
             VStack(spacing: 0) {
                 switch page {
                 case .dictation: dictation
-                case .synced, .recall: DeskCloudView(account: account, inbox: inbox, recall: page == .recall)
+                case .account, .recall, .lists, .reminders:
+                    DeskCloudView(account: account, inbox: inbox, page: page, selectedItem: selectedItem, searchingNotes: $searchOpen, query: $chatDraft) { item in
+                        selectedItem = item.id
+                        page = item.due_at == nil ? .lists : .reminders
+                    }.id(page)
                 case .notes:
-                    if let reading, let entry = all.first(where: { $0.id == reading }) {
+                    if account.session != nil {
+                        DeskCloudView(account: account, inbox: inbox, page: .notes, searchingNotes: $searchOpen, query: $chatDraft)
+                    } else if let reading, let entry = all.first(where: { $0.id == reading }) {
                         reader(entry)
                     } else {
                         library(all)
@@ -209,9 +256,17 @@ struct DeskNotebook: View {
         }
     }
 
+    private func openReminder() {
+        selectedItem = ReminderDelegate.reminderID
+        page = .reminders
+        ReminderDelegate.openingReminders = false
+        ReminderDelegate.reminderID = nil
+    }
+
     private func navigation(_ title: String, _ icon: String, _ destination: DeskPage) -> some View {
         let selected = page == destination
         return Button {
+            selectedItem = nil
             page = destination
             reading = nil
             search = ""

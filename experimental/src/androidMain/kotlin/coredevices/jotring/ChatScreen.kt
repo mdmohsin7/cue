@@ -1,0 +1,323 @@
+package coredevices.jotring
+
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.text.DateFormat
+import java.util.Date
+import java.util.UUID
+
+internal enum class HomeTab { Notes, Lists, Reminders }
+
+@Composable internal fun ChatScreen(revision: Int, openItem: (HomeTab, String?, String?) -> Unit, back: () -> Unit, configure: () -> Unit,
+    openNote: (String) -> Unit, recording: @Composable () -> Unit) {
+    val ctx = LocalContext.current
+    val account = remember(CloudNotebook.active(ctx)) { CloudAccount.read(ctx) }
+    if (account == null) {
+        Column {
+            ChatHeader("Chat", back)
+            Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text("Sign in to ask about your notes and keep your lists and reminders together.")
+                Button(onClick = configure) { Text("Connect an account") }
+            }
+        }
+        return
+    }
+    key(account.scope) { SignedInChat(ctx, account, revision, openItem, back, openNote, recording) }
+}
+
+@Composable private fun ChatHeader(title: String, back: () -> Unit, actions: @Composable () -> Unit = {}) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Navigate back") }
+        Text(title, Modifier.weight(1f).padding(start = 4.dp).semantics { heading() },
+            style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        actions()
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable private fun SignedInChat(ctx: Context, account: CloudAccount, revision: Int, openItem: (HomeTab, String?, String?) -> Unit, back: () -> Unit,
+    openNote: (String) -> Unit, recording: @Composable () -> Unit) {
+    val snapshot = remember(revision) { ChatStore.state(ctx, account.owner) }
+    val turns = remember(snapshot) { snapshot.getJSONArray("turns").records().sortedBy { it.getLong("created_at") } }
+    val entries = remember(snapshot) { snapshot.getJSONArray("items").records() }
+    val work = rememberCoroutineScope()
+    var draft by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
+    val query = draft.text
+    var id by rememberSaveable { mutableStateOf(UUID.randomUUID().toString()) }
+    var posting by remember { mutableStateOf(false) }
+    var followTurn by remember { mutableStateOf<String?>(null) }
+    var failedSend by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    var sources by remember { mutableStateOf(emptyList<JSONObject>()) }
+    val focus = LocalFocusManager.current
+    val requestFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val list = rememberLazyListState()
+    val sending = posting && turns.none { it.getString("id") == id }
+    fun send() {
+        if (posting || query.isBlank()) return
+        val text = query.trim()
+        posting = true; failedSend = false; error = ""
+        followTurn = id
+        work.launch {
+            try {
+                Recall.ask(ctx, account, text, id)
+                draft = TextFieldValue(); id = UUID.randomUUID().toString()
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (e: Exception) { error = e.localizedMessage ?: "Couldn’t send."; failedSend = true }
+            finally { posting = false }
+        }
+    }
+    LaunchedEffect(account.scope) {
+        try { ChatStore.refresh(ctx, account) }
+        catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { error = "Couldn’t refresh. Your saved conversation is available." }
+    }
+    LaunchedEffect(turns.lastOrNull()?.optString("id"), posting) {
+        if (posting || (followTurn != null && turns.lastOrNull()?.optString("id") == followTurn)) {
+            list.scrollToItem(0)
+        }
+    }
+    Column(Modifier.fillMaxSize().imePadding()) {
+        ChatHeader("Chat", back)
+        recording()
+        if (turns.isEmpty() && !posting) {
+            Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp),
+                verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.Start) {
+                Text("Ask about your notes", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.height(16.dp))
+                val starters = listOf(
+                    Triple("Recall a note", "What did I note about ", Icons.Outlined.Description),
+                    Triple("Start a list", "Start a list for ", Icons.Outlined.Checklist),
+                    Triple("Set a reminder", "Remind me to ", Icons.Outlined.Notifications)
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for ((label, prompt, icon) in starters) {
+                        AssistChip(onClick = {
+                            draft = TextFieldValue(prompt, TextRange(prompt.length))
+                            id = UUID.randomUUID().toString()
+                            requestFocus.requestFocus()
+                            keyboard?.show()
+                        }, label = { Text(label) }, leadingIcon = { Icon(icon, null, Modifier.size(16.dp)) }, shape = CircleShape)
+                    }
+                }
+            }
+        } else LazyColumn(Modifier.fillMaxWidth().weight(1f), state = list, reverseLayout = true,
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(22.dp, Alignment.Top)) {
+            if (sending) item(key = "pending-$id") {
+                Column {
+                    UserMessage(query.trim())
+                    Row(Modifier.padding(top = 14.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                        Text("Thinking…", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+            itemsIndexed(turns.asReversed(), key = { _, turn -> turn.getString("id") }) { index, turn ->
+                val date = day(turn.getLong("created_at"))
+                Column {
+                    if (index == turns.lastIndex || day(turns[turns.lastIndex - index - 1].getLong("created_at")) != date) ChatDate(date)
+                    UserMessage(turn.getString("question"))
+                    Spacer(Modifier.height(14.dp))
+                    Answer(turn.getString("answer"), turn.optJSONArray("sources")?.records().orEmpty()) {
+                        focus.clearFocus()
+                        val single = it.singleOrNull()
+                        val local = single?.let { s -> CloudNotebook.localSourceId(ctx, account, s.getString("id")) }
+                        if (local != null) openNote(local) else sources = it
+                    }
+                    for (change in turn.optJSONArray("item_changes")?.records().orEmpty()) {
+                        val item = change.optString("id")
+                        val current = entries.firstOrNull { it.optString("id") == item }
+                        val destination = current ?: change
+                        val tab = if (destination.isNull("due_at")) HomeTab.Lists else HomeTab.Reminders
+                        if (item.isNotBlank()) AssistChip(
+                            onClick = { focus.clearFocus(); openItem(tab, if (change.optBoolean("removed") && current == null) null else item,
+                                if (tab == HomeTab.Lists) destination.optString("list") else null) },
+                            label = { Text(change.optString("title").ifBlank { tab.name }, maxLines = 2) },
+                            leadingIcon = { Icon(if (tab == HomeTab.Reminders) Icons.Outlined.Notifications else Icons.Outlined.Checklist, null, Modifier.size(16.dp)) }
+                        )
+                    }
+                }
+            }
+        }
+        if (entries.any { !it.isNull("due_at") && !it.optBoolean("done") } && !ChatReminders.notificationsEnabled(ctx)) {
+            TextButton(onClick = { openItem(HomeTab.Reminders, null, null) }, modifier = Modifier.padding(start = 12.dp)) { Text("Enable reminder notifications") }
+        }
+        if (error.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(error, Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            if (failedSend) TextButton(onClick = ::send) { Text("Retry") }
+        }
+        Composer(if (posting) TextFieldValue() else draft, posting, requestFocus, { next ->
+            if (query != next.text) { id = UUID.randomUUID().toString(); error = ""; failedSend = false }
+            draft = next
+        }, ::send)
+    }
+    if (sources.isNotEmpty()) ModalBottomSheet(onDismissRequest = { sources = emptyList() }) {
+        LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item { Text("Sources", style = MaterialTheme.typography.titleLarge) }
+            items(sources) { source ->
+                val local = CloudNotebook.localSourceId(ctx, account, source.getString("id"))
+                val modifier = if (local == null) Modifier else Modifier.clickable { sources = emptyList(); openNote(local) }
+                Column(modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                    Text(DateFormat.getDateInstance().format(Date(source.getLong("created_at"))), style = MaterialTheme.typography.labelMedium)
+                    Text(source.getString("text"), style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun ChatDate(date: String) {
+    Box(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 16.dp), contentAlignment = Alignment.Center) {
+        Text(date, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable private fun UserMessage(question: String) {
+    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+        Surface(shape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.widthIn(max = (maxWidth * 0.84f).coerceAtMost(480.dp))) {
+            Text(question, Modifier.padding(horizontal = 14.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 23.sp))
+        }
+    }
+}
+
+@Composable private fun Answer(text: String, sources: List<JSONObject>, show: (List<JSONObject>) -> Unit) {
+    val ctx = LocalContext.current
+    var actions by remember { mutableStateOf(false) }
+    fun copy(): Boolean {
+        ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Jotring", text))
+        actions = false
+        return true
+    }
+    Box {
+        Text(text, modifier = Modifier.pointerInput(text) { detectTapGestures(onLongPress = { actions = true }) }
+            .semantics { customActions = listOf(CustomAccessibilityAction("Copy answer", ::copy)) },
+            style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp))
+        DropdownMenu(expanded = actions, onDismissRequest = { actions = false }) {
+            DropdownMenuItem(text = { Text("Copy answer") }, leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) }, onClick = { copy() })
+        }
+    }
+    if (sources.isNotEmpty()) {
+        Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClickLabel = "Open source notes") { show(sources) }, contentAlignment = Alignment.Center) {
+            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                Row(Modifier.padding(horizontal = 10.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Description, null, Modifier.size(14.dp))
+                    Text(if (sources.size == 1) "1 source" else "${sources.size} sources", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun Composer(value: TextFieldValue, posting: Boolean, requester: FocusRequester,
+    changed: (TextFieldValue) -> Unit, send: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val ready = !posting && value.text.isNotBlank()
+    val hint = "Message Jotring"
+    Surface(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp),
+        shape = RoundedCornerShape(27.dp), color = colors.surfaceContainerLow, border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .65f))) {
+        Row(Modifier.heightIn(min = 54.dp).padding(start = 16.dp, end = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+            BasicTextField(value = value, onValueChange = changed, readOnly = posting, maxLines = 4,
+                modifier = Modifier.weight(1f).focusRequester(requester).semantics { contentDescription = hint }.padding(vertical = 8.dp),
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { if (ready) send() }),
+                cursorBrush = SolidColor(colors.primary), decorationBox = { editor ->
+                    Box { if (value.text.isEmpty()) Text(hint, Modifier.clearAndSetSemantics {}, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge); editor() }
+                })
+            IconButton(onClick = send, enabled = ready, modifier = Modifier.size(48.dp)) {
+                Box(Modifier.size(36.dp).background(if (ready) colors.inverseSurface else colors.surfaceContainerHighest, CircleShape),
+                    contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.ArrowUpward, "Send", Modifier.size(20.dp), tint = if (ready) colors.inverseOnSurface else colors.onSurfaceVariant.copy(alpha = .65f))
+                }
+            }
+        }
+    }
+}
+
+@Composable internal fun ReminderPermissions(ctx: Context, account: CloudAccount) {
+    var enabled by remember { mutableStateOf(ChatReminders.notificationsEnabled(ctx)) }
+    var exact by remember { mutableStateOf(ChatReminders.exact(ctx)) }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                enabled = ChatReminders.notificationsEnabled(ctx)
+                exact = ChatReminders.exact(ctx)
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    fun openSettings() { ctx.startActivity(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+        .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName).putExtra(Settings.EXTRA_CHANNEL_ID, ChatReminders.channel)) }
+    val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        enabled = ChatReminders.notificationsEnabled(ctx)
+    }
+    LaunchedEffect(enabled, exact, account.scope) {
+        if (enabled) ChatReminders.reconcile(ctx, account.owner, emptyList(), ChatStore.state(ctx, account.owner).getJSONArray("items").records(), force = true)
+    }
+    if (!enabled) TextButton(onClick = {
+        if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+            !ctx.book().getBoolean("chat.notificationAsked", false)) {
+            ctx.book().edit().putBoolean("chat.notificationAsked", true).apply()
+            request.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else openSettings()
+    }) { Text("Enable reminder notifications") }
+    else if (!exact && Build.VERSION.SDK_INT >= 31) {
+        Text("Android may deliver reminders a little after their scheduled time.", style = MaterialTheme.typography.bodySmall)
+        val settings = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, android.net.Uri.parse("package:${ctx.packageName}"))
+        if (settings.resolveActivity(ctx.packageManager) != null) TextButton(onClick = { ctx.startActivity(settings) }) {
+            Text("Allow precise reminders")
+        }
+    }
+}

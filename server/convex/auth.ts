@@ -35,7 +35,10 @@ export const createAuth = (ctx: GenericCtx<DataModel>) =>
         ? {
             apple: {
               clientId: process.env.JOTRING_APPLE_BUNDLE_ID,
-              appBundleIdentifier: process.env.JOTRING_APPLE_BUNDLE_ID,
+              audience: [
+                process.env.JOTRING_APPLE_BUNDLE_ID,
+                ...(process.env.JOTRING_APPLE_MAC_BUNDLE_ID ? [process.env.JOTRING_APPLE_MAC_BUNDLE_ID] : []),
+              ],
               disableSignUp: process.env.JOTRING_DISABLE_SIGNUP === "true",
             },
           }

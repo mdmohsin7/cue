@@ -256,7 +256,7 @@ struct ContentView: View {
                 JotringAccountView(continueSetup: { setupStep = ringID.isEmpty ? .pair : .speech })
             case .finished:
                 NotebookView(notebook: .shared, ringName: ringName, paired: !ringID.isEmpty,
-                             needsSpeechKey: !speech.isConfigured,
+                             needsTranscriptionSetup: !speech.isConfigured,
                              settings: { VoicePanel(reopenSetup: { setupStep = JotringAccount.shared.session == nil ? .account : .pair }) },
                              ring: { RingDetailsScreen() })
             case .pair, .speech, .record:

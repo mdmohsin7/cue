@@ -174,12 +174,26 @@ private struct NoteSheetHeight: PreferenceKey {
     }
 }
 
-private struct NoteSheetPresentation: ViewModifier {
-    let editing: Bool
-    let contentHeight: CGFloat
+struct QuickEntryHeight: ViewModifier {
+    let height: CGFloat
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     @ViewBuilder func body(content: Content) -> some View {
         if #available(iOS 16.0, *) {
+            content.presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(height)]).presentationDragIndicator(.visible)
+        } else { content }
+    }
+}
+
+private struct NoteSheetPresentation: ViewModifier {
+    let editing: Bool
+    let contentHeight: CGFloat
+    let isNew: Bool
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if isNew {
+            content.modifier(QuickEntryHeight(height: 192))
+        } else if #available(iOS 16.0, *) {
             // The scroll content is measured without the navigation bar and grabber.
             let readingHeight = max(160, ceil(contentHeight) + 64)
             content
@@ -195,6 +209,9 @@ struct NotebookEditor: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var notebook: Notebook
     @State private var entry: Capture
+    @State private var summary: String?
+    @State private var summarizing = false
+    @ObservedObject private var account = JotringAccount.shared
     @State private var confirmDelete = false
     @State private var sharing = false
     @State private var webhookConfigured = false
@@ -208,6 +225,8 @@ struct NotebookEditor: View {
     @State private var choosingProvider = false
     @State private var editing: Bool
     @State private var contentHeight: CGFloat = 160
+    @State private var editBaseline = ""
+    @State private var rememberSpelling: Spelling?
     let isNew: Bool
 
     init(_ entry: Capture, notebook: Notebook, isNew: Bool) {
@@ -215,7 +234,7 @@ struct NotebookEditor: View {
         self.isNew = isNew
         _editing = State(initialValue: isNew)
         _entry = State(initialValue: entry)
-        _noSpeech = State(initialValue: UserDefaults.standard.string(forKey: "voice.audioOutcome." + entry.id) == Deepgram.Failure.noSpeech.terminalOutcome)
+        _noSpeech = State(initialValue: UserDefaults.standard.string(forKey: "voice.audioOutcome." + entry.id) == "noSpeech")
     }
 
     private var audioOnlyView: Bool { entry.fromRing && entry.text.isEmpty && !editing }
@@ -262,22 +281,39 @@ struct NotebookEditor: View {
                     }
                     if editing {
                         ZStack(alignment: .topLeading) {
-                            EntryTextView(text: $entry.text, focusOnOpen: true).frame(height: 175)
+                            EntryTextView(text: $entry.text, focusOnOpen: true).frame(height: isNew ? 106 : 175)
                             if entry.text.isEmpty {
                                 Text("Write a note…").font(.title3).foregroundStyle(.secondary)
                                     .padding(.top, 8).padding(.leading, 5)
                                     .allowsHitTesting(false).accessibilityHidden(true)
                             }
                         }
+                        if !isNew, let candidate = Spelling.suggestion(before: editBaseline, after: entry.text) {
+                            Toggle("Remember “"+candidate.heard+"” as “"+candidate.spelling+"”", isOn: Binding(
+                                get: { rememberSpelling == candidate }, set: { rememberSpelling = $0 ? candidate : nil }))
+                                .font(.subheadline)
+                        }
                     } else if !entry.text.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(entry.created.formatted(date: .long, time: .shortened))
-                                .font(.subheadline).foregroundStyle(.secondary)
-                            Text(entry.text).font(.title2).lineSpacing(3)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .textSelection(.enabled)
+                        NoteLinkedActions(noteID: entry.id, scope: notebook.cloudScope,
+                                          pendingSync: notebook.cloudJournal?.pending[entry.id] != nil) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(entry.created.formatted(date: .long, time: .shortened))
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                                Text(entry.text).font(.title2).lineSpacing(3)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .textSelection(.enabled)
+                            }
                         }
                         if entry.fromRing { NoteRecording(id: entry.id) }
+                        if summarizing { ProgressView("Summarizing…") }
+                        if let summary {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Label("Summary", systemImage: "text.alignleft").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                Text(summary).font(.body).textSelection(.enabled)
+                                Button("Copy summary") { UIPasteboard.general.string = summary }.font(.footnote)
+                            }.padding().frame(maxWidth: .infinity, alignment: .leading)
+                                .background(IndexStyle.paper, in: RoundedRectangle(cornerRadius: 16))
+                        }
                     }
                     if recognition != nil && !audioOnlyView {
                         ProgressView("Transcribing…").font(.subheadline)
@@ -310,9 +346,20 @@ struct NotebookEditor: View {
                     if editing {
                         Button("Save", action: save).disabled(entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     } else {
-                        Button("Edit") { editing = true }
+                        Button("Edit") { editBaseline = entry.text; rememberSpelling = nil; editing = true }
                         Menu {
                             if !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                if account.session != nil {
+                                    Button {
+                                        let original = entry.text
+                                        summarizing = true
+                                        Task { @MainActor in
+                                            defer { summarizing = false }
+                                            do { let result = try await account.summary(original); if entry.text == original { summary = result } }
+                                            catch { issue = error.localizedDescription }
+                                        }
+                                    } label: { Label("Summarize", systemImage: "text.alignleft") }.disabled(summarizing)
+                                }
                                 Button { sharing = true } label: { Label("Share text", systemImage: "square.and.arrow.up") }
                                 if webhookConfigured {
                                     Button(action: sendToWebhook) { Label("Send to webhook", systemImage: "paperplane") }
@@ -332,6 +379,8 @@ struct NotebookEditor: View {
                     }
                 }
             }
+            .onChange(of: entry.text) { _ in summary = nil }
+            .onChange(of: account.session?.generation) { _ in summary = nil }
             .sheet(isPresented: $sharing) { NoteShareSheet(text: entry.text) }
             .sheet(isPresented: $choosingProvider) {
                 NavigationView {
@@ -348,7 +397,7 @@ struct NotebookEditor: View {
             }
         }.navigationViewStyle(.stack).tint(IndexStyle.accent)
         .onPreferenceChange(NoteSheetHeight.self) { if !editing && $0 > 0 { contentHeight = $0 } }
-        .modifier(NoteSheetPresentation(editing: editing, contentHeight: contentHeight))
+        .modifier(NoteSheetPresentation(editing: editing, contentHeight: contentHeight, isNew: isNew))
         .task(id: entry.id) {
             guard !isNew else { return }
             webhookConfigured = !((try? await IndexAgent().title()) ?? "").isEmpty
@@ -390,15 +439,17 @@ struct NotebookEditor: View {
                     return
                 }
                 editing = true
+                editBaseline = words
+                rememberSpelling = nil
                 entry.text = words
                 entry.audioOnly = nil
             } catch {
                 if !Task.isCancelled {
-                    if error as? Deepgram.Failure == .noSpeech, audioOnlyView {
+                    if error as? TranscriptionFailure == .noSpeech, audioOnlyView {
                         noSpeech = true
                     } else {
                         noSpeech = false
-                        issue = (error as? Deepgram.Failure)?.message ?? "Couldn’t transcribe this recording. Try again."
+                        issue = (error as? TranscriptionFailure)?.message ?? "Couldn’t transcribe this recording. Try again."
                     }
                 }
             }
@@ -410,6 +461,10 @@ struct NotebookEditor: View {
         value.text = value.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.text.isEmpty else { return }
         do { try notebook.save(value) } catch { issue = "Couldn’t save your changes. Try again."; return }
+        if let rule = rememberSpelling, rule == Spelling.suggestion(before: editBaseline, after: value.text) {
+            Vocabulary.remember(rule, scope: notebook.cloudScope)
+            Task { await JotringAccount.shared.refresh() }
+        }
         if isNew { dismiss() }
         else { entry = value; editing = false; issue = nil }
     }

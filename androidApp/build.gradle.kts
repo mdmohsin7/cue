@@ -47,6 +47,7 @@ android {
             abiFilters += setOf("armeabi-v7a", "arm64-v8a")
         }
     }
+    externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"

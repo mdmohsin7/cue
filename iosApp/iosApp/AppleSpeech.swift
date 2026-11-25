@@ -51,11 +51,11 @@ enum AppleSpeech {
             let task = recognizer.recognitionTask(with: request) { result, error in
                 if let result, result.isFinal {
                     let words = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if words.isEmpty { continuation.finish(throwing: Deepgram.Failure.noSpeech) }
+                    if words.isEmpty { continuation.finish(throwing: TranscriptionFailure.noSpeech) }
                     else { continuation.yield(words); continuation.finish() }
                 } else if let error = error as NSError? {
                     if error.domain == "kAFAssistantErrorDomain" && error.code == 1110 {
-                        continuation.finish(throwing: Deepgram.Failure.noSpeech)
+                        continuation.finish(throwing: TranscriptionFailure.noSpeech)
                     } else { continuation.finish(throwing: error) }
                 }
             }

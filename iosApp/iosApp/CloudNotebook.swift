@@ -6,6 +6,7 @@ struct CloudNote: Codable, Equatable {
     var created_at: Int64
     var updated_at: Int64
     var deleted: Bool
+    var capture_zone: String? = nil
 
     func winsTie(against other: CloudNote) -> Bool {
         if deleted != other.deleted { return deleted }
@@ -33,7 +34,10 @@ struct CloudJournal: Codable {
     }
 }
 
+struct CaptureReceipt: Codable { let id, question, answer: String }
+
 struct SyncPage: Codable {
+    var capture_replies: [CaptureReceipt]? = nil
     var cursor: Int
     var has_more: Bool
     var changes: [CloudNote]
@@ -41,16 +45,67 @@ struct SyncPage: Codable {
 
 extension Notebook {
     func openCloud(scope: String, importing: Bool) throws {
-        guard cloudScope != scope else { return }
-        let next = localURL.deletingLastPathComponent().appendingPathComponent("Accounts/\(scope)/Notebook.json")
-        if FileManager.default.fileExists(atPath: next.path) {
-            try openArchive(next, scope: scope)
-        } else {
-            var journal = CloudJournal()
-            let originals = importing ? try localArchive().entries : []
-            for entry in originals { journal.record(entry, importing: true) }
-            try persist(Archive(entries: originals, removedRingIDs: [], cloud: journal), at: next, scope: scope)
+        if cloudScope != scope {
+            let next = localURL.deletingLastPathComponent().appendingPathComponent("Accounts/\(scope)/Notebook.json")
+            if FileManager.default.fileExists(atPath: next.path) {
+                try openArchive(next, scope: scope)
+            } else {
+                try persist(Archive(entries: [], removedRingIDs: [], cloud: CloudJournal()), at: next, scope: scope)
+            }
         }
+        if importing { try importLocalNotes(scope: scope) }
+    }
+
+    // Keep edits and deletion history on the account when a phone imports its local notebook again.
+    func importLocalNotes(scope: String) throws {
+        guard cloudScope == scope, var journal = cloudJournal else { throw CloudIssue.noAccount }
+        var guest = try localArchive()
+        guard !guest.entries.isEmpty else { return }
+        var owners = guest.adopted ?? [:]
+        // Older versions copied guest notes when importing. Keep those copies with their existing account.
+        let accounts = activeURL.deletingLastPathComponent().deletingLastPathComponent()
+        var previouslyAdopted = Set<String>()
+        let directories = try FileManager.default.contentsOfDirectory(at: accounts, includingPropertiesForKeys: nil)
+        for directory in directories where directory.lastPathComponent != scope {
+            let file = directory.appendingPathComponent("Notebook.json")
+            guard FileManager.default.fileExists(atPath: file.path) else { continue }
+            let other = try JSONDecoder().decode(Archive.self, from: Data(contentsOf: file))
+            var ids = Set(other.entries.map(\.id)).union(other.removedRingIDs)
+            if let versions = other.cloud?.versions { ids.formUnion(versions.keys) }
+            for id in ids where owners[id] == nil || owners[id] == directory.lastPathComponent {
+                owners[id] = directory.lastPathComponent
+                previouslyAdopted.insert(id)
+            }
+        }
+        for entry in guest.entries where owners[entry.id] == nil { owners[entry.id] = scope }
+        // Record ownership before the copy so a restart or account switch can safely resume it.
+        if owners != guest.adopted {
+            guest.adopted = owners
+            try JSONEncoder().encode(guest).write(to: localURL, options: .atomic)
+        }
+        let assigned = guest.entries.filter { owners[$0.id] == scope }
+        guard !assigned.isEmpty || !previouslyAdopted.isEmpty else { return }
+        let known = Set(entries.map(\.id)).union(journal.versions.keys).union(removedRingIDs)
+        let additions = assigned.filter { !known.contains($0.id) }
+        for entry in additions { journal.record(entry, importing: true) }
+        let recordings = Dictionary(uniqueKeysWithValues: assigned.filter(\.fromRing).map { ($0.id, $0) })
+        var restoredAudio = false
+        let merged = entries.map { existing -> Capture in
+            guard !existing.fromRing, var recording = recordings[existing.id] else { return existing }
+            recording.text = existing.text
+            recording.kind = existing.kind
+            recording.done = existing.done
+            recording.due = existing.due
+            if !existing.text.isEmpty { recording.audioOnly = nil }
+            restoredAudio = true
+            return recording
+        }
+        if !additions.isEmpty || restoredAudio {
+            try persist(Archive(entries: merged + additions, removedRingIDs: removedRingIDs, cloud: journal),
+                        at: activeURL, scope: scope)
+        }
+        guest.entries.removeAll { owners[$0.id] == scope || previouslyAdopted.contains($0.id) }
+        try JSONEncoder().encode(guest).write(to: localURL, options: .atomic)
     }
 
     func openLocal() throws {

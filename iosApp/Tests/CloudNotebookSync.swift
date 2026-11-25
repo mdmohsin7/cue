@@ -67,7 +67,21 @@ enum CloudNotebookSyncCheck {
         precondition(remaining == 1 && didReset && didSplit)
         precondition(book.cloudJournal?.pending.keys.first == "oversized")
         precondition(!book.entries.contains { $0.id == ghost.id })
-        print("Passed iOS notebook consent, account isolation, offline queue, delayed capture, edit and tombstone checks.")
+        try book.importLocalNotes(scope: a)
+        precondition(!book.entries.contains(personal) && book.entries.contains { $0.id == note.id })
+        let adopted = try require(book.entries.first { $0.id == note.id })
+        try book.delete(adopted)
+        try book.openLocal()
+        precondition(book.entries.isEmpty)
+        try book.saveRecording(id: "unfinished", pressedAt: 12)
+        try book.openCloud(scope: b, importing: true)
+        try book.openCloud(scope: a, importing: true)
+        try book.notebook(for: nil, recording: "unfinished").capture(Utterance(id: "unfinished", text: "Late text", time: 12))
+        precondition(!book.entries.contains { $0.id == "unfinished" || $0.id == note.id })
+        try book.openCloud(scope: b, importing: true)
+        precondition(book.entries.contains { $0.id == "unfinished" && $0.text == "Late text" })
+        precondition(book.entries.contains(personal))
+        print("Passed iOS automatic notebook adoption, account isolation, offline queue, delayed capture, edit and tombstone checks.")
     }
 
     static func require<T>(_ value: T?) throws -> T {

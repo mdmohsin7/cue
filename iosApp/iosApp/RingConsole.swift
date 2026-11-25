@@ -84,11 +84,13 @@ private struct RingGesturePicker: View {
 
     var body: some View {
         Form {
-            Section("Click, then hold") {
+            Section {
                 choice("Off")
-                if account.session?.syncing == true { choice("Ask Jotring") }
-                else { NavigationLink("Set up Recall") { JotringAccountView() } }
+                if account.session != nil { choice("Ask Jotring") }
+                else { NavigationLink("Set up Jotring chat") { JotringAccountView() } }
                 if configured { choice("Webhook") }
+            } header: { Text("Click, then hold") } footer: {
+                Text("Choose Ask Jotring to continue your chat, add to a list, or say “Remind me tomorrow at 9 to call Sam.”")
             }.listRowBackground(IndexStyle.surface)
             Section {
                 NavigationLink(configured ? "Webhook settings" : "Set up webhook") { AgentSettings() }
@@ -114,9 +116,9 @@ private struct RingGesturePicker: View {
                 defer { busy = false }
                 do {
                     let service = IndexAgent()
-                    if name == "Ask Jotring", let account = account.session, account.syncing {
+                    if name == "Ask Jotring", let account = account.session {
                         try await service.setAskGesture(scope: account.generation)
-                        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])
+                        _ = await ChatAlerts.shared.requestPermission()
                     } else if name == "Webhook" { try await service.setWebhookGesture(enabled: true) }
                     else {
                         try await service.setAskGesture(scope: nil)

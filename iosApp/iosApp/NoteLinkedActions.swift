@@ -1,0 +1,154 @@
+import SwiftUI
+
+struct NoteLinkedActions<Content: View>: View {
+    let noteID: String
+    let scope: String?
+    let pendingSync: Bool
+    @ViewBuilder let content: () -> Content
+    @ObservedObject private var account = JotringAccount.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            content()
+            if let session = account.session, !account.needsSignIn, scope == session.scope {
+                ActionRows(noteID: noteID, pendingSync: pendingSync)
+                    .id(session.generation + "/" + noteID)
+            }
+        }
+    }
+}
+
+private struct ActionRows: View {
+    let noteID: String
+    let pendingSync: Bool
+    @Environment(\.scenePhase) private var phase
+    @ObservedObject private var account = JotringAccount.shared
+    @State private var results: NoteActions?
+    @State private var issue: String?
+    @State private var refresh = UUID()
+    @State private var updating: String?
+    @State private var editing: ChatItem?
+
+    private struct Watch: Equatable {
+        let active: Bool
+        let pendingSync: Bool
+        let refresh: UUID
+    }
+
+    var body: some View {
+        let watch = Watch(active: phase == .active, pendingSync: pendingSync, refresh: refresh)
+        VStack(alignment: .leading, spacing: 4) {
+            if let results {
+                ForEach(results.items) { item in row(item) }
+                if results.state == .pending {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Checking for actions…").font(.footnote).foregroundStyle(.secondary)
+                    }.padding(.vertical, 8)
+                } else if results.state == .failed {
+                    HStack {
+                        Text("Couldn’t finish checking this note.").font(.footnote).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Retry") { retry() }.font(.subheadline).disabled(updating != nil)
+                    }
+                }
+            }
+            if let issue {
+                HStack {
+                    Text(issue).font(.footnote).foregroundStyle(.secondary)
+                    if results?.state != .failed {
+                        Button("Refresh") { refresh = UUID() }.font(.subheadline)
+                    }
+                }
+            }
+        }
+        .padding(.top, visible ? 12 : 0)
+        .sheet(item: $editing) { item in
+            NewCollectionItem(reminder: true, initialList: item.list, names: [], existing: item) { _ in
+                editing = nil
+                refresh = UUID()
+            }
+        }
+        .task(id: watch) {
+            guard watch.active else { return }
+            await read()
+        }
+    }
+
+    private var visible: Bool {
+        guard let results else { return issue != nil }
+        return !results.items.isEmpty || results.state == .pending || results.state == .failed || issue != nil
+    }
+
+    private func row(_ item: ChatItem) -> some View {
+        HStack(spacing: 6) {
+            Button {
+                guard updating == nil else { return }
+                updating = item.id
+                Task { @MainActor in
+                    defer { updating = nil }
+                    do { try await account.setDone(item); refresh = UUID() }
+                    catch { issue = error.localizedDescription }
+                }
+            } label: {
+                Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
+                    .font(.title3).foregroundStyle(IndexStyle.muted).frame(width: 44, height: 44)
+            }
+            .accessibilityLabel((item.done ? "Mark incomplete: " : "Complete: ") + item.title)
+            Button {
+                if item.isReminder { editing = item } else { account.openItem(item) }
+            } label: {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(item.title).font(.subheadline.weight(.medium)).strikethrough(item.done)
+                        if let due = item.due {
+                            Label(due.formatted(date: .abbreviated, time: .shortened), systemImage: "bell")
+                                .font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            Text(item.list).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }.multilineTextAlignment(.leading)
+                    Spacer(minLength: 6)
+                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
+                }.padding(.vertical, 8).padding(.trailing, 12).frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .accessibilityHint(item.isReminder ? "Edit reminder and due date" : "Open list")
+        }.buttonStyle(.plain).disabled(updating != nil)
+            .background(IndexStyle.paper, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    @MainActor private func read() async {
+        var wait: UInt64 = 1
+        do {
+            while !Task.isCancelled {
+                let latest = try await account.noteActions(id: noteID)
+                try Task.checkCancellation()
+                results = latest
+                issue = nil
+                if latest.state == .pending {
+                    try await Task.sleep(nanoseconds: wait * 1_000_000_000)
+                    wait = min(wait * 2, 10)
+                } else {
+                    if latest.items.contains(where: { $0.isReminder && !account.chat.items.contains($0) }) {
+                        try await account.reloadChat()
+                    }
+                    guard latest.state == .failed || !latest.items.isEmpty else { return }
+                    // Another device can complete an item or change its due date while the note is open.
+                    try await Task.sleep(nanoseconds: latest.state == .failed ? 60_000_000_000 : 30_000_000_000)
+                }
+            }
+        } catch {
+            if !Task.isCancelled, visible { issue = "Couldn’t refresh the linked actions." }
+        }
+    }
+
+    private func retry() {
+        guard updating == nil else { return }
+        updating = noteID
+        Task { @MainActor in
+            defer { updating = nil }
+            do { try await account.retryNoteActions(id: noteID); refresh = UUID() }
+            catch { issue = error.localizedDescription }
+        }
+    }
+}

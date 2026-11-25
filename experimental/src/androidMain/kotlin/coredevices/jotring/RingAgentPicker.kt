@@ -20,6 +20,8 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
+internal fun androidGestureLabel(title: String) = if (title == "Ask Jotring") "Chat with Jotring" else title
+
 @Composable internal fun RingAgentPicker(openWebhook: () -> Unit, accountSettings: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -33,20 +35,20 @@ import kotlinx.coroutines.launch
         try {
             account = CloudAccount.read(ctx)
             webhook = jotringAgent.title().isNotEmpty()
-            selected = jotringAgent.gestureTitle()
+            selected = androidGestureLabel(jotringAgent.gestureTitle())
         } catch (c: CancellationException) { throw c }
         catch (_: Exception) { issue = "Couldn’t load this shortcut." }
         finally { busy = false }
     }
     fun pick(label: String) {
-        if (label == "Ask Jotring" && account == null) { accountSettings(); return }
+        if (label == "Chat with Jotring" && account == null) { accountSettings(); return }
         if (label == "Webhook" && !webhook) { openWebhook(); return }
         busy = true
         scope.launch {
             try {
-                if (label == "Ask Jotring") jotringAgent.setAskGesture(requireNotNull(account).scope)
+                if (label == "Chat with Jotring") jotringAgent.setAskGesture(requireNotNull(account).scope)
                 else jotringAgent.setGesture(label == "Webhook")
-                if (label == "Ask Jotring" && Build.VERSION.SDK_INT >= 33 &&
+                if (label == "Chat with Jotring" && Build.VERSION.SDK_INT >= 33 &&
                     ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                     notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
@@ -60,9 +62,9 @@ import kotlinx.coroutines.launch
     Column(Modifier.fillMaxWidth().padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SectionTitle("Ring shortcut")
         Panel { Column(Modifier.selectableGroup()) {
-            listOf("Ask Jotring", "Webhook", "Off").forEach { name ->
+            listOf("Chat with Jotring", "Webhook", "Off").forEach { name ->
                 val detail = when (name) {
-                    "Ask Jotring" -> if (account == null) "Connect an account" else "Ask about your synced notes"
+                    "Chat with Jotring" -> if (account == null) "Connect an account" else "Continue your conversation with the ring"
                     "Webhook" -> if (webhook) "Send the transcript to your endpoint" else "Set up an endpoint"
                     else -> null
                 }

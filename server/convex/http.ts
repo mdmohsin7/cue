@@ -4,10 +4,13 @@ import { internal } from "./_generated/api";
 import { authComponent, createAuth } from "./auth";
 import type { ActionCtx } from "./_generated/server";
 
+import { formatter } from "../recall/calendar";
+import { ingest } from "./audio";
 import { registerNativeLogin } from "./nativeLogin";
 
 const http = httpRouter();
 registerNativeLogin(http);
+http.route({ path: "/v1/audio", method: "POST", handler: ingest });
 authComponent.registerRoutes(http, createAuth);
 // Better Auth's disabledPaths matches literal paths. Reset links include a token in the URL.
 http.route({
@@ -77,6 +80,7 @@ nativePost("/v1/sync", async (ctx, owner, { cursor, changes }) => {
   if (!timestamp(cursor) || !Array.isArray(changes) || changes.length > 100)
     return json({ error: "Invalid cursor or change batch" }, 400);
   const notes = [];
+  const captures = [];
   for (const n of changes) {
     if (
       !object(n) ||
@@ -91,6 +95,12 @@ nativePost("/v1/sync", async (ctx, owner, { cursor, changes }) => {
       n.updated_at < n.created_at
     )
       return json({ error: "Invalid note" }, 400);
+    if (n.capture_zone !== undefined) {
+      if (typeof n.capture_zone !== "string" || !n.capture_zone || n.capture_zone.length > 100)
+        return json({ error: "Invalid capture time zone" }, 400);
+      try { formatter(n.capture_zone); } catch { return json({ error: "Invalid capture time zone" }, 400); }
+      captures.push({ id: n.id, zone: n.capture_zone });
+    }
     notes.push({
       id: n.id,
       text: n.text,
@@ -102,17 +112,33 @@ nativePost("/v1/sync", async (ctx, owner, { cursor, changes }) => {
   const reply = await ctx.runMutation(internal.notes.sync, {
     owner,
     cursor,
-    changes: notes,
+    changes: notes, captures,
   });
   if ("oversized" in reply)
     return json({ error: "Split the change batch and retry" }, 413);
-  return "invalidCursor" in reply
-    ? json(
-        { error: "Cursor belongs to a different notebook; pull from zero" },
-        409,
-      )
-    : json(reply);
+  if ("invalidCursor" in reply) return json({ error: "Cursor belongs to a different notebook; pull from zero" }, 409);
+  const { captureIds, ...page } = reply;
+  // Keep bulk sync bounded. Remaining captures already have durable scheduled jobs.
+  const processed = await Promise.all(captureIds.slice(0, 3).map(id =>
+    ctx.runAction(internal.chat.processCapture, { id, attempt: 0 }).catch(() => null)));
+  const receipts = processed.filter(r => r != null);
+  return json(receipts.length ? { ...page, capture_replies: receipts } : page);
 });
+for (const [path, retry] of [
+  ["/v1/notes/actions", false],
+  ["/v1/notes/actions/retry", true],
+] as const) {
+  nativePost(path, async (ctx, owner, { id }) => {
+    if (typeof id !== "string" || !id.trim() || id.length > 192)
+      return json({ error: "Invalid note id" }, 400);
+    return json(
+      retry
+        ? await ctx.runMutation(internal.capture.retry, { owner, id })
+        : await ctx.runMutation(internal.capture.snapshot, { owner, id }),
+    );
+  });
+}
+
 nativePost("/v1/recall", async (ctx, owner, { query }) => {
   if (typeof query !== "string" || !query.trim() || query.length > 2000)
     return json({ error: "Query must be 1–2000 characters" }, 400);
@@ -121,5 +147,64 @@ nativePost("/v1/recall", async (ctx, owner, { query }) => {
   return json(
     await ctx.runAction(internal.models.recall, { owner, query: query.trim() }),
   );
+});
+nativePost("/v1/vocabulary", async (ctx, owner, { rules }) => {
+  if (!Array.isArray(rules) || rules.length > 1024) return json({ error: "Too many spellings" }, 400);
+  const phrase = /^[\p{L}\p{M}\p{N}_]+(?:['’\-][\p{L}\p{M}\p{N}_]+)*(?: [\p{L}\p{M}\p{N}_]+(?:['’\-][\p{L}\p{M}\p{N}_]+)*){0,2}$/u;
+  const validated = [];
+  for (const rule of rules) {
+    if (!object(rule) || typeof rule.heard !== "string" || rule.heard.length > 80 ||
+        !phrase.test(rule.heard) || rule.heard !== rule.heard.toLowerCase() ||
+        typeof rule.spelling !== "string" || rule.spelling.length > 80 ||
+        (rule.spelling !== "" && !phrase.test(rule.spelling)) || !timestamp(rule.updated))
+      return json({ error: "Invalid spelling" }, 400);
+    validated.push({ heard: rule.heard, spelling: rule.spelling, updated: rule.updated });
+  }
+  const result = await ctx.runMutation(internal.notes.vocabulary, { owner, rules: validated });
+  return result ? json({ rules: result }) : json({ error: "Vocabulary has reached its limit" }, 409);
+});
+nativePost("/v1/chat/state", async (ctx, owner) => {
+  const {turns,items}=await ctx.runQuery(internal.chatStore.snapshot,{owner,context:false});
+  return json({turns,items});
+});
+nativePost("/v1/items/create",async(ctx,owner,{id,title,list,due_at})=>{
+  if(typeof id!=="string"||!id.trim()||id.length>192||typeof title!=="string"||!title.trim()||title.trim().length>240||
+     typeof list!=="string"||!list.trim()||list.trim().length>80||!(due_at===null||timestamp(due_at))) return json({error:"Invalid item"},400);
+  const result=await ctx.runMutation(internal.chatStore.createItem,{owner,id,title:title.trim(),list:list.trim(),due_at});
+  if(result.item)return json({item:result.item});
+  if(result.error==="past")return json({error:"Choose a future time"},400);
+  return json({error:result.error==="capacity"?"Open item limit reached":"This ID already belongs to another item request"},409);
+});
+nativePost("/v1/reminders/edit", async (ctx, owner, {id, title, due_at, previousTitle, previousDue}) => {
+  if (typeof id !== "string" || !id || id.length > 192 || typeof title !== "string" || !title.trim() ||
+      title.trim().length > 240 || !timestamp(due_at) || typeof previousTitle !== "string" || !timestamp(previousDue))
+    return json({error: "Invalid reminder"}, 400);
+  const result = await ctx.runMutation(internal.chatStore.editReminder,
+    {owner, id, title: title.trim(), due_at, previousTitle, previousDue});
+  if (result.item) return json({item: result.item});
+  if (result.error === "past") return json({error: "Choose a future time"}, 400);
+  if (result.error === "changed") return json({error: "This reminder changed on another device. Reopen it to edit the latest version."}, 409);
+  return json({error: "Reminder not found"}, 404);
+});
+nativePost("/v1/chat/item", async (ctx, owner, {id,done}) => {
+  if(typeof id!=="string"||id.length>192||typeof done!=="boolean")return json({error:"Invalid item"},400);
+  const r=await ctx.runMutation(internal.chatStore.setDone,{owner,id,done});
+  if(r.error==="capacity")return json({error:"Open item limit reached"},409);
+  return r.item?json(r.item):json({error:"Item not found"},404);
+});
+nativePost("/v1/chat", async(ctx,owner,{id,query,timezone})=>{
+  if(typeof id!=="string"||!id.trim()||id.startsWith("capture-")||id.length>192||typeof query!=="string"||!query.trim()||query.length>2000||typeof timezone!=="string"||timezone.length>100||!timezone.trim())return json({error:"Invalid id, message or timezone"},400);
+  try{formatter(timezone);}catch{return json({error:"Use an IANA time zone"},400);}
+  const result=await ctx.runAction(internal.chat.respond,{owner,id,query:query.trim(),timezone});
+  if("reply" in result)return json(result.reply);
+  if(result.error==="rate")return json({error:"Try again in a minute"},429);
+  if(result.error==="unavailable")return json({error:"The chat model is unavailable. Please retry."},503);
+  return json({error:result.error==="id"?"This ID already belongs to another message":"Conversation updated. Retry this message."},409);
+});
+nativePost("/v1/summary",async(ctx,owner,{text})=>{
+  if(typeof text!=="string"||!text.trim()||text.length>32768)return json({error:"Provide a note of up to 32768 characters"},400);
+  if(!await ctx.runMutation(internal.notes.allowRecall,{owner}))return json({error:"Try again in a minute"},429);
+  const result=await ctx.runAction(internal.chat.summary,{text:text.trim()});
+  return result?json(result):json({error:"The summary model is unavailable. Please retry."},503);
 });
 export default http;

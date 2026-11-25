@@ -13,6 +13,7 @@
 		16EA6FBD2430871CC58E0D67 /* Envelope.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BC32A852125E18D430E353A /* Envelope.swift */; };
 		DA0011000000000000000001 /* MacPairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0011000000000000000002 /* MacPairing.swift */; };
 		A41D00000000000000000112 /* BrowserLogin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A41D00000000000000000113 /* BrowserLogin.swift */; };
+		A41D00000000000000000122 /* Vocabulary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A41D00000000000000000123 /* Vocabulary.swift */; };
 		DA0011010000000000000001 /* IndexStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0011010000000000000002 /* IndexStyle.swift */; };
 		192BD0BCDBD7C2ABCFB09B51 /* JotringKeyboard.appex in Embed Keyboard */ = {isa = PBXBuildFile; fileRef = 32EEBC5EA4F486561957B2D1 /* JotringKeyboard.appex */; };
 		1F9539D60D05D3232FED4AE1 /* Keyboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF8421BF40C6D6FFF3215F6E /* Keyboard.swift */; };
@@ -26,11 +27,16 @@
 		67EA51C02EF988F7003958BE /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 67EA51BF2EF988F7003958BE /* UIKit.framework */; };
 		7555FF83242A565900829871 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7555FF82242A565900829871 /* ContentView.swift */; };
 		7969C345D4C527BD2F9DA0D9 /* VoicePanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 408FECDEAA129FD28F690B03 /* VoicePanel.swift */; };
-		8D2467A0511900001CE10001 /* Deepgram.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D2467A0511900001CE10002 /* Deepgram.swift */; };
+		8D2467A0511900001CE10001 /* TranscriptionProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D2467A0511900001CE10002 /* TranscriptionProvider.swift */; };
 		D0000000000000000001A001 /* Notebook.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000001B001 /* Notebook.swift */; };
 		D0000000000000000006A000 /* CloudNotebook.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000006B000 /* CloudNotebook.swift */; };
 		D0000000000000000006A001 /* JotringAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000006B001 /* JotringAccount.swift */; };
 		D0000000000000000006A002 /* AccountViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000006B002 /* AccountViews.swift */; };
+		D0000000000000000006A004 /* ChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000006B004 /* ChatView.swift */; };
+		D0000000000000000006A006 /* SpokenRepliesSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000006B006 /* SpokenRepliesSettings.swift */; };
+		D0000000000000000006A007 /* NotebookCollections.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000006B007 /* NotebookCollections.swift */; };
+		D0000000000000000006A008 /* NoteLinkedActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000006B008 /* NoteLinkedActions.swift */; };
+		D0000000000000000006A005 /* ChatActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000006B005 /* ChatActivity.swift */; };
 		D0000000000000000006A003 /* AccountAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000006B003 /* AccountAPI.swift */; };
 		D0000000000000000001A002 /* NotebookEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000001B002 /* NotebookEditor.swift */; };
 		D0000000000000000001A004 /* RingConsole.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000001B004 /* RingConsole.swift */; };
@@ -84,16 +90,22 @@
 		1BC32A852125E18D430E353A /* Envelope.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Envelope.swift; path = Shared/Envelope.swift; sourceTree = "<group>"; };
 		DA0011000000000000000002 /* MacPairing.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MacPairing.swift; path = Shared/MacPairing.swift; sourceTree = "<group>"; };
 		A41D00000000000000000113 /* BrowserLogin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BrowserLogin.swift; path = Shared/BrowserLogin.swift; sourceTree = "<group>"; };
+		A41D00000000000000000123 /* Vocabulary.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Vocabulary.swift; path = Shared/Vocabulary.swift; sourceTree = "<group>"; };
 		DA0011010000000000000002 /* IndexStyle.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IndexStyle.swift; path = Shared/IndexStyle.swift; sourceTree = "<group>"; };
 		2152FB032600AC8F00CF470E /* iOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp.swift; sourceTree = "<group>"; };
 		2EB31172B477C48B1FE18840 /* Pods-iosApp.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-iosApp.debug.xcconfig"; path = "Target Support Files/Pods-iosApp/Pods-iosApp.debug.xcconfig"; sourceTree = "<group>"; };
 		32EEBC5EA4F486561957B2D1 /* JotringKeyboard.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = JotringKeyboard.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		408FECDEAA129FD28F690B03 /* VoicePanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = VoicePanel.swift; sourceTree = "<group>"; };
-		8D2467A0511900001CE10002 /* Deepgram.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Deepgram.swift; sourceTree = "<group>"; };
+		8D2467A0511900001CE10002 /* TranscriptionProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TranscriptionProvider.swift; sourceTree = "<group>"; };
 		D0000000000000000001B001 /* Notebook.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Notebook.swift; sourceTree = "<group>"; };
 		D0000000000000000006B000 /* CloudNotebook.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CloudNotebook.swift; sourceTree = "<group>"; };
 		D0000000000000000006B001 /* JotringAccount.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JotringAccount.swift; sourceTree = "<group>"; };
 		D0000000000000000006B002 /* AccountViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AccountViews.swift; sourceTree = "<group>"; };
+		D0000000000000000006B004 /* ChatView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ChatView.swift; sourceTree = "<group>"; };
+		D0000000000000000006B006 /* SpokenRepliesSettings.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpokenRepliesSettings.swift; sourceTree = "<group>"; };
+		D0000000000000000006B007 /* NotebookCollections.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotebookCollections.swift; sourceTree = "<group>"; };
+		D0000000000000000006B008 /* NoteLinkedActions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NoteLinkedActions.swift; sourceTree = "<group>"; };
+		D0000000000000000006B005 /* ChatActivity.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ChatActivity.swift; sourceTree = "<group>"; };
 		D0000000000000000006B003 /* AccountAPI.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AccountAPI.swift; sourceTree = "<group>"; };
 		D0000000000000000001B002 /* NotebookEditor.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotebookEditor.swift; sourceTree = "<group>"; };
 		D0000000000000000001B004 /* RingConsole.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RingConsole.swift; sourceTree = "<group>"; };
@@ -177,6 +189,7 @@
 				1BC32A852125E18D430E353A /* Envelope.swift */,
 				DA0011000000000000000002 /* MacPairing.swift */,
 				A41D00000000000000000113 /* BrowserLogin.swift */,
+				A41D00000000000000000123 /* Vocabulary.swift */,
 				DA0011010000000000000002 /* IndexStyle.swift */,
 				DF8421BF40C6D6FFF3215F6E /* Keyboard.swift */,
 				0183BE1A999A774566330002 /* TypingKeys.swift */,
@@ -254,11 +267,16 @@
 				FDC001000000000000000002 /* cactus.wasm */,
 				FDC001000000000000000003 /* whistle.cact */,
 				FDC001000000000000000004 /* Cactus-LICENSE */,
-				8D2467A0511900001CE10002 /* Deepgram.swift */,
+				8D2467A0511900001CE10002 /* TranscriptionProvider.swift */,
 				D0000000000000000001B001 /* Notebook.swift */,
 				D0000000000000000006B000 /* CloudNotebook.swift */,
 				D0000000000000000006B001 /* JotringAccount.swift */,
 				D0000000000000000006B002 /* AccountViews.swift */,
+				D0000000000000000006B004 /* ChatView.swift */,
+				D0000000000000000006B006 /* SpokenRepliesSettings.swift */,
+				D0000000000000000006B007 /* NotebookCollections.swift */,
+				D0000000000000000006B008 /* NoteLinkedActions.swift */,
+				D0000000000000000006B005 /* ChatActivity.swift */,
 				D0000000000000000006B003 /* AccountAPI.swift */,
 				D0000000000000000001B002 /* NotebookEditor.swift */,
 				D0000000000000000001B004 /* RingConsole.swift */,
@@ -479,15 +497,21 @@
 				16EA6FBD2430871CC58E0D67 /* Envelope.swift in Sources */,
 				DA0011000000000000000001 /* MacPairing.swift in Sources */,
 				A41D00000000000000000112 /* BrowserLogin.swift in Sources */,
+				A41D00000000000000000122 /* Vocabulary.swift in Sources */,
 				DA0011010000000000000001 /* IndexStyle.swift in Sources */,
 				7969C345D4C527BD2F9DA0D9 /* VoicePanel.swift in Sources */,
 				FDC002000000000000000000 /* LocalWhistle.swift */,
 				EAA610000000000000000002 /* AppleSpeech.swift */,
-				8D2467A0511900001CE10001 /* Deepgram.swift in Sources */,
+				8D2467A0511900001CE10001 /* TranscriptionProvider.swift in Sources */,
 				D0000000000000000001A001 /* Notebook.swift in Sources */,
 				D0000000000000000006A000 /* CloudNotebook.swift in Sources */,
 				D0000000000000000006A001 /* JotringAccount.swift in Sources */,
 				D0000000000000000006A002 /* AccountViews.swift in Sources */,
+				D0000000000000000006A004 /* ChatView.swift in Sources */,
+				D0000000000000000006A006 /* SpokenRepliesSettings.swift in Sources */,
+				D0000000000000000006A007 /* NotebookCollections.swift in Sources */,
+				D0000000000000000006A008 /* NoteLinkedActions.swift in Sources */,
+				D0000000000000000006A005 /* ChatActivity.swift in Sources */,
 				D0000000000000000006A003 /* AccountAPI.swift in Sources */,
 				D0000000000000000001A002 /* NotebookEditor.swift in Sources */,
 				D0000000000000000001A004 /* RingConsole.swift in Sources */,
