@@ -208,7 +208,7 @@ import java.util.UUID
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable private fun CreateItemSheet(ctx: Context, account: CloudAccount, reminder: Boolean, lists: List<String>, currentList: String?, existing: JSONObject?, close: () -> Unit, saved: (String) -> Unit) {
+@Composable internal fun CreateItemSheet(ctx: Context, account: CloudAccount, reminder: Boolean, lists: List<String>, currentList: String?, existing: JSONObject?, close: () -> Unit, saved: (String) -> Unit) {
     val work = rememberCoroutineScope()
     val originalJSON = rememberSaveable(existing?.getString("id")) { existing?.toString().orEmpty() }
     val original = remember(originalJSON) { if (originalJSON.isEmpty()) null else JSONObject(originalJSON) }

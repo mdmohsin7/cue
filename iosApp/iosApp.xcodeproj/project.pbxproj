@@ -35,6 +35,7 @@
 		D0000000000000000006A004 /* ChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000006B004 /* ChatView.swift */; };
 		D0000000000000000006A006 /* SpokenRepliesSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000006B006 /* SpokenRepliesSettings.swift */; };
 		D0000000000000000006A007 /* NotebookCollections.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000006B007 /* NotebookCollections.swift */; };
+		D0000000000000000006A008 /* NoteLinkedActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000006B008 /* NoteLinkedActions.swift */; };
 		D0000000000000000006A005 /* ChatActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000006B005 /* ChatActivity.swift */; };
 		D0000000000000000006A003 /* AccountAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000006B003 /* AccountAPI.swift */; };
 		D0000000000000000001A002 /* NotebookEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000001B002 /* NotebookEditor.swift */; };
@@ -103,6 +104,7 @@
 		D0000000000000000006B004 /* ChatView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ChatView.swift; sourceTree = "<group>"; };
 		D0000000000000000006B006 /* SpokenRepliesSettings.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpokenRepliesSettings.swift; sourceTree = "<group>"; };
 		D0000000000000000006B007 /* NotebookCollections.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotebookCollections.swift; sourceTree = "<group>"; };
+		D0000000000000000006B008 /* NoteLinkedActions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NoteLinkedActions.swift; sourceTree = "<group>"; };
 		D0000000000000000006B005 /* ChatActivity.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ChatActivity.swift; sourceTree = "<group>"; };
 		D0000000000000000006B003 /* AccountAPI.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AccountAPI.swift; sourceTree = "<group>"; };
 		D0000000000000000001B002 /* NotebookEditor.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotebookEditor.swift; sourceTree = "<group>"; };
@@ -273,6 +275,7 @@
 				D0000000000000000006B004 /* ChatView.swift */,
 				D0000000000000000006B006 /* SpokenRepliesSettings.swift */,
 				D0000000000000000006B007 /* NotebookCollections.swift */,
+				D0000000000000000006B008 /* NoteLinkedActions.swift */,
 				D0000000000000000006B005 /* ChatActivity.swift */,
 				D0000000000000000006B003 /* AccountAPI.swift */,
 				D0000000000000000001B002 /* NotebookEditor.swift */,
@@ -507,6 +510,7 @@
 				D0000000000000000006A004 /* ChatView.swift in Sources */,
 				D0000000000000000006A006 /* SpokenRepliesSettings.swift in Sources */,
 				D0000000000000000006A007 /* NotebookCollections.swift in Sources */,
+				D0000000000000000006A008 /* NoteLinkedActions.swift in Sources */,
 				D0000000000000000006A005 /* ChatActivity.swift in Sources */,
 				D0000000000000000006A003 /* AccountAPI.swift in Sources */,
 				D0000000000000000001A002 /* NotebookEditor.swift in Sources */,

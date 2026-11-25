@@ -1,5 +1,5 @@
 // Copy into convex/ only in a disposable loopback checkout (see Test in README).
-import { internalAction } from "./_generated/server";
+import { internalAction, internalMutation } from "./_generated/server";
 import { v } from "convex/values";
 import { betterAuth } from "better-auth/minimal";
 import { testUtils } from "better-auth/plugins";
@@ -21,5 +21,28 @@ export const issue = internalAction({
     const cookie = cookies[0];
     return { server, user: user.id, email: user.email, token: cookie.value,
       cookie: cookie.name + "=" + cookie.value };
+  },
+});
+
+// Recreate the pending metadata written by deployments that predate job tracking.
+export const legacyCapture = internalMutation({
+  args: { owner: v.string(), id: v.string() },
+  handler: async (ctx, { owner, id }) => {
+    if (
+      !["localhost", "127.0.0.1", "[::1]"].includes(
+        new URL(process.env.CONVEX_SITE_URL!).hostname,
+      )
+    )
+      throw Error("Disposable loopback deployments only");
+    const note = await ctx.db
+      .query("notes")
+      .withIndex("by_owner_id", (q) => q.eq("owner", owner).eq("id", id))
+      .unique();
+    if (!note || note.captureState)
+      throw Error("Expected a plain fixture note");
+    await ctx.db.patch(note._id, {
+      captureState: "pending",
+      captureZone: "UTC",
+    });
   },
 });

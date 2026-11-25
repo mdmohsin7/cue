@@ -342,6 +342,20 @@ enum DeskCredentials {
         }
     }
 
+    func noteActions(_ id: String, retry: Bool = false) async throws -> NoteActions {
+        guard let account = session else { throw AccountError.expired }
+        let actions = try await api.noteActions(id, retry: retry, account: account)
+        guard session == account else { throw CancellationError() }
+        return actions
+    }
+
+    func reschedule(_ item: ChecklistItem, to date: Date) async throws {
+        guard let account = session else { throw AccountError.expired }
+        try await api.reschedule(item, to: date, account: account)
+        guard session == account else { throw CancellationError() }
+        await loadConversation()
+    }
+
     func createItem(id: UUID, title: String, list: String, due: Date?) async throws {
         guard let account = session else { throw AccountError.expired }
         _ = try await api.createItem(id: id, title: title, list: list, due: due, account: account)
@@ -349,15 +363,13 @@ enum DeskCredentials {
         await loadConversation()
     }
 
-    func complete(_ item: ChecklistItem) async {
-        guard let account = session, updatingItems.insert(item.id).inserted else { return }
+    func complete(_ item: ChecklistItem) async throws {
+        guard let account = session else { throw AccountError.expired }
+        guard updatingItems.insert(item.id).inserted else { return }
         defer { if session == account { updatingItems.remove(item.id) } }
-        do {
-            try await api.complete(item, account: account)
-            guard session == account else { return }
-            recallError = nil
-            await loadConversation()
-        } catch { if session == account { recallError = error.localizedDescription } }
+        try await api.complete(item, account: account)
+        guard session == account else { throw CancellationError() }
+        await loadConversation()
     }
 
     func summarize(_ text: String) async throws -> String {

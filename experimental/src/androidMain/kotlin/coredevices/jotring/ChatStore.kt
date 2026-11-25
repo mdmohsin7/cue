@@ -94,6 +94,18 @@ internal object ChatStore {
         }
     }
 
+    suspend fun noteActions(ctx: Context, account: CloudAccount, id: String, retry: Boolean = false): JSONObject = withContext(Dispatchers.IO) {
+        current(ctx, account)
+        val body = JSONObject().put("id", id)
+        if (retry) CloudApi.request(account, "/v1/notes/actions/retry", body)
+        current(ctx, account)
+        val result = CloudApi.request(account, "/v1/notes/actions", body)
+        current(ctx, account)
+        check(result.getString("state") in setOf("none", "pending", "failed", "done"))
+        result.getJSONArray("items")
+        result
+    }
+
     suspend fun summary(ctx: Context, account: CloudAccount, text: String) = withContext(Dispatchers.IO) {
         current(ctx, account)
         require(text.trim().length in 1..32768) { "Choose a note with 1 to 32,768 characters to summarize." }

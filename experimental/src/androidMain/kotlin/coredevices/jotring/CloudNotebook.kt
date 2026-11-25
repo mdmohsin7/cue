@@ -89,6 +89,7 @@ internal object CloudNotebook {
         val owner = prefs.getString("cloud.owner.${entry.id}", null)
             ?: active(ctx)?.takeIf { enabled(ctx) && !deleted && entry.text.isNotBlank() } ?: return
         val updated = maxOf(entry.time, System.currentTimeMillis(), prefs.getLong("cloud.updated.${entry.id}", 0) + 1)
+        if (deleted) edit.remove("cloud.actions.$owner.${entry.id}")
         addDirty(prefs, edit, owner, entry.id, updated)
         edit.putLong("cloud.created.${entry.id}", entry.time)
     }
@@ -184,6 +185,7 @@ internal object CloudNotebook {
                 .putString("cloud.lookup.$owner.$remoteId", local).putLong("cloud.updated.$local", updated)
                 .putLong("cloud.created.$local", change.getLong("created_at")).remove("cloud.dirty.$local").remove("cloud.captureVersion.$local").remove("cloud.captureZone.$local")
             if (deleted) {
+                edit.remove("cloud.actions.${account.owner}.$local")
                 edit.remove("note.$local").remove("audio.$local").remove("agent.$local").remove("clip.$local")
                 edit.putBoolean("removed.$local", true)
                 if (prefs.contains("clip.$local") || recordingFile(ctx, local).exists()) deletedRecordings.add(local)
@@ -237,6 +239,12 @@ internal object CloudNotebook {
                 }
             }
         }
+    }
+
+    fun noteActionId(ctx: Context, account: CloudAccount, local: String): String? {
+        val prefs = ctx.book()
+        if (active(ctx) != account.owner || prefs.getString("cloud.owner.$local", null) != account.owner) return null
+        return prefs.getString("cloud.id.$local", null)
     }
 
     fun localSourceId(ctx: Context, account: CloudAccount, remote: String): String? =

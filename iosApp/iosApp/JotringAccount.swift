@@ -203,6 +203,21 @@ import UIKit
         return display
     }
 
+    func noteActions(id: String) async throws -> NoteActions {
+        guard let active = session else { throw CloudIssue.noAccount }
+        let data = try await authenticated("v1/notes/actions", JSONEncoder().encode(["id": id]), account: active)
+        return try JSONDecoder().decode(NoteActions.self, from: data)
+    }
+
+    func retryNoteActions(id: String) async throws {
+        guard let active = session else { throw CloudIssue.noAccount }
+        _ = try await authenticated("v1/notes/actions/retry", JSONEncoder().encode(["id": id]), account: active)
+    }
+
+    func openItem(_ item: ChatItem) {
+        collectionDestination = CollectionDestination(section: item.isReminder ? .reminders : .lists, list: item.list, itemID: item.id)
+    }
+
     func setDone(_ item: ChatItem) async throws {
         guard let account = session else { throw CloudIssue.noAccount }
         struct Update: Encodable { let id: String; let done: Bool }

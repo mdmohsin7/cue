@@ -10,6 +10,7 @@
 
 import type * as audio from "../audio.js";
 import type * as auth from "../auth.js";
+import type * as capture from "../capture.js";
 import type * as chat from "../chat.js";
 import type * as chatStore from "../chatStore.js";
 import type * as http from "../http.js";
@@ -28,6 +29,7 @@ import type {
 declare const fullApi: ApiFromModules<{
   audio: typeof audio;
   auth: typeof auth;
+  capture: typeof capture;
   chat: typeof chat;
   chatStore: typeof chatStore;
   http: typeof http;

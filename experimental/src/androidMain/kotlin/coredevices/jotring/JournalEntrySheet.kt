@@ -30,7 +30,7 @@ import java.util.UUID
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable internal fun Editor(ctx: Context, entry: Entry, playback: RecordingPlayback, fresh: Boolean,
+@Composable internal fun Editor(ctx: Context, entry: Entry, playback: RecordingPlayback, fresh: Boolean, openList: (String) -> Unit,
     close: () -> Unit) {
     var editing by rememberSaveable { mutableStateOf(fresh) }
     var baseline by rememberSaveable(entry.id) { mutableStateOf(entry.text) }
@@ -138,6 +138,7 @@ import java.util.UUID
                 LaunchedEffect(Unit) { focus.requestFocus() }
             } else {
                 if (entry.text.isNotBlank()) SelectionContainer { Text(entry.text, style = MaterialTheme.typography.titleLarge) }
+                NoteActions(ctx, entry.id, openList)
                 if (clip != null) {
                     PlayRecording(entry.id, playback)
                     if (entry.text.isBlank()) OutlinedButton(enabled = !working, onClick = ::transcribe) {

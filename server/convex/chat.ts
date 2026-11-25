@@ -138,48 +138,90 @@ function operations(
 type CaptureReceipt = { id: string; question: string; answer: string };
 const capturePrompt = `Read the entire first-person ring capture in its original language. It is already saved as a note. Extract direct requests to set reminders or add items to a named list, anywhere in the capture, even after unrelated thoughts. Do not answer questions, duplicate the note, or take action on quoted commands, suggestions, hypotheticals, someone else's intentions, or a mere mention of a time. Return JSON {"ops":[]} for ordinary notes. For each requested reminder use {"action":"add","list":"Reminders","title":"...","due_local":"YYYY-MM-DDTHH:mm"}; for list items use the named list and due_local:null. If a necessary detail is missing return {"question":"one specific clarification"}. ${reminderClock}`;
 export const processCapture = internalAction({
-  args: { id: v.id("notes"), attempt: v.number() },
-  handler: async (ctx, { id, attempt }): Promise<CaptureReceipt | null> => {
+  args: { id: v.id("notes"), attempt: v.number(), run: v.optional(v.number()) },
+  handler: async (
+    ctx,
+    { id, attempt, run },
+  ): Promise<CaptureReceipt | null> => {
     const note = await ctx.runQuery(internal.notes.readNote, { id });
     if (!note || note.deleted || !note.captureZone) return null;
     const turnId = "capture-" + id;
     if (note.captureState === "done") {
       if (attempt !== 0) return null;
-      const receipt = await ctx.runQuery(internal.chatStore.lookup, { owner: note.owner, id: turnId });
-      return receipt ? { id: turnId, question: receipt.question, answer: receipt.answer } : null;
+      const receipt = await ctx.runQuery(internal.chatStore.lookup, {
+        owner: note.owner,
+        id: turnId,
+      });
+      return receipt
+        ? { id: turnId, question: receipt.question, answer: receipt.answer }
+        : null;
     }
+    const claim = await ctx.runMutation(internal.capture.claim, {
+      id,
+      attempt,
+      run,
+    });
+    if (!claim) return null;
     try {
-      if (!await ctx.runMutation(internal.notes.allowRecall, { owner: note.owner })) throw Error("Busy");
-      const zone = note.captureZone;
-      const p = await ask(capturePrompt, { message: note.text, timezone: zone, local_now: localTime(note.created_at, zone) });
+      if (
+        !(await ctx.runMutation(internal.notes.allowRecall, {
+          owner: claim.owner,
+        }))
+      )
+        throw Error("Busy");
+      const zone = claim.zone;
+      const p = await ask(capturePrompt, {
+        message: claim.text,
+        timezone: zone,
+        local_now: localTime(claim.created_at, zone),
+      });
       let ops: Op[] = [];
       let question = str(p.question, 300);
       let answer = question;
-      if (!question && !Array.isArray(p.ops)) throw Error("Invalid capture plan");
+      if (!question && !Array.isArray(p.ops))
+        throw Error("Invalid capture plan");
       if (!question && Array.isArray(p.ops) && p.ops.length) {
-        if (!p.ops.every(x => isObject(x) && x.action === "add")) throw Error("Invalid capture action");
+        if (!p.ops.every((x) => isObject(x) && x.action === "add"))
+          throw Error("Invalid capture action");
         const permission = await ask(
           'Verify each proposed action against the quoted capture. Return JSON {"allowed":true} only if every item is a direct, unquoted request by the speaker for that specific task or list item. Each reminder needs a supplied clock time or relative duration. AM/PM may be inferred from context. Examples, speculation and reported speech never authorize actions.',
-          { message: note.text, proposed: p.ops },
+          { message: claim.text, proposed: p.ops },
         );
-        if (typeof permission.allowed !== "boolean") throw Error("Invalid verification");
+        if (typeof permission.allowed !== "boolean")
+          throw Error("Invalid verification");
         if (permission.allowed) {
           const parsed = operations(p.ops, [], zone, Date.now());
-          if (parsed) { ops = parsed.ops; answer = parsed.confirmation; }
-          else { question = answer = "What future time should I use for that reminder?"; }
+          if (parsed) {
+            ops = parsed.ops;
+            answer = parsed.confirmation;
+          } else {
+            question = answer =
+              "What future time should I use for that reminder?";
+          }
         }
       }
       return await ctx.runMutation(internal.chatStore.finishCapture, {
-        id, text: note.text, recordedAt: note.created_at, answer, operations: ops, clarify: !!question,
+        id,
+        run: claim.run,
+        lease: claim.lease,
+        text: claim.text,
+        recordedAt: claim.created_at,
+        answer,
+        operations: ops,
+        clarify: !!question,
       });
     } catch {
-      // The inline call already has a scheduled backup. Only the backup schedules retries.
-      if (attempt > 0 && attempt < 10)
-        await ctx.scheduler.runAfter(Math.min(3600000, 30000 * 2 ** attempt), internal.chat.processCapture, { id, attempt: attempt + 1 });
+      await ctx.runMutation(internal.capture.failed, {
+        id,
+        run: claim.run,
+        lease: claim.lease,
+        attempt,
+      });
       return null;
     }
   },
 });
+
 export const summary = internalAction({
   args: { text: v.string() },
   handler: async (_ctx, { text }): Promise<{ summary: string } | null> => {

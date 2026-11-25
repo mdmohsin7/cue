@@ -101,7 +101,7 @@ struct DeskCloudView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(recall ? IndexStyle.adaptive(0xFBFAF7, 0x191A18) : .clear)
         .sheet(item: $draft) { value in
-            AccountNoteEditor(text: value.text, original: value.text, existing: value.existing, remember: account.remember, summarize: account.summarize) { text, deleted in
+            AccountNoteEditor(account: account, noteID: value.id, text: value.text, original: value.text, existing: value.existing, remember: account.remember, summarize: account.summarize) { text, deleted in
                 account.save(id: value.id, text: text, deleted: deleted)
             }
         }
@@ -117,7 +117,12 @@ struct DeskCloudView: View {
                 }
                 Text(Date(timeIntervalSince1970: Double(value.created_at) / 1000), format: .dateTime)
                     .font(.caption).foregroundStyle(.secondary)
-                ScrollView { Text(value.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(value.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                        LinkedNoteActions(account: account, noteID: value.id)
+                    }
+                }
             }.padding(22).frame(minWidth: 360, minHeight: 210)
         }
         .onChange(of: account.session?.user) { _ in draft = nil; source = nil; query = ""; addingItem = false }
@@ -314,7 +319,13 @@ struct DeskCloudView: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(name).font(.headline).padding(.horizontal, 8)
                                 ForEach((groups[name] ?? []).sorted(by: orderItems)) { item in
-                                    Button { Task { await account.complete(item) } } label: {
+                                    Button {
+                                        let session = account.session
+                                        Task {
+                                            do { try await account.complete(item); account.recallError = nil }
+                                            catch { if session == account.session { account.recallError = error.localizedDescription } }
+                                        }
+                                    } label: {
                                         HStack(alignment: .firstTextBaseline, spacing: 10) {
                                             Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
                                             VStack(alignment: .leading, spacing: 3) {
@@ -492,8 +503,116 @@ struct DeskSignIn: View {
     }
 }
 
+private struct LinkedNoteActions: View {
+    @ObservedObject var account: DeskAccount
+    let noteID: String
+    @State private var actions: NoteActions?
+    @Environment(\.scenePhase) private var phase
+    @State private var revision = 0
+    @State private var issue: String?
+    @State private var working = false
+    @State private var loadIssue: String?
+    @State private var editing: ChecklistItem?
+    @State private var due = Date()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            let items = actions?.items ?? []
+            if items.count > 4 {
+                ScrollView { VStack(alignment: .leading, spacing: 8) { ForEach(items, content: row) } }
+                    .frame(height: 112)
+            } else {
+                ForEach(items, content: row)
+            }
+            if actions?.state == .failed {
+                HStack {
+                    Text("Couldn’t finish checking this note.")
+                    Button("Retry") { change { _ = try await account.noteActions(noteID, retry: true) } }
+                        .disabled(working)
+                }.font(.callout)
+            } else if actions?.state == .pending {
+                Text("Checking for actions…").font(.caption).foregroundStyle(.secondary)
+            }
+            if let message = issue ?? loadIssue {
+                HStack {
+                    Text(message).font(.caption).foregroundStyle(.secondary)
+                    Button("Refresh") { issue = nil; revision += 1 }.disabled(working)
+                }
+            }
+        }
+        .onChange(of: phase) { _ in revision += 1 }
+        .task(id: revision) {
+            guard phase == .active else { return }
+            do {
+                repeat {
+                    let result = try await account.noteActions(noteID)
+                    try Task.checkCancellation()
+                    actions = result
+                    loadIssue = nil
+                    if result.state == .pending {
+                        try await Task.sleep(nanoseconds: 3_000_000_000)
+                    } else if !result.items.isEmpty || result.state == .failed {
+                        try await Task.sleep(nanoseconds: 20_000_000_000)
+                    } else { return }
+                } while !Task.isCancelled
+            } catch {
+                if !Task.isCancelled { loadIssue = error.localizedDescription }
+            }
+        }
+    }
+
+    private func row(_ item: ChecklistItem) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                change { try await account.complete(item) }
+            } label: {
+                Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
+            }
+            .buttonStyle(.plain).disabled(working || account.updatingItems.contains(item.id))
+            .accessibilityLabel((item.done ? "Reopen " : "Complete ") + item.title)
+            Text(item.title).strikethrough(item.done).lineLimit(2)
+            Spacer()
+            if let stamp = item.due_at {
+                let date = Date(timeIntervalSince1970: Double(stamp) / 1000)
+                Button {
+                    due = date
+                    editing = item
+                } label: {
+                    Text(date.formatted(.dateTime.month(.abbreviated).day().hour().minute()))
+                }.buttonStyle(.link).disabled(working || item.done)
+                .help("Change reminder time")
+                .popover(isPresented: Binding(get: { editing?.id == item.id }, set: { if !$0 { editing = nil } })) {
+                    VStack(alignment: .trailing, spacing: 12) {
+                        DatePicker("Remind me", selection: $due)
+                        Button("Save time") {
+                            let selected = due
+                            editing = nil
+                            change { try await account.reschedule(item, to: selected) }
+                        }.disabled(due <= Date.now)
+                    }.padding()
+                }
+            } else {
+                Text(item.list).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func change(_ operation: @escaping @MainActor () async throws -> Void) {
+        guard !working else { return }
+        working = true
+        issue = nil
+        Task {
+            defer { working = false; revision += 1 }
+            do { try await operation() }
+            catch { issue = error.localizedDescription }
+        }
+    }
+}
+
 private struct AccountNoteEditor: View {
     @Environment(\.dismiss) var dismiss
+    @ObservedObject var account: DeskAccount
+    let noteID: String
     @State var text: String
     let original: String
     let existing: Bool
@@ -511,6 +630,7 @@ private struct AccountNoteEditor: View {
             Text(existing ? "Edit note" : "New note").font(.title3.weight(.semibold))
             TextEditor(text: $text).font(.body)
             if existing {
+                LinkedNoteActions(account: account, noteID: noteID)
                 HStack {
                     Button("Summarize") {
                         let snapshot = text

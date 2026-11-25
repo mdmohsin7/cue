@@ -7,6 +7,7 @@ import {
 } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
+import {cancelPending} from "./capture";
 import { chatMode, itemChange, source } from "./schema";
 
 function item(row: Doc<"chatItems">) {
@@ -250,38 +251,90 @@ export const commit = internalMutation({
 // Commit the model result and the processed flag together, even when an upload is retried.
 export const finishCapture = internalMutation({
   args: {
-    id: v.id("notes"), text: v.string(), recordedAt: v.number(), operations: v.array(op),
-    answer: v.string(), clarify: v.boolean(),
+    id: v.id("notes"),
+    run: v.optional(v.number()),
+    lease: v.optional(v.string()),
+    text: v.string(),
+    recordedAt: v.number(),
+    operations: v.array(op),
+    answer: v.string(),
+    clarify: v.boolean(),
   },
-  handler: async (ctx, input): Promise<{ id: string; question: string; answer: string } | null> => {
+  handler: async (
+    ctx,
+    input,
+  ): Promise<{ id: string; question: string; answer: string } | null> => {
     const note = await ctx.db.get(input.id);
-    if (!note || note.deleted || note.text !== input.text || note.created_at !== input.recordedAt) return null;
+    if (
+      !note ||
+      note.deleted ||
+      note.text !== input.text ||
+      note.created_at !== input.recordedAt
+    )
+      return null;
     const id = "capture-" + note._id;
     if (note.captureState !== "pending") {
-      const prior = await ctx.runQuery(internal.chatStore.lookup, { owner: note.owner, id });
-      return prior ? { id, question: prior.question, answer: prior.answer } : null;
+      const prior = await ctx.runQuery(internal.chatStore.lookup, {
+        owner: note.owner,
+        id,
+      });
+      return prior
+        ? { id, question: prior.question, answer: prior.answer }
+        : null;
     }
+    if (note.captureRun !== input.run || note.captureLease !== input.lease)
+      return null;
     let answer = input.answer;
     if (answer) {
       const base = {
-        owner: note.owner, id, question: note.text, expected: (await book(ctx, note.owner))?.revision ?? 0,
-        sources: [], mode: "model" as const,
+        owner: note.owner,
+        id,
+        question: note.text,
+        expected: (await book(ctx, note.owner))?.revision ?? 0,
+        sources: [],
+        mode: "model" as const,
       };
       const saved = await ctx.runMutation(internal.chatStore.commit, {
-        ...base, answer, operations: input.operations, ...(input.clarify && { pending: note.text }),
+        ...base,
+        answer,
+        operations: input.operations,
+        ...(input.clarify && { pending: note.text }),
       });
       if (!saved.reply) {
-        if (saved.error !== "capacity" && saved.error !== "past") throw Error("Capture changed");
-        answer = saved.error === "past" ? "That time has passed. What future time should I use?" : "Your notebook has 100 open items. Complete or remove some before adding more.";
-        const receipt = await ctx.runMutation(internal.chatStore.commit, { ...base, answer, operations: [],
-          ...(saved.error === "past" && { pending: note.text }) });
+        if (saved.error !== "capacity" && saved.error !== "past")
+          throw Error("Capture changed");
+        answer =
+          saved.error === "past"
+            ? "That time has passed. What future time should I use?"
+            : "Your notebook has 100 open items. Complete or remove some before adding more.";
+        const receipt = await ctx.runMutation(internal.chatStore.commit, {
+          ...base,
+          answer,
+          operations: [],
+          ...(saved.error === "past" && { pending: note.text }),
+        });
         if (!receipt.reply) throw Error("Capture changed");
       }
     }
-    await ctx.db.patch(note._id, { captureState: "done" });
+    const turn = answer
+      ? await ctx.db
+          .query("chatTurns")
+          .withIndex("by_owner_id", (q) =>
+            q.eq("owner", note.owner).eq("id", id),
+          )
+          .unique()
+      : null;
+    await cancelPending(ctx, note.captureJob);
+    await ctx.db.patch(note._id, {
+      captureState: "done",
+      captureLease: undefined,
+      captureJob: undefined,
+      captureTurn: turn?._id,
+    });
     return answer ? { id, question: note.text, answer } : null;
   },
 });
+
 export const createItem = internalMutation({
   args: {
     owner: v.string(),

@@ -92,7 +92,13 @@ struct ChatItemChange: Codable, Identifiable {
     var section: NotebookSection { due_at != nil ? .reminders : .lists }
 }
 
-struct ChatItem: Codable, Identifiable {
+struct NoteActions: Decodable {
+    enum State: String, Decodable { case none, pending, done, failed }
+    let state: State
+    let items: [ChatItem]
+}
+
+struct ChatItem: Codable, Identifiable, Equatable {
     let id: String
     let list: String
     let title: String

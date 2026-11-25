@@ -47,7 +47,8 @@ export default defineSchema({
     ["owner"],
   ),
   notes: defineTable({ ...noteFields, owner: v.string(), revision: v.number(),
-    captureZone: v.optional(v.string()), captureState: v.optional(v.union(v.literal("pending"), v.literal("done"))),
+    captureZone: v.optional(v.string()), captureState: v.optional(v.union(v.literal("pending"), v.literal("done"),v.literal("failed"),v.literal("cancelled"))),
+    captureRun:v.optional(v.number()),captureLease:v.optional(v.string()),captureJob:v.optional(v.id("_scheduled_functions")),captureTurn:v.optional(v.id("chatTurns")),
   })
     .index("by_owner_id", ["owner", "id"])
     .index("by_owner_revision", ["owner", "revision"])

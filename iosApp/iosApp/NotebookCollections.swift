@@ -251,7 +251,7 @@ struct NotebookCollections<Header: View>: View {
     }
 }
 
-private struct NewCollectionItem: View {
+struct NewCollectionItem: View {
     let reminder: Bool
     let names: [String]
     let existing: ChatItem?

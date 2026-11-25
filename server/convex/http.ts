@@ -124,6 +124,21 @@ nativePost("/v1/sync", async (ctx, owner, { cursor, changes }) => {
   const receipts = processed.filter(r => r != null);
   return json(receipts.length ? { ...page, capture_replies: receipts } : page);
 });
+for (const [path, retry] of [
+  ["/v1/notes/actions", false],
+  ["/v1/notes/actions/retry", true],
+] as const) {
+  nativePost(path, async (ctx, owner, { id }) => {
+    if (typeof id !== "string" || !id.trim() || id.length > 192)
+      return json({ error: "Invalid note id" }, 400);
+    return json(
+      retry
+        ? await ctx.runMutation(internal.capture.retry, { owner, id })
+        : await ctx.runMutation(internal.capture.snapshot, { owner, id }),
+    );
+  });
+}
+
 nativePost("/v1/recall", async (ctx, owner, { query }) => {
   if (typeof query !== "string" || !query.trim() || query.length > 2000)
     return json({ error: "Query must be 1–2000 characters" }, 400);
@@ -178,7 +193,7 @@ nativePost("/v1/chat/item", async (ctx, owner, {id,done}) => {
   return r.item?json(r.item):json({error:"Item not found"},404);
 });
 nativePost("/v1/chat", async(ctx,owner,{id,query,timezone})=>{
-  if(typeof id!=="string"||!id.trim()||id.length>192||typeof query!=="string"||!query.trim()||query.length>2000||typeof timezone!=="string"||timezone.length>100||!timezone.trim())return json({error:"Invalid id, message or timezone"},400);
+  if(typeof id!=="string"||!id.trim()||id.startsWith("capture-")||id.length>192||typeof query!=="string"||!query.trim()||query.length>2000||typeof timezone!=="string"||timezone.length>100||!timezone.trim())return json({error:"Invalid id, message or timezone"},400);
   try{formatter(timezone);}catch{return json({error:"Use an IANA time zone"},400);}
   const result=await ctx.runAction(internal.chat.respond,{owner,id,query:query.trim(),timezone});
   if("reply" in result)return json(result.reply);

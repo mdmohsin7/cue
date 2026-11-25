@@ -294,12 +294,15 @@ struct NotebookEditor: View {
                                 .font(.subheadline)
                         }
                     } else if !entry.text.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(entry.created.formatted(date: .long, time: .shortened))
-                                .font(.subheadline).foregroundStyle(.secondary)
-                            Text(entry.text).font(.title2).lineSpacing(3)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .textSelection(.enabled)
+                        NoteLinkedActions(noteID: entry.id, scope: notebook.cloudScope,
+                                          pendingSync: notebook.cloudJournal?.pending[entry.id] != nil) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(entry.created.formatted(date: .long, time: .shortened))
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                                Text(entry.text).font(.title2).lineSpacing(3)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .textSelection(.enabled)
+                            }
                         }
                         if entry.fromRing { NoteRecording(id: entry.id) }
                         if summarizing { ProgressView("Summarizing…") }

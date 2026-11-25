@@ -55,6 +55,12 @@ struct ChecklistItem: Codable, Identifiable, Equatable {
     var removed: Bool?
 }
 
+struct NoteActions: Decodable {
+    enum State: String, Decodable { case none, pending, done, failed }
+    let state: State
+    let items: [ChecklistItem]
+}
+
 struct DeskConversation: Decodable {
     var turns: [ChatTurn] = []
     var items: [ChecklistItem] = []
@@ -178,6 +184,22 @@ final class DeskAccountAPI: NSObject, URLSessionTaskDelegate {
     func conversation(_ account: AccountSession) async throws -> DeskConversation {
         let (data, _) = try await post("v1/chat/state", base: account.server, token: account.token, body: Data("{}".utf8))
         return try JSONDecoder().decode(DeskConversation.self, from: data)
+    }
+
+    func noteActions(_ id: String, retry: Bool, account: AccountSession) async throws -> NoteActions {
+        let path = retry ? "v1/notes/actions/retry" : "v1/notes/actions"
+        let (data, _) = try await post(path, base: account.server, token: account.token,
+                                       body: JSONEncoder().encode(["id": id]))
+        return try JSONDecoder().decode(NoteActions.self, from: data)
+    }
+
+    func reschedule(_ item: ChecklistItem, to date: Date, account: AccountSession) async throws {
+        guard let previousDue = item.due_at else { throw AccountError.message("This item has no reminder.") }
+        struct Edit: Encodable { let id, title, previousTitle: String; let due_at, previousDue: Int64 }
+        let edit = Edit(id: item.id, title: item.title, previousTitle: item.title,
+                        due_at: Int64(date.timeIntervalSince1970 * 1000), previousDue: previousDue)
+        _ = try await post("v1/reminders/edit", base: account.server, token: account.token,
+                           body: JSONEncoder().encode(edit))
     }
 
     func createItem(id: UUID, title: String, list: String, due: Date?, account: AccountSession) async throws -> ChecklistItem {

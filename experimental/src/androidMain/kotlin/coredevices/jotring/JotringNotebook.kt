@@ -264,7 +264,10 @@ private enum class Screen(val title: String) {
             editId?.let { id ->
                 val entry = if (id.isEmpty()) rememberSaveableNewEntry() else allEntries.firstOrNull { it.id == id }
                 if (entry != null) key(entry.id) {
-                    Editor(ctx, entry, playback, id.isEmpty()) { editId = null }
+                    Editor(ctx, entry, playback, id.isEmpty(), { list ->
+                        editId = null
+                        openCollection(HomeTab.Lists, null, list)
+                    }) { editId = null }
                 }
             }
         }

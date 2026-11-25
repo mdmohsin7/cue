@@ -1,5 +1,6 @@
 import { v, type Infer } from "convex/values";
 import { internalMutation, internalQuery } from "./_generated/server";
+import { cancelPending } from "./capture";
 import { internal } from "./_generated/api";
 import { paginationOptsValidator } from "convex/server";
 import type { Doc } from "./_generated/dataModel";
@@ -27,7 +28,9 @@ export const sync = internalMutation({
     owner: v.string(),
     cursor: v.number(),
     changes: v.array(noteValidator),
-    captures: v.optional(v.array(v.object({ id: v.string(), zone: v.string() }))),
+    captures: v.optional(
+      v.array(v.object({ id: v.string(), zone: v.string() })),
+    ),
   },
   handler: async (ctx, { owner, cursor, changes, captures }) => {
     const book = await ctx.db
@@ -36,7 +39,7 @@ export const sync = internalMutation({
       .unique();
     let revision = book?.revision ?? 0;
     if (cursor > revision) return { invalidCursor: true as const };
-    const zones = new Map(captures?.map(c => [c.id, c.zone]));
+    const zones = new Map(captures?.map((c) => [c.id, c.zone]));
     const captureIds = [];
     const winners = new Map<string, Note>();
     // Read conflicts before writing. Receipts can be larger than the submitted
@@ -65,17 +68,53 @@ export const sync = internalMutation({
       const changed = !stored || newer(n, stored);
       const current = changed ? n : stored;
       const zone = zones.get(n.id);
-      const eligible = !!zone && !current.deleted && !!n.text.trim() && current.text === n.text && current.created_at === n.created_at;
+      const eligible =
+        !!zone &&
+        !current.deleted &&
+        !!n.text.trim() &&
+        current.text === n.text &&
+        current.created_at === n.created_at;
       const startCapture = eligible && !stored?.captureState;
       // Text edits and deletions invalidate outstanding inference. An edit never rearms a capture.
-      const invalidated = stored?.captureState === "pending" && (n.deleted || n.text !== stored.text) && changed;
-      const captureState = startCapture ? "pending" as const : invalidated ? "done" as const : stored?.captureState;
-      const metadata = captureState ? { captureState, captureZone: stored?.captureZone ?? zone! } : {};
-      const docId = stored?._id ?? await ctx.db.insert("notes", { ...n, owner, revision: revision + 1, ...metadata });
+      const invalidated =
+        !!stored?.captureState &&
+        changed &&
+        (n.deleted ||
+          ((stored.captureState === "pending" ||
+            stored.captureState === "failed") &&
+            (n.text !== stored.text || n.created_at !== stored.created_at)));
+      if (invalidated) await cancelPending(ctx, stored.captureJob);
+      const captureState = startCapture
+        ? ("pending" as const)
+        : invalidated
+          ? ("cancelled" as const)
+          : stored?.captureState;
+      const metadata: Partial<Doc<"notes">> = captureState
+        ? {
+            captureState,
+            captureZone: stored?.captureZone ?? zone!,
+            captureRun: startCapture ? 1 : stored?.captureRun,
+            captureJob: invalidated ? undefined : stored?.captureJob,
+            captureLease: invalidated ? undefined : stored?.captureLease,
+            captureTurn: invalidated ? undefined : stored?.captureTurn,
+          }
+        : {};
+      const docId =
+        stored?._id ??
+        (await ctx.db.insert("notes", {
+          ...n,
+          owner,
+          revision: revision + 1,
+          ...metadata,
+        }));
       if (startCapture) {
-        if (stored) await ctx.db.patch(docId, metadata);
-        // Sync handles the common case immediately. This durable job also runs if the phone disconnects.
-        await ctx.scheduler.runAfter(45000, internal.chat.processCapture, { id: docId, attempt: 1 });
+        // The scheduler takes over if the phone disconnects before the inline action.
+        metadata.captureJob = await ctx.scheduler.runAfter(
+          45000,
+          internal.chat.processCapture,
+          { id: docId, attempt: 0, run: 1 },
+        );
+        await ctx.db.patch(docId, metadata);
       }
       if (eligible) captureIds.push(docId);
       if (!changed) {
@@ -84,7 +123,12 @@ export const sync = internalMutation({
       }
       revision++;
       if (stored) {
-        await ctx.db.replace(stored._id, { ...n, revision, owner, ...metadata });
+        await ctx.db.replace(stored._id, {
+          ...n,
+          revision,
+          owner,
+          ...metadata,
+        });
         const emb = await ctx.db
           .query("embeddings")
           .withIndex("by_note", (q) => q.eq("note", docId))
