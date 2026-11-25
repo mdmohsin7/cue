@@ -8,7 +8,12 @@ import { formatter } from "../recall/calendar";
 import { ingest } from "./audio";
 import { registerNativeLogin } from "./nativeLogin";
 
+import {registerOAuth, digest, random} from "./mcpOAuth";
+import {registerNotebookMcp} from "./notebookMcp";
+
 const http = httpRouter();
+registerOAuth(http);
+registerNotebookMcp(http);
 registerNativeLogin(http);
 http.route({ path: "/v1/audio", method: "POST", handler: ingest });
 authComponent.registerRoutes(http, createAuth);
@@ -76,6 +81,17 @@ function nativePost(
     }),
   });
 }
+nativePost("/v1/mcp/connections", async (ctx, owner, {action, provider}) => {
+  let code: string | undefined;
+  if (action !== "list") {
+    if ((provider !== "Claude" && provider !== "ChatGPT") || (action !== "connect" && action !== "disconnect"))
+      return json({error:"Unknown connector action"}, 400);
+    code = action === "connect" ? random() : undefined;
+    await ctx.runMutation(internal.mcpStore.manage, {owner,provider,...(code && {pairing:await digest(code)})});
+  }
+  const status = await ctx.runQuery(internal.mcpStore.connections, {owner});
+  return json({...status, ...(code && {code})});
+});
 nativePost("/v1/sync", async (ctx, owner, { cursor, changes }) => {
   if (!timestamp(cursor) || !Array.isArray(changes) || changes.length > 100)
     return json({ error: "Invalid cursor or change batch" }, 400);

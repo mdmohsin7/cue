@@ -18,6 +18,7 @@
 		DA0011000000000000000001 /* MacPairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0011000000000000000002 /* MacPairing.swift */; };
 		A41D00000000000000000112 /* BrowserLogin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A41D00000000000000000113 /* BrowserLogin.swift */; };
 		A41D00000000000000000122 /* Vocabulary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A41D00000000000000000123 /* Vocabulary.swift */; };
+		B4F000000000000000000931 /* NotebookConnections.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4F000000000000000000932 /* NotebookConnections.swift */; };
 		DA0011010000000000000001 /* IndexStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0011010000000000000002 /* IndexStyle.swift */; };
 		DA0011020000000000000001 /* ring.png in Resources */ = {isa = PBXBuildFile; fileRef = DA0011020000000000000002 /* ring.png */; };
 /* End PBXBuildFile section */
@@ -30,6 +31,7 @@
 		DA0011000000000000000002 /* MacPairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacPairing.swift; sourceTree = "<group>"; };
 		A41D00000000000000000113 /* BrowserLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserLogin.swift; sourceTree = "<group>"; };
 		A41D00000000000000000123 /* Vocabulary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Vocabulary.swift; sourceTree = "<group>"; };
+		B4F000000000000000000932 /* NotebookConnections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotebookConnections.swift; sourceTree = "<group>"; };
 		DA0011010000000000000002 /* IndexStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IndexStyle.swift; sourceTree = "<group>"; };
 		00AC281C621F3A0E544F208F /* DeskAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeskAccount.swift; sourceTree = "<group>"; };
 		34A14B63FA53468E6C6FD1D3 /* DeskCloudView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeskCloudView.swift; sourceTree = "<group>"; };
@@ -48,6 +50,7 @@
 				DA0011000000000000000002 /* MacPairing.swift */,
 				A41D00000000000000000113 /* BrowserLogin.swift */,
 				A41D00000000000000000123 /* Vocabulary.swift */,
+				B4F000000000000000000932 /* NotebookConnections.swift */,
 				DA0011010000000000000002 /* IndexStyle.swift */,
 			);
 			path = Shared;
@@ -150,6 +153,7 @@
 				DA0011000000000000000001 /* MacPairing.swift in Sources */,
 				A41D00000000000000000112 /* BrowserLogin.swift in Sources */,
 				A41D00000000000000000122 /* Vocabulary.swift in Sources */,
+				B4F000000000000000000931 /* NotebookConnections.swift in Sources */,
 				DA0011010000000000000001 /* IndexStyle.swift in Sources */,
 				5FC3E62D4DFC4B27B92E9270 /* DeskAccount.swift in Sources */,
 				69C1273A233EA040AF7C7E7C /* DeskAccountAPI.swift in Sources */,

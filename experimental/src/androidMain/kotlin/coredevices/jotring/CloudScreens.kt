@@ -23,6 +23,7 @@ import kotlinx.coroutines.*
     var googleOpen by remember { mutableStateOf(false) }
     var chooseServer by rememberSaveable { mutableStateOf(false) }
     var serverDraft by rememberSaveable { mutableStateOf("") }
+    var showConnections by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
 
@@ -70,6 +71,7 @@ import kotlinx.coroutines.*
                 Text(android.net.Uri.parse(account.server).host.orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             ctx.book().getString("cloud.error", null)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            TextButton(onClick = { showConnections = true }) { Text("AI connections") }
             TextButton(enabled = !busy, onClick = { run { CloudApi.signOut(ctx) } }) { Text("Sign out") }
             Text("Signing out hides this account’s synced notes on this phone until you sign in again.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -77,6 +79,7 @@ import kotlinx.coroutines.*
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (notice.isNotBlank()) Text(notice, style = MaterialTheme.typography.bodyMedium)
     }
+    if (showConnections && account != null) key(account.scope) { NotebookConnectionsDialog(account) { showConnections = false } }
     if (chooseServer) {
         val origin = runCatching { CloudApi.origin(serverDraft) }.getOrNull()
         AlertDialog(onDismissRequest = { chooseServer = false }, title = { Text("Self-hosted server") },

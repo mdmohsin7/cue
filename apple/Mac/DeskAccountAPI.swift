@@ -186,6 +186,13 @@ final class DeskAccountAPI: NSObject, URLSessionTaskDelegate {
         return try JSONDecoder().decode(DeskConversation.self, from: data)
     }
 
+    func connections(_ action: String, _ provider: String?, account: AccountSession) async throws -> NotebookConnectionsState {
+        var body = ["action": action]
+        body["provider"] = provider
+        let (data, _) = try await post("v1/mcp/connections", base: account.server, token: account.token, body: JSONEncoder().encode(body))
+        return try JSONDecoder().decode(NotebookConnectionsState.self, from: data)
+    }
+
     func noteActions(_ id: String, retry: Bool, account: AccountSession) async throws -> NoteActions {
         let path = retry ? "v1/notes/actions/retry" : "v1/notes/actions"
         let (data, _) = try await post(path, base: account.server, token: account.token,

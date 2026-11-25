@@ -43,6 +43,12 @@ Reminders are scheduled by each device after it receives the list. A reminder al
 
 Hosted Chat sends the question, relevant notebook excerpts, recent conversation context, and relevant list information to the configured model. Summarizing sends the selected note text. Ring audio is handled by the transcription provider you choose. Self-hosted deployments can choose their own [chat and embedding models](server/README.md).
 
+## Connect Claude or ChatGPT
+
+In Jotring’s **Account → AI connections**, copy the connector URL. Add it as a remote MCP connector in Claude (choose **Register automatically**) or as a custom MCP app with OAuth in ChatGPT (leave the client credentials blank for automatic registration). When the browser opens Jotring’s approval page, get a one-time code for that assistant from the same Account screen, paste it into the approval page, and select **Allow read access**.
+
+Try “Find my notes about band samples, then draft an email using the latest delivery date.” The assistant can read synced notes, checklist items, and scheduled reminders. Your original recordings stay on your phone. To revoke access, choose **Disconnect** beside that assistant. The same setup works with a self-hosted server at a public HTTPS address reachable by the assistant. [Server configuration and tools](server/README.md#notebook-mcp)
+
 ## Build from source
 
 Run the commands from the repository root. The mobile builds use JDK 17 and the Android SDK. Set `JAVA_HOME` to JDK 17 and configure the SDK through `ANDROID_HOME` or a root `local.properties` containing `sdk.dir=/absolute/path/to/your/Android/sdk`. The shared Pebble mobile services initialize Firebase at startup. Both mobile builds run with the supplied placeholder configs. You can pair, record, and dictate without creating a Firebase project.

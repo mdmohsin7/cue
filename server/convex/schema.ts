@@ -36,6 +36,16 @@ export default defineSchema({
   chatItems: defineTable({ owner:v.string(), list:v.string(), title:v.string(), due_at:v.union(v.number(),v.null()), done:v.boolean(), updated_at:v.number() })
     .index("by_owner_done_updated", ["owner","done","updated_at"]),
   vocabularies: defineTable({ owner: v.string(), rules: v.array(spellingValidator) }).index("by_owner", ["owner"]),
+  mcpConnections: defineTable({
+    owner: v.string(), provider: v.string(),
+    pairing: v.optional(v.string()), pairUntil: v.optional(v.number()),
+    grant: v.optional(v.string()), grantUntil: v.optional(v.number()),
+    grantClient: v.optional(v.string()), redirect: v.optional(v.string()), challenge: v.optional(v.string()),
+    client: v.optional(v.string()), access: v.optional(v.string()), accessUntil: v.optional(v.number()),
+    refresh: v.optional(v.string()), refreshUntil: v.optional(v.number()),
+  }).index("by_owner_provider", ["owner", "provider"])
+    .index("by_pairing", ["pairing"]).index("by_grant", ["grant"])
+    .index("by_access", ["access"]).index("by_refresh", ["refresh"]),
   loginGrants: defineTable({
     hash: v.string(),
     challenge: v.string(),
