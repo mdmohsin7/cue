@@ -28,7 +28,6 @@ struct DeskCloudView: View {
     @State private var addingItem = false
     @FocusState private var composerFocused: Bool
     @State private var source: RecallSource?
-    @State private var showConnections = false
     @State private var showAccount = false
     @State private var sourcesForTurn: String?
     @State private var nearLatestTurn = true
@@ -64,7 +63,6 @@ struct DeskCloudView: View {
                                     Text(server.host ?? "Self-hosted").foregroundStyle(.secondary)
                                 }
                                 if !account.mirror.pending.isEmpty { Text("Changes are saved on this Mac and will sync automatically.") }
-                                Button("AI connections…") { showAccount = false; showConnections = true }
                                 Button("Sign out") { showAccount = false; Task { await account.signOut() } }
                             }.padding()
                         }
@@ -102,14 +100,6 @@ struct DeskCloudView: View {
         }.padding(.horizontal, 24).padding(.top, 40).padding(.bottom, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(recall ? IndexStyle.adaptive(0xFBFAF7, 0x191A18) : .clear)
-        .sheet(isPresented: $showConnections) {
-            if let session = account.session {
-                VStack(alignment: .trailing, spacing: 18) {
-                    NotebookConnections(origin: session.server, request: account.connections)
-                    Button("Done") { showConnections = false }.keyboardShortcut(.cancelAction)
-                }.padding(24).frame(width: 430)
-            }
-        }
         .sheet(item: $draft) { value in
             AccountNoteEditor(account: account, noteID: value.id, text: value.text, original: value.text, existing: value.existing, remember: account.remember, summarize: account.summarize) { text, deleted in
                 account.save(id: value.id, text: text, deleted: deleted)
@@ -135,7 +125,7 @@ struct DeskCloudView: View {
                 }
             }.padding(22).frame(minWidth: 360, minHeight: 210)
         }
-        .onChange(of: account.session?.user) { _ in draft = nil; source = nil; query = ""; addingItem = false; showConnections = false }
+        .onChange(of: account.session?.user) { _ in draft = nil; source = nil; query = ""; addingItem = false }
     }
 
     private var conversationView: some View {

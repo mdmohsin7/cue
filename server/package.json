@@ -17,12 +17,10 @@
   },
   "dependencies": {
     "@convex-dev/better-auth": "0.13.1",
-    "@modelcontextprotocol/sdk": "^1.32.2",
     "@types/node": "22.20.5",
     "better-auth": "1.7.28",
     "convex": "1.51.0",
     "react": "19.3.1",
-    "typescript": "5.9.3",
-    "zod": "^4.6.7"
+    "typescript": "5.9.3"
   }
 }

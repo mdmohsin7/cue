@@ -203,14 +203,6 @@ import UIKit
         return display
     }
 
-    func connections(_ action: String, _ provider: String?) async throws -> NotebookConnectionsState {
-        guard let active = session else { throw CloudIssue.noAccount }
-        var body = ["action": action]
-        body["provider"] = provider
-        let data = try await authenticated("v1/mcp/connections", JSONEncoder().encode(body), account: active)
-        return try JSONDecoder().decode(NotebookConnectionsState.self, from: data)
-    }
-
     func noteActions(id: String) async throws -> NoteActions {
         guard let active = session else { throw CloudIssue.noAccount }
         let data = try await authenticated("v1/notes/actions", JSONEncoder().encode(["id": id]), account: active)

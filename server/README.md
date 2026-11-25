@@ -122,18 +122,6 @@ For text recognized elsewhere, a new notebook capture can include `capture_zone`
 
 State returns the latest 40 turns, all active items, and the latest 40 completed items. Each account supports up to 100 open items and a single message can request up to 16 operations. To create more items at capacity, complete or remove existing ones. The model can propose list changes for the user who made the request and the server validates all target IDs against that user's state.
 
-## Notebook MCP
-
-The Streamable HTTP endpoint is `/mcp` on the same HTTPS origin as the native API. The mobile and Mac Account screens copy the full URL for the signed-in server. For self-hosting, set `CONVEX_SITE_URL` to the externally reachable HTTP actions origin. Discovery, registration, authorization, and token exchange must be reachable there as well. The connector uses the existing Better Auth sign-in to approve access through Jotring. No separate social provider account or inference key is required to read the notebook.
-
-- **Claude** — Add a custom remote connector and select automatic registration. **ChatGPT** — Add a custom MCP app, select OAuth and use automatic client registration. Connector availability depends on the assistant’s plan and workspace settings.
-- The server accepts the documented Claude and ChatGPT callback URLs. The MCP client negotiates OAuth authorization code with S256 PKCE. Approving uses a single-use ten-minute code obtained from a signed-in Jotring app. Each account has one connection per assistant. Connecting again replaces that assistant’s access upon successful token exchange.
-- The only scope is `notebook.read`. Tokens expire after one hour. A rotating refresh token can renew access up to thirty days from approval. **Disconnect** invalidates pending codes and both tokens immediately. Provider names shown during approval come from the verified callback allowlist.
-- `search_notes` returns keyword matches with IDs and excerpts. `recent_notes` returns up to twelve recent captures. `get_note` reads one complete transcript.
-- `list_items` and `list_reminders` accept an optional exact list name and completion filter (`done`, default false). Continue with `next_cursor` until it is null. Due times use UTC ISO 8601 strings. Reads are scoped to the approving account. Chat history, raw audio, writes, and local-only notes are outside this interface.
-
-After preparing a disposable loopback server as described under Test, run `node --test tests/mcp.mjs` with the same test environment. It exercises discovery, approval, SDK negotiation and tool calls, cross-account isolation, rotation and disconnect.
-
 ## Native HTTP contract
 
 All paths use one site origin. Send JSON with `Content-Type: application/json`. On authentication requests include the same site origin in the `Origin` header.

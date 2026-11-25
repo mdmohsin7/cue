@@ -16,11 +16,8 @@ import type * as chatStore from "../chatStore.js";
 import type * as http from "../http.js";
 import type * as lib_speech from "../lib/speech.js";
 import type * as loginGrants from "../loginGrants.js";
-import type * as mcpOAuth from "../mcpOAuth.js";
-import type * as mcpStore from "../mcpStore.js";
 import type * as models from "../models.js";
 import type * as nativeLogin from "../nativeLogin.js";
-import type * as notebookMcp from "../notebookMcp.js";
 import type * as notes from "../notes.js";
 
 import type {
@@ -38,11 +35,8 @@ declare const fullApi: ApiFromModules<{
   http: typeof http;
   "lib/speech": typeof lib_speech;
   loginGrants: typeof loginGrants;
-  mcpOAuth: typeof mcpOAuth;
-  mcpStore: typeof mcpStore;
   models: typeof models;
   nativeLogin: typeof nativeLogin;
-  notebookMcp: typeof notebookMcp;
   notes: typeof notes;
 }>;
 

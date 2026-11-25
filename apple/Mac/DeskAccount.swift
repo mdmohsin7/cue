@@ -342,13 +342,6 @@ enum DeskCredentials {
         }
     }
 
-    func connections(_ action: String, _ provider: String?) async throws -> NotebookConnectionsState {
-        guard let account = session else { throw AccountError.expired }
-        let state = try await api.connections(action, provider, account: account)
-        guard session == account else { throw CancellationError() }
-        return state
-    }
-
     func noteActions(_ id: String, retry: Bool = false) async throws -> NoteActions {
         guard let account = session else { throw AccountError.expired }
         let actions = try await api.noteActions(id, retry: retry, account: account)

@@ -137,14 +137,6 @@ struct JotringAccountView: View {
                 } else if !account.syncStatus.isEmpty && account.syncStatus != "Up to date" {
                     Section { Text(account.syncStatus).foregroundStyle(.secondary) }
                 }
-                if !account.needsSignIn {
-                    Section {
-                        NavigationLink("AI connections") {
-                            ScrollView { NotebookConnections(origin: session.origin, request: account.connections).padding() }
-                                .navigationTitle("Account").navigationBarTitleDisplayMode(.inline)
-                        }
-                    }
-                }
                 Section { Button("Sign out", role: .destructive) { logout = true } }
             } else {
                 Section { signInChoices }
