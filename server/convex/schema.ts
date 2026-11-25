@@ -9,6 +9,13 @@ export const noteFields = {
   deleted: v.boolean(),
 };
 export const noteValidator = v.object(noteFields);
+export const spellingValidator = v.object({ heard: v.string(), spelling: v.string(), updated: v.number() });
+export const source = v.object({ id: v.string(), text: v.string(), created_at: v.number() });
+export const itemChange = v.object({
+  id: v.id("chatItems"), list: v.string(), title: v.string(),
+  due_at: v.union(v.number(), v.null()), done: v.boolean(), removed: v.boolean(),
+});
+export const chatMode = v.union(v.literal("model"), v.literal("extractive"), v.literal("no_match"));
 export const DIMENSIONS = 384;
 // Convex vector filters accept equality or disjunction. Combining both values
 // into one key restricts the candidate set before ranking during a reindex.
@@ -17,6 +24,18 @@ export function embeddingPartition(owner: string, model: string) {
 }
 
 export default defineSchema({
+  chatBooks: defineTable({owner:v.string(), revision:v.number()}).index("by_owner", ["owner"]),
+  chatTurns: defineTable({
+    owner:v.string(), id:v.string(), question:v.string(), answer:v.string(), sources:v.array(source),
+    item_changes:v.optional(v.array(itemChange)), mode:chatMode, created_at:v.number(), sequence:v.number(), pending:v.optional(v.string()),
+  }).index("by_owner_id", ["owner","id"]).index("by_owner_sequence", ["owner","sequence"]),
+  itemCreations: defineTable({
+    owner:v.string(), requestId:v.string(), itemId:v.id("chatItems"),
+    title:v.string(), list:v.string(), due_at:v.union(v.number(),v.null()),
+  }).index("by_owner_request",["owner","requestId"]),
+  chatItems: defineTable({ owner:v.string(), list:v.string(), title:v.string(), due_at:v.union(v.number(),v.null()), done:v.boolean(), updated_at:v.number() })
+    .index("by_owner_done_updated", ["owner","done","updated_at"]),
+  vocabularies: defineTable({ owner: v.string(), rules: v.array(spellingValidator) }).index("by_owner", ["owner"]),
   loginGrants: defineTable({
     hash: v.string(),
     challenge: v.string(),
@@ -27,9 +46,12 @@ export default defineSchema({
     "by_owner",
     ["owner"],
   ),
-  notes: defineTable({ ...noteFields, owner: v.string(), revision: v.number() })
+  notes: defineTable({ ...noteFields, owner: v.string(), revision: v.number(),
+    captureZone: v.optional(v.string()), captureState: v.optional(v.union(v.literal("pending"), v.literal("done"))),
+  })
     .index("by_owner_id", ["owner", "id"])
     .index("by_owner_revision", ["owner", "revision"])
+    .index("by_owner_live_created", ["owner","deleted","created_at"])
     .searchIndex("by_text", {
       searchField: "text",
       filterFields: ["owner", "deleted"],

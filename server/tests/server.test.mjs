@@ -167,3 +167,17 @@ test("password routes are unavailable, including for an authenticated user", asy
     assert.equal(response.headers.get("set-auth-token"), null);
   }
 });
+
+test("remembered spellings sync between sessions, survive stale retries and stay private", async () => {
+  const phone = await session(site), mac = await session(site, phone.user), other = await session(site);
+  const sync = (token, rules, status = 200) => request("/v1/vocabulary", { token, body: { rules }, status });
+  const rule = { heard: "jot ring", spelling: "Jotring", updated: 1 };
+  await sync(null, [], 401);
+  await sync(phone.token, [rule]);
+  assert.deepEqual((await sync(mac.token, [])).body.rules, [rule]);
+  assert.deepEqual((await sync(other.token, [])).body.rules, []);
+  const removed = { ...rule, spelling: "", updated: 2 };
+  await sync(mac.token, [removed]);
+  assert.deepEqual((await sync(phone.token, [rule])).body.rules, [removed]);
+  await sync(phone.token, [{ ...rule, heard: ".*" }], 400);
+});

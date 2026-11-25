@@ -8,6 +8,7 @@ final class Notebook: ObservableObject {
         var entries: [Capture] = []
         var removedRingIDs: Set<String> = []
         var cloud: CloudJournal? = nil
+        var adopted: [String: String]? = nil
     }
     @Published private(set) var entries: [Capture] = []
     @Published var issue: String?
@@ -19,6 +20,7 @@ final class Notebook: ObservableObject {
     var removedRingIDs: Set<String> { removed }
 
     private var removed = Set<String>()
+    private var adopted: [String: String]?
     private(set) var loaded = false
 
     init(url: URL, legacy: () -> [Utterance], restoreAccount: Bool = false) {
@@ -29,14 +31,15 @@ final class Notebook: ObservableObject {
                 let data = try JSONDecoder().decode(Archive.self, from: Data(contentsOf: url))
                 entries = data.entries
                 removed = data.removedRingIDs
+                adopted = data.adopted
             } else {
                 var ids = Set<String>()
                 let previous = legacy().filter { !$0.text.isEmpty && ids.insert($0.id).inserted }.map(Capture.init)
                 try persist(Archive(entries: previous), at: url, scope: nil)
             }
             loaded = true
-            if restoreAccount, let account = CloudSession.read(), account.syncing {
-                try openCloud(scope: account.scope, importing: false)
+            if restoreAccount, let account = CloudSession.read() {
+                try openCloud(scope: account.scope, importing: true)
             }
         } catch { loaded = false; issue = "Couldn’t open the notebook. Unlock your iPhone and reopen Jotring." }
     }
@@ -47,7 +50,10 @@ final class Notebook: ObservableObject {
         try openArchive(archiveURL, scope: scope)
     }
 
-    func notebook(for scope: String?) throws -> Notebook {
+    func notebook(for requestedScope: String?, recording id: String? = nil) throws -> Notebook {
+        var scope = requestedScope
+        if scope == nil, let id { scope = try localArchive().adopted?[id] }
+
         if scope == cloudScope { return self }
         let url: URL
         if let scope {
@@ -85,6 +91,7 @@ final class Notebook: ObservableObject {
         cloudScope = scope
         cloudJournal = archive.cloud
         removed = archive.removedRingIDs
+        adopted = archive.adopted
         entries = archive.entries.sorted { $0.created == $1.created ? $0.id > $1.id : $0.created > $1.created }
         loaded = true
     }
@@ -99,7 +106,7 @@ final class Notebook: ObservableObject {
     private func commit(_ values: [Capture], removed: Set<String>, change: Capture, deleted: Bool = false) throws {
         var journal = cloudJournal
         journal?.record(change, deleted: deleted)
-        try persist(Archive(entries: values, removedRingIDs: removed, cloud: journal), at: activeURL, scope: cloudScope)
+        try persist(Archive(entries: values, removedRingIDs: removed, cloud: journal, adopted: adopted), at: activeURL, scope: cloudScope)
         if journal != nil { NotificationCenter.default.post(name: .jotringCloudChanged, object: nil) }
     }
 
@@ -112,6 +119,15 @@ final class Notebook: ObservableObject {
         var entry = Capture(Utterance(id: id, text: "", time: pressedAt))
         entry.audioOnly = true
         try save(entry)
+    }
+
+    func queueCapture(_ note: Utterance, scope: String) throws {
+        guard var journal = cloudJournal, cloudScope == scope,
+              let entry = entries.first(where: { $0.id == note.id && $0.text == note.text }) else { return }
+        journal.record(entry)
+        journal.pending[note.id]?.capture_zone = TimeZone.current.identifier
+        try persist(Archive(entries: entries, removedRingIDs: removed, cloud: journal, adopted: adopted), at: activeURL, scope: scope)
+        NotificationCenter.default.post(name: .jotringCloudChanged, object: nil)
     }
 
     func finishedRecording(_ id: String) -> Bool {

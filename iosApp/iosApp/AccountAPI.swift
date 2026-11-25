@@ -7,14 +7,13 @@ extension Notification.Name {
 }
 
 enum CloudIssue: LocalizedError {
-    case address, invalidReply, unauthorized, noAccount, syncDisabled, keychain, http(Int, String), server(String)
+    case address, invalidReply, unauthorized, noAccount, keychain, http(Int, String), server(String)
     var errorDescription: String? {
         switch self {
         case .address: return "Enter the HTTPS address of your Jotring server."
         case .invalidReply: return "The server returned an unreadable response."
         case .unauthorized: return "Your session has expired. Sign in again."
         case .noAccount: return "Sign in to use Recall."
-        case .syncDisabled: return "Enable notebook sync to recall notes from this account."
         case .keychain: return "Unlock your iPhone to update your account."
         case .server(let message), .http(_, let message): return message
         }
@@ -29,7 +28,6 @@ struct CloudSession: Codable {
     let user: CloudUser
     let token: String
     let generation: String
-    var syncing: Bool
     var scope: String { SHA256.hash(data: Data((origin.absoluteString + "|" + user.id).utf8)).map { String(format: "%02x", $0) }.joined() }
 
     private static var key: [String: Any] { [
@@ -66,11 +64,59 @@ struct RecallAnswer: Codable {
     let answer: String
     let sources: [RecallSource]
     let mode: String
+    var item_changes: [ChatItemChange]? = nil
 }
 struct RecallDisplay: Codable, Identifiable {
     var id = UUID()
+    var turnID: String? = nil
     let question: String
     let result: RecallAnswer
+}
+
+struct ChatTurn: Codable, Identifiable {
+    let id: String
+    let question: String
+    let answer: String
+    let sources: [RecallSource]
+    let created_at: Int64
+    var item_changes: [ChatItemChange]? = nil
+}
+
+struct ChatItemChange: Codable, Identifiable {
+    let id: String
+    let list: String
+    let title: String
+    let due_at: Int64?
+    let done: Bool
+    let removed: Bool
+    var section: NotebookSection { due_at != nil ? .reminders : .lists }
+}
+
+struct ChatItem: Codable, Identifiable {
+    let id: String
+    let list: String
+    let title: String
+    let due_at: Int64?
+    let done: Bool
+    var isReminder: Bool { due_at != nil }
+    var due: Date? { due_at.map { Date(timeIntervalSince1970: Double($0) / 1000) } }
+}
+
+enum NotebookSection: String, CaseIterable, Identifiable {
+    case notes = "Notes", lists = "Lists", reminders = "Reminders"
+    var id: Self { self }
+}
+
+struct CollectionDestination: Identifiable {
+    let id = UUID()
+    let section: NotebookSection
+    let list: String?
+    let itemID: String?
+}
+
+struct ChatState: Codable {
+    var turns: [ChatTurn] = []
+    var items: [ChatItem] = []
 }
 
 final class CloudTransport: NSObject, URLSessionTaskDelegate {
@@ -103,7 +149,7 @@ final class CloudTransport: NSObject, URLSessionTaskDelegate {
     func send(_ origin: URL, path: String, body: Data, token: String? = nil) async throws -> (Data, HTTPURLResponse) {
         var request = URLRequest(url: origin.appendingPathComponent(path))
         request.httpMethod = "POST"
-        request.timeoutInterval = path == "v1/recall" ? 90 : 25
+        request.timeoutInterval = ["v1/chat", "v1/summary", "v1/recall"].contains(path) ? 90 : 25
         request.httpBody = body
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if path.hasPrefix("api/auth/") { request.setValue(origin.absoluteString, forHTTPHeaderField: "Origin") }

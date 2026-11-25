@@ -69,6 +69,10 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
             Task { @MainActor in JotringAccount.shared.openRingNotification(identifier); completionHandler() }
             return
         }
+        if identifier.hasPrefix("jotring.chat.reminder.") {
+            Task { @MainActor in JotringAccount.shared.openChatReminder(identifier); completionHandler() }
+            return
+        }
         if identifier.hasPrefix(NotebookAlerts.prefix) {
             DispatchQueue.main.async { Notebook.shared.openedReminder = String(identifier.dropFirst(NotebookAlerts.prefix.count)) }
             completionHandler()

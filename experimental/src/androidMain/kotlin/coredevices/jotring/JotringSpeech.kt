@@ -35,6 +35,9 @@ class JotringSpeech(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
             val edit = prefs.edit()
             if (entry == null) edit.putString("note.$id", Entry(id = id, time = time).json())
             CloudNotebook.bindQuestion(ctx, edit, id)
+            val owner = prefs.getString("cloud.owner.$id", null) ?: Vocabulary.scope(ctx)
+            if (owner != null && prefs.getString("agent.$id", null)?.startsWith("ask:") != true) edit.putString("cloud.owner.$id", owner)
+            edit.putString("speech.vocabulary.$id", owner ?: "")
             val ready = entry?.text?.isNotBlank() == true
             edit.putString("clip.$id", if (ready) "ready" else "pending")
             if (!ready) edit.putLong("audio.$id", pressed)
@@ -50,11 +53,13 @@ class JotringSpeech(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
         fun resume(ctx: Context, providerChanged: Boolean = false) {
             recovery.launch {
                 val prefs = ctx.book()
+                val migrating = prefs.getString("speech.provider", null) in setOf("deepgram", "assemblyai")
+                if (migrating) prefs.edit().putString("speech.provider", SpeechProvider.OnDevice.key).remove("speech.issue").apply()
                 recordings(ctx).listFiles()?.filter { it.extension == "wav" }?.forEach { file ->
                     val id = file.nameWithoutExtension
                     register(ctx, id, prefs.getLong("audio.$id", 0))
                 }
-                prefs.all.keys.filter { it.startsWith("audio.") }.forEach { schedule(ctx, it.removePrefix("audio."), providerChanged) }
+                prefs.all.keys.filter { it.startsWith("audio.") }.forEach { schedule(ctx, it.removePrefix("audio."), providerChanged || migrating) }
             }
         }
 
@@ -62,7 +67,7 @@ class JotringSpeech(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
             synchronized(CloudNotebook) {
                 val prefs = ctx.book()
                 val existing = Entry.load(ctx, id)
-                val edit = prefs.edit().remove("note.$id").remove("audio.$id").remove("clip.$id").remove("agent.$id")
+                val edit = prefs.edit().remove("note.$id").remove("audio.$id").remove("clip.$id").remove("agent.$id").remove("speech.vocabulary.$id")
                 if (existing != null) CloudNotebook.mark(ctx, edit, existing, deleted = true)
                 if (prefs.contains("clip.$id")) edit.putBoolean("removed.$id", true)
                 check(edit.commit())
@@ -92,6 +97,7 @@ class JotringSpeech(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
         @Synchronized private fun transcribed(ctx: Context, id: String, words: String): Entry? = synchronized(CloudNotebook) {
             val current = Entry.load(ctx, id) ?: return null
             val edit = ctx.book().edit()
+            edit.putBoolean("speech.analyze.$id", SpeechProvider.selected(ctx) != SpeechProvider.OnDevice || ctx.book().getBoolean("speech.analyzeLocalCaptures", false))
             if (words.isBlank()) {
                 check(edit.putString("clip.$id", "silent").remove("audio.$id").commit())
                 return null
@@ -130,7 +136,18 @@ class JotringSpeech(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
             CaptureState.transcribing(id, true)
             try {
                 if (SpeechProvider.selected(ctx) != provider) return@withContext Result.retry()
-                val words = provider.transcribe(ctx, file)
+                val owner = prefs.getString("cloud.owner.$id", null)
+                    ?: prefs.getString("speech.vocabulary.$id", "")?.takeIf { it.isNotEmpty() }
+                val words = if (provider == SpeechProvider.Hosted) {
+                    val routeKey = "speech.hostedRoute.$id"
+                    val notebook = prefs.getString(routeKey, null)?.let { it == "notebook" } ?: (
+                        prefs.getString("agent.$id", null) == null && prefs.getLong("cloud.signedAt", Long.MAX_VALUE) <= pressed && MacLink.hostedNotebook(ctx, pressed)
+                    ).also { check(prefs.edit().putString(routeKey, if (it) "notebook" else "text").commit()) }
+                    val remote = if (notebook) CloudNotebook.hostedRecordingId(ctx, id, owner) else null
+                    val response = provider.hosted(ctx, file, owner, remote, pressed)
+                    response.optJSONObject("receipt")?.let { Recall.notifyReply(ctx, it.getString("answer")) }
+                    response.getString("text")
+                } else provider.transcribe(ctx, file, owner)
                 ensureActive()
                 if (SpeechProvider.selected(ctx) != provider) return@withContext Result.retry()
                 entry = transcribed(ctx, id, words) ?: return@withContext Result.success()
@@ -147,16 +164,22 @@ class JotringSpeech(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
         }
         if (!prefs.contains("audio.$id")) return@withContext Result.success()
         val target = prefs.getString("agent.$id", null)
-        if (target?.startsWith("ask:") == true) {
+        if (target == null && prefs.getString("speech.hostedRoute.$id", null) != "notebook") {
+            when (MacLink.route(ctx, entry, pressed)) {
+                MacLink.Destination.Retry -> return@withContext Result.retry()
+                MacLink.Destination.Handled -> Unit
+                MacLink.Destination.Notebook -> if (!prefs.contains("speech.hostedRoute.$id") && prefs.getBoolean("speech.analyze.$id", false)) CloudNotebook.queueCapture(ctx, entry, pressed)
+            }
+        }
+        if (target?.startsWith("ask:") == true || target?.startsWith("command:") == true) {
             try { Recall.fromRing(ctx, target, entry, pressed) }
             catch (cancel: CancellationException) { throw cancel }
             catch (error: Exception) {
                 prefs.edit().putString("cloud.error", if (error is CloudFailure) error.message else "Couldn’t recall from this recording. Check your server connection.").apply()
-                if (error is java.io.IOException && (error !is CloudFailure || error.status == 429 || error.status >= 500)) return@withContext Result.retry()
+                if (error is java.io.IOException && (error !is CloudFailure || error.status == 429 || error.status >= 500 || error.status == 409 && runAttemptCount < 4)) return@withContext Result.retry()
             }
         } else if (target != null) jotringAgent.send(id, entry.text, target)
-        else if (!MacLink.route(ctx, entry, pressed)) return@withContext Result.retry()
-        check(prefs.edit().remove("audio.$id").remove("speech.issue").commit())
+        check(prefs.edit().remove("audio.$id").remove("speech.hostedRoute.$id").remove("speech.analyze.$id").remove("speech.vocabulary.$id").remove("speech.issue").commit())
         Result.success()
     }
 }

@@ -162,18 +162,20 @@ internal object MacLink {
         runCatching { exchange(ctx, serviceName(key), key, JSONObject().put("activity", activity).put("sentAt", time)) }
     }
 
-    private fun macField(ctx: Context, key: String, pressed: Long, phone: JotringKeyboard.Focus?): String? {
+    private data class FocusProbe(val field: String?)
+    private fun probeFocus(ctx: Context, key: String, pressed: Long, phone: JotringKeyboard.Focus?): FocusProbe? {
         val nonce = UUID.randomUUID().toString()
         val reply = runCatching { JSONObject(exchange(ctx, serviceName(key), key,
             JSONObject().put("nonce", nonce).put("pressedAt", pressed / 1000.0))) }.getOrNull()
-        val focus = reply?.takeIf { it.optString("nonce").equals(nonce, true) }?.optJSONObject("focus") ?: return null
-        return focus.getString("token").takeIf { phone == null || focus.getDouble("activity") * 1000 > phone.activity + 1000 }
+        if (reply == null || !reply.optString("nonce").equals(nonce, true)) return null
+        val focus = reply.optJSONObject("focus") ?: return FocusProbe(null)
+        return FocusProbe(focus.getString("token").takeIf { phone == null || focus.getDouble("activity") * 1000 > phone.activity + 1000 })
     }
 
     fun previewRecall(ctx: Context, id: String, query: String, answer: JSONObject, pressed: Long, accountScope: String): Boolean {
         if (pressed <= 0 || System.currentTimeMillis() - pressed !in 0L..120000L) return false
         val key = Secrets.read(ctx, "mac") ?: return false
-        val field = macField(ctx, key, pressed, JotringKeyboard.atPress(pressed)) ?: return false
+        val field = probeFocus(ctx, key, pressed, JotringKeyboard.atPress(pressed))?.field ?: return false
         val packet = JSONObject().put("type", "recall.preview").put("id", id).put("query", query)
             .put("answer", answer.getString("answer")).put("sources", answer.getJSONArray("sources"))
             .put("field", field).put("pressedAt", pressed / 1000.0)
@@ -194,29 +196,38 @@ internal object MacLink {
         return true
     }
 
-    fun route(ctx: Context, entry: Entry, pressed: Long): Boolean {
-        if (pressed <= 0 || System.currentTimeMillis() - pressed !in 0L..120000L) return true
+    fun hostedNotebook(ctx: Context, pressed: Long): Boolean {
+        if (pressed <= 0 || pressed > System.currentTimeMillis()) return false
+        if (System.currentTimeMillis() - pressed > 120000L) return true
+        if (JotringKeyboard.atPress(pressed) != null) return false
+        val key = Secrets.read(ctx, "mac") ?: return true
+        return probeFocus(ctx, key, pressed, null)?.field == null
+    }
+
+    enum class Destination { Notebook, Handled, Retry }
+    fun route(ctx: Context, entry: Entry, pressed: Long): Destination {
+        if (pressed <= 0 || pressed > System.currentTimeMillis()) return Destination.Handled
+        if (System.currentTimeMillis() - pressed > 120000L) return Destination.Notebook
         val prefs = ctx.book()
         val routeKey = "mac.field." + entry.id
         val key = Secrets.read(ctx, "mac")
         val phone = JotringKeyboard.atPress(pressed)
         var field = prefs.getString(routeKey, null)
         if (field == null && key != null) {
-            field = macField(ctx, key, pressed, phone)
+            val probe = probeFocus(ctx, key, pressed, phone)
+            field = probe?.field
             if (field != null) check(prefs.edit().putString(routeKey, field).commit())
         }
         if (field == null) {
             phone?.let { JotringKeyboard.offer(entry, it.token) }
-            return true
+            return if (phone == null) Destination.Notebook else Destination.Handled
         }
-        if (key == null) return false
+        if (key == null) return Destination.Retry
         val note = JSONObject().put("id", entry.id).put("time", pressed / 1000.0).put("text", entry.text).put("field", field)
         val reply = runCatching { exchange(ctx, serviceName(key), key, note) }.getOrNull()
-        return (reply == "received:" + entry.id || reply == "deferred:" + entry.id).also {
-            if (it) {
-                prefs.edit().remove(routeKey).apply()
-                if (reply == "received:" + entry.id) delivered.value = Delivery(pressed, entry.text)
-            }
-        }
+        if (reply != "received:" + entry.id && reply != "deferred:" + entry.id) return Destination.Retry
+        prefs.edit().remove(routeKey).apply()
+        if (reply == "received:" + entry.id) delivered.value = Delivery(pressed, entry.text)
+        return Destination.Handled
     }
 }

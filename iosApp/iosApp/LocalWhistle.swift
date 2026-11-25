@@ -77,9 +77,9 @@ final class LocalWhistle {
                 } finally { m._free(p); m._free(out); }
                 """, arguments: ["audio": audio], inFrame: nil, in: .page)
         } catch { loading = nil; throw error }
-        guard let text = result as? String else { throw Deepgram.Failure.unreadable }
+        guard let text = result as? String else { throw TranscriptionFailure.unreadable }
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !words.isEmpty else { throw Deepgram.Failure.noSpeech }
+        guard !words.isEmpty else { throw TranscriptionFailure.noSpeech }
         return words
     }
 }

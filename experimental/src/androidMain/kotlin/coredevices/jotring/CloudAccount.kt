@@ -61,7 +61,9 @@ internal object CloudApi {
             if (status !in 200..299) {
                 val detail = when (status) {
                     401, 403 -> if (token == null) "Sign-in was declined. Try signing in again." else "Your session has expired. Sign in again."
-                    409, 422 -> "The server couldn’t accept these details. Check the account information and try again."
+                    409 -> if (path == "/v1/chat") "The conversation changed on another device. Try sending again." else "The server couldn’t accept this change."
+                    422 -> "The server couldn’t accept these details. Check the information and try again."
+                    503 -> if (path == "/v1/chat" || path == "/v1/summary") "The server’s chat model is unavailable. Try again shortly." else "The server is temporarily unavailable."
                     429 -> "Too many requests. Please try again shortly."
                     else -> "The server returned HTTP $status."
                 }

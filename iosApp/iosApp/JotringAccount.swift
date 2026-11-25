@@ -13,10 +13,18 @@ import UIKit
 
     @Published private(set) var session = CloudSession.read()
     @Published private(set) var syncing = false
+    @Published private(set) var needsSignIn = false
     @Published private(set) var syncStatus = ""
     @Published private(set) var lastAnswer: RecallDisplay?
     @Published private(set) var ringPresentation: UUID?
     @Published private(set) var ringNotice: String?
+    @Published private(set) var chat = ChatState()
+    @Published private(set) var collectionDestination: CollectionDestination?
+    @Published private(set) var chatLoaded = false
+    @Published private(set) var reminderStatus: String?
+    @Published private(set) var selectedTurn: String?
+    private var lastChatRefresh = Date.distantPast
+    private var chatRead = UUID()
     private var work: Task<Void, Error>?
     private var workID: UUID?
 
@@ -33,21 +41,13 @@ import UIKit
             throw CloudIssue.server("Choose the account already in use, or sign out to switch notebooks.")
         }
         let same = previous?.origin == origin && previous?.user.id == user.id
-        let account = CloudSession(origin: origin, user: user, token: token, generation: (same ? previous?.generation : nil) ?? UUID().uuidString,
-                                   syncing: same && previous?.syncing == true)
+        let account = CloudSession(origin: origin, user: user, token: token, generation: (same ? previous?.generation : nil) ?? UUID().uuidString)
         try account.save()
-        if !same { try Notebook.shared.openLocal(); lastAnswer = nil; ringPresentation = nil; ringNotice = nil }
+        if !same { clearChat(); lastAnswer = nil; ringPresentation = nil; ringNotice = nil }
         session = account
+        needsSignIn = false
         syncStatus = ""
-    }
-
-    func enableSync(importing: Bool) async throws {
-        guard var account = session else { throw CloudIssue.noAccount }
-        try Notebook.shared.openCloud(scope: account.scope, importing: importing)
-        account.syncing = true
-        do { try account.save() } catch { try? Notebook.shared.openLocal(); throw error }
-        session = account
-        try await synchronize()
+        try Notebook.shared.openCloud(scope: account.scope, importing: true)
     }
 
     private func answerURL(_ session: CloudSession) -> URL {
@@ -58,8 +58,13 @@ import UIKit
     private func clearRingAnswer(_ session: CloudSession) {
         try? FileManager.default.removeItem(at: answerURL(session))
         let name = "jotring.recall." + session.generation
-        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [name])
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [name])
+        let center = UNUserNotificationCenter.current()
+        Task {
+            let pending = await center.pendingNotificationRequests().map(\.identifier)
+            let delivered = await center.deliveredNotifications().map { $0.request.identifier }
+            center.removePendingNotificationRequests(withIdentifiers: pending.filter { $0 == name || $0.hasPrefix(name + ".") })
+            center.removeDeliveredNotifications(withIdentifiers: delivered.filter { $0 == name || $0.hasPrefix(name + ".") })
+        }
     }
 
     func signOut() async throws {
@@ -67,10 +72,14 @@ import UIKit
         work?.cancel(); work = nil; workID = nil; syncing = false
         try Notebook.shared.openLocal()
         do { try CloudSession.remove() } catch {
-            if active.syncing { try? Notebook.shared.openCloud(scope: active.scope, importing: false) }
+            try? Notebook.shared.openCloud(scope: active.scope, importing: false)
             throw error
         }
         clearRingAnswer(active)
+        clearChat()
+        HeadphoneReply.shared.stop()
+        ChatAlerts.shared.cancel(session: active)
+        needsSignIn = false
         session = nil; lastAnswer = nil; ringPresentation = nil; ringNotice = nil; syncStatus = ""
         try? await IndexAgent().setAskGesture(scope: nil)
         do {
@@ -79,26 +88,46 @@ import UIKit
     }
 
     func refresh() async {
-        guard session?.syncing == true else { return }
-        do { try await synchronize() } catch is CancellationError {} catch { syncStatus = error.localizedDescription }
+        guard session != nil, !needsSignIn else { return }
+        do {
+            try await synchronize()
+            if Date().timeIntervalSince(lastChatRefresh) >= 45 { try await reloadChat() }
+        } catch is CancellationError {} catch { syncStatus = error.localizedDescription }
     }
 
     func synchronize() async throws {
-        guard let active = session, active.syncing else { throw CloudIssue.syncDisabled }
+        guard let active = session else { throw CloudIssue.noAccount }
+        if needsSignIn { throw CloudIssue.unauthorized }
         if let work { return try await work.value }
         let id = UUID()
         workID = id
         let task = Task { @MainActor in
+            Vocabulary.adoptGuestRules(scope: active.scope)
             let store = Notebook.shared
-            try store.openCloud(scope: active.scope, importing: false)
+            try store.openCloud(scope: active.scope, importing: true)
             struct Update: Encodable { let cursor: Int; let changes: [CloudNote] }
+            var receipts = [CaptureReceipt]()
             let remaining = try await store.syncChanges(scope: active.scope) { cursor, changes in
                 guard self.session?.token == active.token else { throw CancellationError() }
                 let body = try JSONEncoder().encode(Update(cursor: cursor, changes: changes))
                 let (data, _) = try await CloudTransport.shared.send(active.origin, path: "v1/sync", body: body, token: active.token)
                 guard self.session?.token == active.token else { throw CancellationError() }
-                return try JSONDecoder().decode(SyncPage.self, from: data)
+                let page = try JSONDecoder().decode(SyncPage.self, from: data)
+                receipts += page.capture_replies ?? []
+                return page
             }
+            guard self.session?.token == active.token else { throw CancellationError() }
+            if !receipts.isEmpty {
+                for receipt in receipts {
+                    presentRingAnswer(RecallDisplay(turnID: receipt.id, question: receipt.question,
+                        result: RecallAnswer(answer: receipt.answer, sources: [], mode: "model")), showChat: false)
+                }
+                try await reloadChat()
+            }
+            let request = try JSONEncoder().encode(VocabularyPage(rules: Vocabulary.rules(active.scope)))
+            let (data, _) = try await CloudTransport.shared.send(active.origin, path: "v1/vocabulary", body: request, token: active.token)
+            guard self.session?.token == active.token else { throw CancellationError() }
+            Vocabulary.merge(try JSONDecoder().decode(VocabularyPage.self, from: data).rules, scope: active.scope)
             if workID == id {
                 syncStatus = remaining == 0 ? "Up to date" : "Some notes are too large to sync. Shorten them to sync their text."
             }
@@ -106,49 +135,206 @@ import UIKit
         work = task; syncing = true
         defer { if workID == id { workID = nil; work = nil; syncing = false } }
         do { try await task.value }
-        catch { if workID == id { syncStatus = error.localizedDescription }; throw error }
+        catch {
+            if workID == id, session?.token == active.token {
+                if case CloudIssue.unauthorized = error { needsSignIn = true }
+                syncStatus = error.localizedDescription
+            }
+            throw error
+        }
     }
 
-    func ask(_ input: String) async throws -> RecallDisplay {
+    private func clearChat() {
+        chatRead = UUID()
+        chat = ChatState()
+        selectedTurn = nil
+        lastChatRefresh = .distantPast
+        reminderStatus = nil
+        collectionDestination = nil
+        chatLoaded = false
+    }
+
+    private func authenticated(_ path: String, _ body: Data, account: CloudSession) async throws -> Data {
+        guard !needsSignIn, session?.token == account.token else { throw CloudIssue.unauthorized }
+        do {
+            let (data, _) = try await CloudTransport.shared.send(account.origin, path: path, body: body, token: account.token)
+            guard session?.token == account.token else { throw CancellationError() }
+            return data
+        } catch {
+            if case CloudIssue.unauthorized = error, session?.token == account.token { needsSignIn = true }
+            throw error
+        }
+    }
+
+    func reloadChat() async throws {
+        guard let account = session else { throw CloudIssue.noAccount }
+        let read = UUID()
+        chatRead = read
+        let data = try await authenticated("v1/chat/state", Data("{}".utf8), account: account)
+        guard chatRead == read else { return }
+        let state = try JSONDecoder().decode(ChatState.self, from: data)
+        chat = state
+        chatLoaded = true
+        lastChatRefresh = Date()
+        let notice = await ChatAlerts.shared.schedule(state.items, session: account)
+        if chatRead == read && session?.token == account.token { reminderStatus = notice }
+    }
+
+    func ask(_ input: String, id: String) async throws -> RecallDisplay {
         guard let account = session else { throw CloudIssue.noAccount }
         let question = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !question.isEmpty else { throw CloudIssue.server("Enter a question about your notes.") }
-        guard question.utf16.count <= 2000 else { throw CloudIssue.server("Shorten your question to 2,000 characters.") }
+        guard !question.isEmpty, question.utf16.count <= 2000 else { throw CloudIssue.server("Enter a message of up to 2,000 characters.") }
         try await synchronize()
-        guard session?.token == account.token else { throw CancellationError() }
-        let (data, _) = try await CloudTransport.shared.send(account.origin, path: "v1/recall",
-            body: JSONEncoder().encode(["query":question]), token: account.token)
-        guard session?.token == account.token else { throw CancellationError() }
-        let display = RecallDisplay(question: question, result: try JSONDecoder().decode(RecallAnswer.self, from: data))
+        let packet = ["id": id, "query": question, "timezone": TimeZone.current.identifier]
+        let data = try await authenticated("v1/chat", JSONEncoder().encode(packet), account: account)
+        let display = RecallDisplay(turnID: id, question: question, result: try JSONDecoder().decode(RecallAnswer.self, from: data))
         lastAnswer = display
+        ringNotice = nil
+        if !chat.turns.contains(where: { $0.id == id }) {
+            chat.turns.append(ChatTurn(id: id, question: question, answer: display.result.answer, sources: display.result.sources,
+                                       created_at: Int64(Date().timeIntervalSince1970 * 1000), item_changes: display.result.item_changes))
+        }
+        do { try await reloadChat() } catch {
+            guard session?.token == account.token else { throw CancellationError() }
+            lastChatRefresh = .distantPast
+            reminderStatus = "Your message was sent. Refresh Reminders to check scheduled alerts."
+        }
+        guard session?.token == account.token else { throw CancellationError() }
         return display
     }
 
-    func presentRingAnswer(_ result: RecallDisplay) {
-        guard let session, session.syncing else { return }
-        lastAnswer = result; ringNotice = nil; ringPresentation = result.id
-        guard UIApplication.shared.applicationState != .active else { return }
+    func setDone(_ item: ChatItem) async throws {
+        guard let account = session else { throw CloudIssue.noAccount }
+        struct Update: Encodable { let id: String; let done: Bool }
+        _ = try await authenticated("v1/chat/item", JSONEncoder().encode(Update(id: item.id, done: !item.done)), account: account)
+        try await reloadChat()
+    }
+
+    func summary(_ text: String) async throws -> String {
+        guard let account = session else { throw CloudIssue.noAccount }
+        struct Summary: Decodable { let summary: String }
+        let data = try await authenticated("v1/summary", JSONEncoder().encode(["text": text]), account: account)
+        return try JSONDecoder().decode(Summary.self, from: data).summary
+    }
+
+    func editReminder(_ item: ChatItem, title: String, due: Date) async throws {
+        guard let active = session, let previousDue = item.due_at else { throw CloudIssue.noAccount }
+        struct Edit: Encodable {
+            let id, title, previousTitle: String
+            let due_at, previousDue: Int64
+        }
+        let change = Edit(id: item.id, title: title, previousTitle: item.title,
+                          due_at: Int64((due.timeIntervalSince1970 * 1000).rounded()), previousDue: previousDue)
+        struct Result: Decodable { let item: ChatItem }
+        let data: Data
+        do { data = try await authenticated("v1/reminders/edit", JSONEncoder().encode(change), account: active) }
+        catch let error as CloudIssue {
+            if case .http(409, _) = error { try? await reloadChat() }
+            throw error
+        }
+        let updated = try JSONDecoder().decode(Result.self, from: data).item
+        guard session?.token == active.token else { throw CancellationError() }
+        // Use the acknowledged edit immediately, even if a subsequent network read fails.
+        chatRead = UUID()
+        let read = chatRead
+        if let index = chat.items.firstIndex(where: { $0.id == updated.id }) {
+            chat.items[index] = updated
+        } else { chat.items.append(updated) }
+        let notice = await ChatAlerts.shared.schedule(chat.items, session: active)
+        if chatRead == read && session?.token == active.token { reminderStatus = notice }
+    }
+
+    func createItem(id: String, title: String, list: String, due: Date?) async throws -> ChatItem {
+        guard let active = session else { throw CloudIssue.noAccount }
+        struct Create: Encodable {
+            let id: String
+            let title: String
+            let list: String
+            let due_at: Int64?
+            enum CodingKeys: String, CodingKey { case id, title, list, due_at }
+            func encode(to encoder: Encoder) throws {
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode(id, forKey: .id)
+                try box.encode(title, forKey: .title)
+                try box.encode(list, forKey: .list)
+                try box.encode(due_at, forKey: .due_at)
+            }
+        }
+        struct Result: Decodable { let item: ChatItem }
+        let body = Create(id: id, title: title, list: list, due_at: due.map { Int64($0.timeIntervalSince1970 * 1000) })
+        let data = try await authenticated("v1/items/create", JSONEncoder().encode(body), account: active)
+        let item = try JSONDecoder().decode(Result.self, from: data).item
+        // A retried request returns its original receipt, even if the item has since changed.
+        // Use the current collection before updating checkmarks or scheduling an alert.
+        do { try await reloadChat() }
+        catch {
+            guard session?.token == active.token, !needsSignIn else { throw error }
+            throw CloudIssue.server("The item was saved. Tap Save again to refresh it.")
+        }
+        guard session?.token == active.token else { throw CancellationError() }
+        return chat.items.first { $0.id == item.id } ?? item
+    }
+
+    func openChatReminder(_ identifier: String) {
+        guard let session, identifier.hasPrefix(ChatAlerts.prefix(session)) else { return }
+        let itemID = String(identifier.dropFirst(ChatAlerts.prefix(session).count))
+        collectionDestination = CollectionDestination(section: .reminders, list: nil, itemID: itemID)
+    }
+
+    func openChange(_ change: ChatItemChange) {
+        collectionDestination = CollectionDestination(section: change.section, list: change.list, itemID: change.removed ? nil : change.id)
+    }
+
+    func consumeCollection(_ id: UUID) {
+        if collectionDestination?.id == id { collectionDestination = nil }
+    }
+
+    func consumeTurnSelection() { selectedTurn = nil }
+
+    func presentRingAnswer(_ result: RecallDisplay, showChat: Bool) {
+        guard let session else { return }
+        lastAnswer = result; ringNotice = nil
+        if showChat { ringPresentation = result.id }
+        HeadphoneReply.shared.speak(result.result.answer, scope: session.scope)
         let url = answerURL(session)
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(result).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        } catch { return }
+        } catch { /* Chat history remains available on the server. */ }
         let content = UNMutableNotificationContent()
-        content.title = "Ask Jotring"
-        content.body = "Your answer is ready. Tap to read it."
-        let request = UNNotificationRequest(identifier: "jotring.recall." + session.generation, content: content, trigger: nil)
+        content.title = "Jotring"
+        let excerpt = result.result.answer.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        content.body = excerpt.count > 220 ? String(excerpt.prefix(219)) + "…" : excerpt
+        let request = UNNotificationRequest(identifier: "jotring.recall." + session.generation + "." + (result.turnID ?? result.id.uuidString), content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request)
     }
 
+    func showRingAnswer(_ display: RecallDisplay) {
+        selectedTurn = display.turnID
+        ringPresentation = display.id
+    }
+
     func openRingNotification(_ identifier: String) {
-        guard let session, session.syncing, identifier == "jotring.recall." + session.generation,
-              let data = try? Data(contentsOf: answerURL(session)), let display = try? JSONDecoder().decode(RecallDisplay.self, from: data) else { return }
-        lastAnswer = display; ringNotice = nil; ringPresentation = UUID()
+        guard let session else { return }
+        let base = "jotring.recall." + session.generation
+        guard identifier == base || identifier.hasPrefix(base + ".") else { return }
+        selectedTurn = identifier == base ? nil : String(identifier.dropFirst(base.count + 1))
+        if let data = try? Data(contentsOf: answerURL(session)), let display = try? JSONDecoder().decode(RecallDisplay.self, from: data) { lastAnswer = display }
+         ringNotice = nil; ringPresentation = UUID()
     }
 
     func didPresentRingResult(_ id: UUID) {
         if ringPresentation == id { ringPresentation = nil }
     }
 
-    func reportRingIssue(_ text: String) { ringNotice = text; ringPresentation = UUID() }
+    func reportRingIssue(_ text: String, prompt: String, id: String) {
+        guard let session else { return }
+        UserDefaults.standard.set(["id":id, "query":prompt], forKey: "jotring.chat.failedRing." + session.scope)
+        ringNotice = text
+        ringPresentation = UUID()
+    }
+    func clearRingIssue() {
+        if let session { UserDefaults.standard.removeObject(forKey: "jotring.chat.failedRing." + session.scope) }
+        ringNotice = nil
+    }
 }

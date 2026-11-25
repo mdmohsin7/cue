@@ -1,8 +1,15 @@
 import SwiftUI
 import CryptoKit
 import Security
+import UserNotifications
+
+struct DeskChatDraft: Codable {
+    let id: String
+    let query: String
+}
 
 struct DeskMirror: Codable {
+    var chatDraft: DeskChatDraft?
     var notes: [String: AccountNote] = [:]
     var pending: [String: AccountNote] = [:]
     var cursor: Int64 = 0
@@ -72,7 +79,14 @@ enum DeskCredentials {
     @Published private(set) var syncing = false
     @Published private(set) var authenticating = false
     @Published var message: String?
-    @Published private(set) var recalled: RecallAnswer?
+    @Published private(set) var conversation = DeskConversation()
+    @Published private(set) var updatingItems = Set<String>()
+    @Published private(set) var reminderNotice: String?
+    @Published private(set) var remindersEnabled = false
+    @Published private(set) var conversationLoadError: String?
+    private(set) var lastConversationFetch = Date.distantPast
+    private var reminderPrefix: String { "chat.reminder." }
+    private var stateRequest = UUID()
     @Published private(set) var recalling = false
     @Published var recallError: String?
     private var syncTask: Task<Void, Never>?
@@ -106,6 +120,9 @@ enum DeskCredentials {
         session = account
         generation = UUID()
         mirror = loaded
+        remindersEnabled = UserDefaults.standard.bool(forKey: "reminders." + path.lastPathComponent)
+        lastConversationFetch = .distantPast
+        reminderNotice = nil
         message = nil
     }
 
@@ -114,6 +131,10 @@ enum DeskCredentials {
                                                 attributes: [.posixPermissions: NSNumber(value: 0o700)])
         try JSONEncoder().encode(value).write(to: file(account), options: .atomic)
         mirror = value
+    }
+
+    func connectApple(origin: URL, proof: Data) async {
+        await connect { try await self.api.apple(server: origin, proof: proof) }
     }
 
     func connectGoogle(url: String) async {
@@ -138,13 +159,23 @@ enum DeskCredentials {
     }
 
     private func clear() {
+        if let account = session { removeReminders(for: account) }
+        reminderNotice = nil
+        remindersEnabled = false
         generation = UUID()
         session = nil
         mirror = DeskMirror()
         syncTask?.cancel()
         syncTask = nil
         syncing = false
-        resetRecall()
+        stateRequest = UUID()
+        conversation = DeskConversation()
+        conversationLoadError = nil
+        lastConversationFetch = .distantPast
+        updatingItems = []
+        recallError = nil
+        recalling = false
+        recallRequest = UUID()
     }
 
     func signOut() async {
@@ -171,6 +202,12 @@ enum DeskCredentials {
         } catch { message = error.localizedDescription; return false }
     }
 
+    func remember(_ rule: Spelling) {
+        guard let account = session else { return }
+        Vocabulary.remember(rule, scope: file(account).lastPathComponent)
+        Task { await sync() }
+    }
+
     func sync() async {
         if let task = syncTask { await task.value; return }
         guard let account = session else { return }
@@ -195,7 +232,7 @@ enum DeskCredentials {
                     continue
                 } catch AccountError.resetCursor where generation == epoch && mirror.cursor > 0 {
                     // A restored server may predate this cursor. Repopulate from it and keep unsent edits.
-                    try persist(DeskMirror(notes: mirror.pending, pending: mirror.pending), for: account)
+                    try persist(DeskMirror(chatDraft: mirror.chatDraft, notes: mirror.pending, pending: mirror.pending), for: account)
                     continue
                 }
                 guard generation == epoch else { return }
@@ -204,7 +241,13 @@ enum DeskCredentials {
                 if !batch.isEmpty || page.cursor != mirror.cursor || !page.changes.isEmpty { try persist(next, for: account) }
                 if !page.has_more && mirror.pending.isEmpty { break }
             } while !Task.isCancelled
+            guard generation == epoch, !Task.isCancelled else { return }
+            let scope = file(account).lastPathComponent
+            let rules = try await api.vocabulary(account, rules: Vocabulary.rules(scope))
+            guard generation == epoch else { return }
+            Vocabulary.merge(rules, scope: scope)
             message = nil
+            if remindersEnabled && Date.now.timeIntervalSince(lastConversationFetch) >= 60 { await loadConversation() }
         } catch {
             guard generation == epoch else { return }
             if case AccountError.expired = error {
@@ -214,27 +257,152 @@ enum DeskCredentials {
         }
     }
 
-    func resetRecall() {
-        recallRequest = UUID()
-        recalled = nil
-        recallError = nil
-        recalling = false
+    func loadConversation() async {
+        guard let account = session else { return }
+        let request = UUID()
+        stateRequest = request
+        do {
+            let state = try await api.conversation(account)
+            guard session == account, stateRequest == request else { return }
+            conversation = state
+            conversationLoadError = nil
+            if let id = mirror.chatDraft?.id, state.turns.contains(where: { $0.id == id }) {
+                var next = mirror
+                next.chatDraft = nil
+                try persist(next, for: account)
+            }
+            lastConversationFetch = .now
+            if remindersEnabled { await updateReminders(state.items, for: account, request: request) }
+        } catch {
+            if session == account, stateRequest == request, !Task.isCancelled { conversationLoadError = error.localizedDescription }
+        }
     }
 
-    func recall(_ query: String) async {
-        resetRecall()
-        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let account = session, !text.isEmpty else { return }
-        let request = recallRequest
+    func enableReminders() async {
+        guard let account = session else { return }
+        do {
+            let center = UNUserNotificationCenter.current()
+            let granted = try await center.requestAuthorization(options: [.alert, .sound])
+            guard session == account else { return }
+            if granted {
+                UserDefaults.standard.set(true, forKey: "reminders." + file(account).lastPathComponent)
+                remindersEnabled = true
+                reminderNotice = nil
+                await loadConversation()
+            } else { reminderNotice = "Allow Jotring notifications in System Settings to receive reminders on this Mac." }
+        } catch { if session == account { reminderNotice = error.localizedDescription } }
+    }
+
+    private func removeReminders(for account: AccountSession) {
+        let prefix = reminderPrefix + file(account).lastPathComponent + "."
+        Task {
+            let center = UNUserNotificationCenter.current()
+            let pending = await center.pendingNotificationRequests()
+            guard session?.user != account.user || session?.server != account.server else { return }
+            center.removePendingNotificationRequests(withIdentifiers: pending.map(\.identifier).filter { $0.hasPrefix(prefix) })
+            let delivered = await center.deliveredNotifications()
+            guard session?.user != account.user || session?.server != account.server else { return }
+            center.removeDeliveredNotifications(withIdentifiers: delivered.map { $0.request.identifier }.filter { $0.hasPrefix(prefix) })
+        }
+    }
+
+    private func updateReminders(_ items: [ChecklistItem], for account: AccountSession, request: UUID) async {
+        let center = UNUserNotificationCenter.current()
+        let prefix = reminderPrefix + file(account).lastPathComponent + "."
+        let now = Int64(Date.now.timeIntervalSince1970 * 1000)
+        let upcoming = items.filter { !$0.done && ($0.due_at ?? 0) > now }
+            .sorted { ($0.due_at ?? 0) < ($1.due_at ?? 0) }.prefix(60)
+        let settings = await center.notificationSettings()
+        guard session == account, stateRequest == request else { return }
+        if settings.authorizationStatus == .denied {
+            reminderNotice = "Allow Jotring notifications in System Settings to receive reminders on this Mac."
+            return
+        }
+        reminderNotice = nil
+        let wanted = Set(upcoming.map { prefix + $0.id })
+        let pending = await center.pendingNotificationRequests()
+        guard session == account, stateRequest == request else { return }
+        let existing = Dictionary(uniqueKeysWithValues: pending.map { ($0.identifier, $0) })
+        center.removePendingNotificationRequests(withIdentifiers: existing.keys.filter { $0.hasPrefix(prefix) && !wanted.contains($0) })
+        for item in upcoming {
+            guard session == account, stateRequest == request, let due = item.due_at else { return }
+            let id = prefix + item.id
+            if let old = existing[id]?.content, old.body == item.title, old.title == item.list,
+               (old.userInfo["due"] as? NSNumber)?.int64Value == due, old.userInfo["itemId"] as? String == item.id { continue }
+            let content = UNMutableNotificationContent()
+            content.title = item.list
+            content.body = item.title
+            content.sound = .default
+            content.userInfo = ["due": due, "itemId": item.id]
+            let interval = Double(due) / 1000 - Date.now.timeIntervalSince1970
+            guard interval > 0 else { continue }
+            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(interval, 1), repeats: false)
+            do { try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger)) }
+            catch { if session == account { reminderNotice = "Couldn’t schedule a reminder on this Mac." }; return }
+        }
+    }
+
+    func createItem(id: UUID, title: String, list: String, due: Date?) async throws {
+        guard let account = session else { throw AccountError.expired }
+        _ = try await api.createItem(id: id, title: title, list: list, due: due, account: account)
+        guard session == account else { throw CancellationError() }
+        await loadConversation()
+    }
+
+    func complete(_ item: ChecklistItem) async {
+        guard let account = session, updatingItems.insert(item.id).inserted else { return }
+        defer { if session == account { updatingItems.remove(item.id) } }
+        do {
+            try await api.complete(item, account: account)
+            guard session == account else { return }
+            recallError = nil
+            await loadConversation()
+        } catch { if session == account { recallError = error.localizedDescription } }
+    }
+
+    func summarize(_ text: String) async throws -> String {
+        guard let account = session else { throw AccountError.expired }
+        let summary = try await api.summarize(text, account: account)
+        guard session == account else { throw CancellationError() }
+        return summary
+    }
+
+    func send(_ input: String) async -> Bool {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let account = session, !recalling, !text.isEmpty else { return false }
+        let id = mirror.chatDraft.flatMap { $0.query == text ? $0.id : nil } ?? UUID().uuidString
+        let request = UUID()
+        recallRequest = request
         recalling = true
+        recallError = nil
         defer { if recallRequest == request { recalling = false } }
         do {
+            var next = mirror
+            next.chatDraft = DeskChatDraft(id: id, query: text)
+            try persist(next, for: account)
             await sync()
-            guard recallRequest == request, session == account else { return }
-            if !mirror.pending.isEmpty { throw AccountError.message(message ?? "Your edits are waiting to sync. Try Recall again once they reach the server.") }
-            let answer = try await api.recall(text, account: account)
-            guard recallRequest == request else { return }
-            recalled = answer
-        } catch { if recallRequest == request { recallError = error.localizedDescription } }
+            guard session == account, recallRequest == request else { return false }
+            if !mirror.pending.isEmpty { throw AccountError.message(message ?? "Your edits are waiting to sync.") }
+            let knownDue = Set(conversation.items.compactMap { $0.due_at == nil ? nil : $0.id })
+            let priorChatLoaded = lastConversationFetch != .distantPast
+            let answer = try await api.chat(text, id: id, account: account)
+            guard session == account, recallRequest == request else { return false }
+            if !conversation.turns.contains(where: { $0.id == id }) {
+                conversation.turns.append(ChatTurn(id: id, question: text, answer: answer.answer, sources: answer.sources,
+                                                   created_at: Int64(Date.now.timeIntervalSince1970 * 1000), item_changes: answer.item_changes))
+            }
+            await loadConversation()
+            guard session == account else { return false }
+            if priorChatLoaded && !remindersEnabled && conversation.items.contains(where: {
+                !$0.done && $0.due_at != nil && !knownDue.contains($0.id)
+            }) {
+                let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+                if session == account && status == .notDetermined { await enableReminders() }
+            }
+            return true
+        } catch {
+            if session == account, recallRequest == request { recallError = error.localizedDescription }
+            return false
+        }
     }
 }

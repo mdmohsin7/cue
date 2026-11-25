@@ -34,6 +34,30 @@ struct RecallAnswer: Codable {
     let answer: String
     let sources: [RecallSource]
     let mode: String
+    var item_changes: [ChecklistItem]?
+}
+
+struct ChatTurn: Decodable, Identifiable {
+    let id: String
+    let question: String
+    let answer: String
+    let sources: [RecallSource]
+    let created_at: Int64
+    var item_changes: [ChecklistItem]?
+}
+
+struct ChecklistItem: Codable, Identifiable, Equatable {
+    let id: String
+    let list: String
+    let title: String
+    let due_at: Int64?
+    let done: Bool
+    var removed: Bool?
+}
+
+struct DeskConversation: Decodable {
+    var turns: [ChatTurn] = []
+    var items: [ChecklistItem] = []
 }
 
 struct SyncPage: Decodable {
@@ -106,6 +130,11 @@ final class DeskAccountAPI: NSObject, URLSessionTaskDelegate {
         return (data,response)
     }
 
+    func apple(server: URL, proof: Data) async throws -> AccountSession {
+        let (data, response) = try await post("api/auth/sign-in/social", base: server, token: nil, body: proof)
+        return try readLogin(data, response: response, server: server)
+    }
+
     func exchange(server: URL, proof: Data) async throws -> AccountSession {
         let (data, response) = try await post("v1/login/exchange", base: server, token: nil, body: proof)
         return try readLogin(data, response: response, server: server)
@@ -128,10 +157,49 @@ final class DeskAccountAPI: NSObject, URLSessionTaskDelegate {
         return try JSONDecoder().decode(SyncPage.self, from: data)
     }
 
+    func vocabulary(_ account: AccountSession, rules: [Spelling]) async throws -> [Spelling] {
+        let (data, _) = try await post("v1/vocabulary", base: account.server, token: account.token,
+                                      body: JSONEncoder().encode(VocabularyPage(rules: rules)))
+        return try JSONDecoder().decode(VocabularyPage.self, from: data).rules
+    }
+
     func recall(_ query: String, account: AccountSession) async throws -> RecallAnswer {
         let (data, _) = try await post("v1/recall", base: account.server, token: account.token,
                                        body: JSONEncoder().encode(["query":query]))
         return try JSONDecoder().decode(RecallAnswer.self, from: data)
+    }
+
+    func chat(_ query: String, id: String, account: AccountSession) async throws -> RecallAnswer {
+        let body = ["query": query, "id": id, "timezone": TimeZone.current.identifier]
+        let (data, _) = try await post("v1/chat", base: account.server, token: account.token, body: JSONEncoder().encode(body))
+        return try JSONDecoder().decode(RecallAnswer.self, from: data)
+    }
+
+    func conversation(_ account: AccountSession) async throws -> DeskConversation {
+        let (data, _) = try await post("v1/chat/state", base: account.server, token: account.token, body: Data("{}".utf8))
+        return try JSONDecoder().decode(DeskConversation.self, from: data)
+    }
+
+    func createItem(id: UUID, title: String, list: String, due: Date?, account: AccountSession) async throws -> ChecklistItem {
+        let dueValue: Any = due.map { NSNumber(value: Int64($0.timeIntervalSince1970 * 1000)) } as Any? ?? NSNull()
+        let body: [String: Any] = ["id": id.uuidString, "title": title, "list": list, "due_at": dueValue]
+        let (data, _) = try await post("v1/items/create", base: account.server, token: account.token,
+                                       body: JSONSerialization.data(withJSONObject: body))
+        struct Response: Decodable { let item: ChecklistItem }
+        return try JSONDecoder().decode(Response.self, from: data).item
+    }
+
+    func complete(_ item: ChecklistItem, account: AccountSession) async throws {
+        struct Change: Encodable { let id: String; let done: Bool }
+        _ = try await post("v1/chat/item", base: account.server, token: account.token,
+                           body: JSONEncoder().encode(Change(id: item.id, done: !item.done)))
+    }
+
+    func summarize(_ text: String, account: AccountSession) async throws -> String {
+        struct Summary: Decodable { let summary: String }
+        let (data, _) = try await post("v1/summary", base: account.server, token: account.token,
+                                       body: JSONEncoder().encode(["text": text]))
+        return try JSONDecoder().decode(Summary.self, from: data).summary
     }
 
     func signOut(_ account: AccountSession) async throws {

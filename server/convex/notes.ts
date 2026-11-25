@@ -3,7 +3,7 @@ import { internalMutation, internalQuery } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { paginationOptsValidator } from "convex/server";
 import type { Doc } from "./_generated/dataModel";
-import { embeddingPartition, noteValidator } from "./schema";
+import { embeddingPartition, noteValidator, spellingValidator } from "./schema";
 
 type Note = Infer<typeof noteValidator>;
 function wire(n: Note): Note {
@@ -27,14 +27,17 @@ export const sync = internalMutation({
     owner: v.string(),
     cursor: v.number(),
     changes: v.array(noteValidator),
+    captures: v.optional(v.array(v.object({ id: v.string(), zone: v.string() }))),
   },
-  handler: async (ctx, { owner, cursor, changes }) => {
+  handler: async (ctx, { owner, cursor, changes, captures }) => {
     const book = await ctx.db
       .query("notebooks")
       .withIndex("by_owner", (q) => q.eq("owner", owner))
       .unique();
     let revision = book?.revision ?? 0;
     if (cursor > revision) return { invalidCursor: true as const };
+    const zones = new Map(captures?.map(c => [c.id, c.zone]));
+    const captureIds = [];
     const winners = new Map<string, Note>();
     // Read conflicts before writing. Receipts can be larger than the submitted
     // changes, for example when an offline client sends many stale tombstones.
@@ -59,15 +62,29 @@ export const sync = internalMutation({
     }
     for (const n of incoming.values()) {
       const stored = storedNotes.get(n.id);
-      if (stored && !newer(n, stored)) {
-        winners.set(n.id, wire(stored));
+      const changed = !stored || newer(n, stored);
+      const current = changed ? n : stored;
+      const zone = zones.get(n.id);
+      const eligible = !!zone && !current.deleted && !!n.text.trim() && current.text === n.text && current.created_at === n.created_at;
+      const startCapture = eligible && !stored?.captureState;
+      // Text edits and deletions invalidate outstanding inference. An edit never rearms a capture.
+      const invalidated = stored?.captureState === "pending" && (n.deleted || n.text !== stored.text) && changed;
+      const captureState = startCapture ? "pending" as const : invalidated ? "done" as const : stored?.captureState;
+      const metadata = captureState ? { captureState, captureZone: stored?.captureZone ?? zone! } : {};
+      const docId = stored?._id ?? await ctx.db.insert("notes", { ...n, owner, revision: revision + 1, ...metadata });
+      if (startCapture) {
+        if (stored) await ctx.db.patch(docId, metadata);
+        // Sync handles the common case immediately. This durable job also runs if the phone disconnects.
+        await ctx.scheduler.runAfter(45000, internal.chat.processCapture, { id: docId, attempt: 1 });
+      }
+      if (eligible) captureIds.push(docId);
+      if (!changed) {
+        winners.set(n.id, wire(current));
         continue;
       }
       revision++;
-      const row = { ...n, revision, owner };
-      const docId = stored?._id ?? (await ctx.db.insert("notes", row));
       if (stored) {
-        await ctx.db.replace(stored._id, row);
+        await ctx.db.replace(stored._id, { ...n, revision, owner, ...metadata });
         const emb = await ctx.db
           .query("embeddings")
           .withIndex("by_note", (q) => q.eq("note", docId))
@@ -104,6 +121,7 @@ export const sync = internalMutation({
     for (const row of page) winners.set(row.id, wire(row));
     return {
       cursor: page.at(-1)?.revision ?? cursor,
+      captureIds,
       changes: [...winners.values()],
       has_more: rows.length > page.length,
     };
@@ -133,6 +151,11 @@ export const lexical = internalQuery({
       .slice(0, 8)
       .map((hit) => wire(hit.row));
   },
+});
+export const recording = internalQuery({
+  args: { owner: v.string(), id: v.string() },
+  handler: (ctx, { owner, id }) => ctx.db.query("notes")
+    .withIndex("by_owner_id", q => q.eq("owner", owner).eq("id", id)).unique(),
 });
 export const readNote = internalQuery({
   args: { id: v.id("notes") },
@@ -236,5 +259,28 @@ export const reindex = internalMutation({
         paginationOpts: { cursor: batch.continueCursor, numItems: 20 },
       });
     }
+  },
+});
+
+export const vocabulary = internalMutation({
+  args: { owner: v.string(), rules: v.array(spellingValidator) },
+  handler: async (ctx, { owner, rules }) => {
+    const saved = await ctx.db.query("vocabularies").withIndex("by_owner", q => q.eq("owner", owner)).unique();
+    const merged = new Map(saved?.rules.map(rule => [rule.heard, rule]));
+    let changed = false;
+    for (const rule of rules) {
+      const old = merged.get(rule.heard);
+      if (!old || old.updated < rule.updated || (old.updated === rule.updated && old.spelling < rule.spelling)) {
+        merged.set(rule.heard, rule);
+        changed = true;
+      }
+    }
+    if (merged.size > 1024) return null;
+    const result = Array.from(merged.values());
+    if (changed) {
+      if (saved) await ctx.db.patch(saved._id, { rules: result });
+      else await ctx.db.insert("vocabularies", { owner, rules: result });
+    }
+    return result;
   },
 });

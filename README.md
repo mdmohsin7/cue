@@ -8,12 +8,12 @@ This repository contains all three Jotring apps. Pair the ring with **one phone*
 
 1. Build Jotring for your iPhone or Android phone using the instructions below. If your ring is paired to another phone, sync any recordings you want to keep before pairing again.
 2. On the home screen, tap **Index 01 → Scan for ring**, wake the ring with its button, and select it.
-3. In **Settings → Transcription**, under **On this iPhone**, choose **Apple Speech** on a supported iPhone and allow Speech Recognition, or choose **Cactus Whistle**. On Android, choose **Cactus Whistle** under **On this phone**. The bundled Cactus Whistle model transcribes English on the phone without an API key or model download. You can also select Deepgram or AssemblyAI and supply your own key. The selected cloud provider receives the recording for transcription.
+3. In **Settings → Transcription**, under **On this iPhone**, choose **Apple Speech** on a supported iPhone and allow Speech Recognition, or choose **Cactus Whistle**. On Android, choose **Cactus Whistle** under **On this phone**. The bundled Cactus Whistle model transcribes English on the phone without an API key or model download. For server transcription, sign in and select **Jotring Cloud**. The same option uses your own backend when you sign in to a self-hosted server.
 4. Hold the ring button, say a sentence, and release. Open the new Notebook entry to read the text or play the audio.
 
 On either phone, tap **Try dictation** after your first transcribed note, or open **Settings → Universal dictation** later. Choose the phone option to try the Jotring keyboard in a real text field, or **On my Mac** to set up the Mac app and dictate into an editor.
 
-For **Mac dictation**, run Jotring on the Mac and click **+** beside Phones. On the phone, open **Settings → Mac connection → Scan Mac code** and scan the QR code while both devices are on the same local network. On iPhone, **Check connection** shows when the Mac answers. The Mac’s **Nearby notes** view keeps a read-only copy of your iPhone notebook, including changes made while offline. Open Jotring on the iPhone to catch up. Audio stays on the phone.
+For **Mac dictation**, run Jotring on the Mac and click **+** beside Phones. On the phone, open **Settings → Mac connection → Scan Mac code** and scan the QR code while both devices are on the same local network. On iPhone, **Check connection** shows when the Mac answers. When signed out, **Notes** on the Mac can display entries from a paired iPhone over your local network. Open Jotring on the iPhone to catch up. The Mac receives dictation as text.
 
 To insert dictation into another app, enable **Auto-insert text** on the Mac, grant Accessibility access, then click into a text field and dictate.
 
@@ -21,11 +21,26 @@ For **webhooks**, add an HTTPS endpoint in **Settings → Webhook**. Click once,
 
 The ring-to-Mac flow has been tested with an iPhone XR and a Nothing Phone (2). Both phones also transcribed saved ring recordings with Whistle.
 
-## Sync and Recall
+## Account sync and personal vocabulary
 
-Use Google on iPhone, Android, or Mac, or Sign in with Apple on a configured iPhone. During setup you can choose **Continue without an account** to use the local notebook and dictation. You can sign in later from **Settings → Jotring account** on iPhone, **Settings → Account and sync** on Android, or **Account notes** on Mac. On your phone, enable notebook sync and choose whether to include existing notes. Sign in with the same account on your other devices. For your own [Jotring backend](server/README.md), choose **Use a self-hosted server** on each device before signing in. You can create, edit and delete notes on the Mac. Sync sends note text and timestamps. Ring audio stays on the phone.
+Use Google on iPhone, Android, or Mac, or Sign in with Apple on a configured iPhone or Mac. During setup you can choose **Continue without an account** to use the local notebook and dictation. You can sign in later from **Settings → Account** on iPhone or Android, or **Sign in** on Mac. Signing in brings existing phone notes into your notebook and keeps new notes, edits and deletions in sync automatically. Sign in with the same account on your other devices. For your own [Jotring backend](server/README.md), choose **Use a self-hosted server** on each device before signing in. You can create, edit and delete notes on the Mac. Notebook sync sends text and timestamps. Selecting Jotring Cloud also uploads recordings to your signed-in server for transcription.
 
-Open **Recall** and ask about a saved detail, such as “Where is the workshop?” Open the source note to check the answer. The hosted development backend can match English paraphrases and return the relevant passage from a note. A server operator can configure embeddings for semantic search and a chat model for answers based on the retrieved notes, including self-hosted models. On your phone’s ring page, you can assign Recall to **Click, then hold**. With a paired Mac editor in focus, its floating preview shows the answer and sources. Click the ring once within 30 seconds to insert into the same focused field, or use the preview’s Copy and Insert buttons.
+When you correct a word or short phrase in a note, select **Remember** before saving. Future ring dictation uses your spelling across transcription providers, including dictation sent to the Mac. When signed in, saved spellings follow the same account. On either phone, open **Settings → Transcription → Personal vocabulary** to forget a replacement.
+
+## Chat, lists, and reminders
+
+Open **Chat** on a signed-in device. The ring and the app share one conversation for your account. Ask about a saved detail, open its source, then ask a follow-up in the same chat. On the phone’s ring page, assign the **Click, then hold** gesture to the chat/Recall action. A normal dictation into a text field still types your words.
+
+- Under **Settings → Transcription**, choose **Jotring Cloud** to send ring audio to the signed-in server. One upload transcribes the recording, applies your vocabulary, and checks a notebook capture for reminders and list items. A sentence such as “The samples look good. Remind me to email Eric at five thirty” saves the whole note. The model uses the activity and your local time to infer AM or PM. Its confirmation includes the scheduled time. Dictation into an active editor stays literal.
+- Choosing an on-device provider keeps speech recognition on the phone. **Find reminders on my server** optionally analyzes the synced transcript. When it is off, notebook captures use local transcription only.
+- Open **Lists** or **Reminders** from the phone’s home screen or the Mac sidebar. Use **Add** to create an item directly. In Lists, choose a list and check off items as you go. In Reminders, choose a date and time and allow notifications on the device where you want the alert.
+- You can also say “Add coffee and rice to my shopping list” or “Remind me tomorrow at 9 AM to send the invoice.” Chat uses the requesting device’s time zone and links its confirmation to the saved item.
+- Open a note and choose **Summarize** to read a shorter version. Its original text and recording stay in the notebook.
+- For ring replies, open **Settings → Spoken replies** on your phone. On iPhone, confirm your Bluetooth earbuds there. When a paired Mac editor has focus, its preview lets you copy or insert a reply. Click the ring once within 30 seconds to insert into the same field.
+
+Reminders are scheduled by each device after it receives the list. A reminder already scheduled locally can fire offline. A device that has been offline must reconnect and sync to receive new reminders or cancellations from another device.
+
+Hosted Chat sends the question, relevant notebook excerpts, recent conversation context, and relevant list information to the configured model. Summarizing sends the selected note text. Ring audio is handled by the transcription provider you choose. Self-hosted deployments can choose their own [chat and embedding models](server/README.md).
 
 ## Build from source
 
@@ -79,7 +94,7 @@ The default Mac bundle ID is `app.jotring.mac`. An existing development install 
 | --- | --- |
 | iPhone app | [SwiftUI notebook, settings, and phone-to-Mac delivery](iosApp/iosApp), [Kotlin ring-service bridge](composeApp/src/iosMain/kotlin/coredevices/coreapp/MainViewController.kt) |
 | Android app | [App and manifest](androidApp), [Notebook, keyboard, and Mac connection](experimental/src/androidMain/kotlin/coredevices/jotring) |
-| Mac app | [Notebook, Recall, pairing, and text insertion](apple/Mac) |
+| Mac app | [Notebook, Chat, lists, pairing, and text insertion](apple/Mac) |
 | Backend | [Convex functions, Better Auth, self-host setup and Recall models](server/README.md) |
 | Apple keyboard and pairing protocol | [Keyboard extension](apple/Keyboard), [shared code](apple/Shared) |
 | Ring and webhooks | [Index device support](libindex), [webhook delivery](experimental/src/commonMain/kotlin/coredevices/jotring) |

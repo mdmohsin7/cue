@@ -4,16 +4,21 @@ struct NotebookView<Settings: View, Ring: View>: View {
     @ObservedObject var notebook: Notebook
     let ringName: String
     let paired: Bool
-    let needsSpeechKey: Bool
+    let needsTranscriptionSetup: Bool
     @ViewBuilder let settings: () -> Settings
     @ViewBuilder let ring: () -> Ring
 
     @Environment(\.indexCaptureActivity) private var captureActivity
     @ObservedObject private var account = JotringAccount.shared
     @State private var sheet: Sheet?
+    @State private var section = NotebookSection.notes
+    @State private var target: CollectionDestination?
+    @State private var addingItem = false
     @State private var search = ""
+    @State private var searching = false
     @AppStorage("jotring.setup.nextSteps") private var showNextSteps = false
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     private let canvas = IndexStyle.paper
     private let card = IndexStyle.surface
     @FocusState private var searchFocused: Bool
@@ -33,100 +38,95 @@ struct NotebookView<Settings: View, Ring: View>: View {
 
     var body: some View {
         let sections = groups
-        let count = sections.reduce(0) { $0 + $1.entries.count }
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Button { sheet = .ring } label: {
-                    HStack(spacing: 7) {
-                        Circle().fill(paired ? Color.green : .secondary).frame(width: 6, height: 6)
-                        Text(paired ? "Index 01" : "Pair Index 01").font(.subheadline.weight(.medium))
-                    }
-                    .padding(.horizontal, 14).padding(.vertical, 9)
-                    .background(card, in: Capsule()).frame(minHeight: 44)
-                }
-                .accessibilityLabel(paired ? (ringName.isEmpty ? "Index 01" : ringName) + ", paired" : "Pair Index 01")
-                .accessibilityHint("Opens ring details")
-                Spacer(minLength: 0)
-                if account.session?.syncing == true {
-                    Button { sheet = .recall } label: {
-                        Image(systemName: "text.magnifyingglass").frame(width: 44, height: 44)
-                    }.accessibilityLabel("Ask Jotring")
-                }
-                Button { sheet = .settings } label: {
-                    Image(systemName: "gearshape")
-                        .font(.title3.weight(.regular))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }.accessibilityLabel("Settings")
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 8)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    if !query.isEmpty {
-                        Text("\(count) \(count == 1 ? "match" : "matches")")
-                            .font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 8)
-                    }
-                    if needsSpeechKey && query.isEmpty {
-                        Button { sheet = .transcription } label: { Label("Set up transcription", systemImage: "waveform") }
-                            .foregroundStyle(IndexStyle.accent).padding(.vertical, 12)
-                    }
-                    if let issue = notebook.issue {
-                        Text(issue).padding(.top, 10)
-                        Button("Dismiss") { notebook.issue = nil }.foregroundStyle(IndexStyle.accent)
-                    }
-                    if sections.isEmpty { emptyState }
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(sections) { group in
-                            Text(group.title).font(.title.weight(.semibold))
-                                .padding(.top, group.id == sections.first?.id ? 0 : 18).padding(.bottom, 14).accessibilityAddTraits(.isHeader)
-                            ForEach(group.entries) { item in entryRow(item) }
+        ZStack {
+          VStack(spacing: 0) {
+            if section != .lists { ringControls }
+            if section == .notes {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Button { searching = true } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "magnifyingglass")
+                                Text("Search notes")
+                                Spacer()
+                            }
+                            .foregroundStyle(.secondary)
+                            .modifier(SearchSurface())
+                        }
+                        Text(sections.first?.title ?? "Notes")
+                            .font(.largeTitle.weight(.bold)).tracking(-1)
+                            .accessibilityAddTraits(.isHeader)
+                            .padding(.top, 22).padding(.bottom, 18)
+                        if needsTranscriptionSetup {
+                            Button { sheet = .transcription } label: { Label("Set up transcription", systemImage: "waveform") }
+                                .foregroundStyle(IndexStyle.accent).padding(.vertical, 12)
+                        }
+                        if let issue = notebook.issue {
+                            Text(issue).padding(.top, 10)
+                            Button("Dismiss") { notebook.issue = nil }.foregroundStyle(IndexStyle.accent)
+                        }
+                        if sections.isEmpty { emptyState(noMatches: false) }
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ForEach(sections) { group in
+                                if group.id != sections.first?.id {
+                                    Text(group.title).font(.title3.weight(.semibold))
+                                        .padding(.top, 18).padding(.bottom, 12).accessibilityAddTraits(.isHeader)
+                                }
+                                ForEach(group.entries) { item in entryRow(item) }
+                            }
+                        }
+                        if showNextSteps {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Button("Dictate in other apps") { sheet = .keyboard }
+                                    Button("Connect a Mac") { sheet = .mac }
+                                }.font(.subheadline).buttonStyle(.borderless)
+                                Spacer()
+                                Button { showNextSteps = false } label: {
+                                    Image(systemName: "xmark").frame(width: 44, height: 44)
+                                }.accessibilityLabel("Dismiss setup suggestions")
+                            }.padding(.top, 12)
                         }
                     }
-                    if showNextSteps && query.isEmpty {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Button("Dictate in other apps") { sheet = .keyboard }
-                                Button("Connect a Mac") { sheet = .mac }
-                            }.font(.subheadline).buttonStyle(.borderless)
-                            Spacer()
-                            Button { showNextSteps = false } label: {
-                                Image(systemName: "xmark").frame(width: 44, height: 44)
-                            }.accessibilityLabel("Dismiss setup suggestions")
-                        }.padding(.top, 12)
-                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 22)
+                    .padding(.bottom, 20)
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 22)
-                .padding(.bottom, 20)
+            } else {
+                NotebookCollections(section: section, destination: target, adding: $addingItem) { ringControls }
+                    .id(section.rawValue + (account.session?.generation ?? "guest"))
             }
+          }
+          .opacity(searching ? 0 : 1)
+          .allowsHitTesting(!searching)
+          .accessibilityHidden(searching)
+          if searching { searchPage }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
                 if captureActivity != .idle {
                     CaptureIndicator(activity: captureActivity)
                 }
-                HStack(spacing: 10) {
-                    searchBar
-                    if !searchFocused && search.isEmpty {
-                        Button { sheet = .editor(Capture(), true) } label: {
-                            Image(systemName: "plus").font(.title3.weight(.medium))
-                                .frame(width: 48, height: 48)
-                                .foregroundStyle(card).background(IndexStyle.ink, in: Circle())
-                        }.accessibilityLabel("New note")
-                    }
-                }
+                if !searching { libraryBar }
             }
-            .padding(.horizontal, 20).padding(.vertical, 7)
-            .background(canvas)
+            .padding(.horizontal, 20).padding(.vertical, searching && captureActivity == .idle ? 0 : 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .foregroundStyle(.primary).buttonStyle(.plain)
         .background(canvas.ignoresSafeArea()).tint(IndexStyle.accent)
         .sheet(item: $sheet) { destination in
             Group {
                 switch destination {
-                case .recall: setupSheet("Ask Jotring") { RecallView() }
+                case .recall:
+                    NavigationView {
+                        JotringChatView().navigationTitle("Chat").navigationBarTitleDisplayMode(.inline)
+                            .toolbar {
+                                ToolbarItem(placement: .cancellationAction) {
+                                    Button { sheet = nil } label: { Image(systemName: "xmark").font(.subheadline.weight(.medium)).frame(minWidth: 32, minHeight: 36) }
+                                        .accessibilityLabel("Close chat")
+                                }
+                            }
+                    }.navigationViewStyle(.stack).tint(IndexStyle.ink)
                 case .keyboard: setupSheet("iPhone keyboard") { KeyboardSettings() }
                 case .mac: setupSheet("Mac connection") { Form { PairMacSection() }.indexFormSurface() }
                 case .ring: ring()
@@ -143,6 +143,17 @@ struct NotebookView<Settings: View, Ring: View>: View {
                 }
             }.tint(IndexStyle.accent)
         }
+        .onChange(of: section) { tab in
+            if target?.section != tab { target = nil }
+            closeSearch()
+        }
+        .onReceive(account.$collectionDestination.compactMap { $0 }) { route in
+            sheet = nil
+            section = route.section
+            target = route
+            DispatchQueue.main.async { account.consumeCollection(route.id) }
+        }
+        .onChange(of: account.session?.generation) { _ in target = nil }
         .onReceive(account.$ringPresentation.compactMap { $0 }) { id in
             sheet = .recall
             DispatchQueue.main.async { account.didPresentRingResult(id) }
@@ -157,38 +168,135 @@ struct NotebookView<Settings: View, Ring: View>: View {
         search.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private var searchBar: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 0) {
-                Button { searchFocused = true } label: {
-                    Image(systemName: "magnifyingglass").foregroundStyle(IndexStyle.muted)
-                        .frame(width: 42, height: 44)
-                }.accessibilityHidden(true)
-                TextField("Search notes", text: $search)
-                    .focused($searchFocused)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.search)
-                    .onSubmit { searchFocused = false }
-                    .frame(minHeight: 44)
-                if !search.isEmpty {
-                    Button {
-                        search = ""
-                        searchFocused = true
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(IndexStyle.muted).frame(width: 44, height: 44)
-                    }.accessibilityLabel("Clear search")
+    private var ringControls: some View {
+        HStack(spacing: 8) {
+            Button { sheet = .ring } label: {
+                HStack(spacing: 7) {
+                    Circle().fill(paired ? Color.green : .secondary).frame(width: 6, height: 6)
+                    Text(paired ? "Index 01" : "Pair Index 01").font(.subheadline.weight(.medium))
                 }
+                .padding(.horizontal, 14).padding(.vertical, 9)
+                .background(card, in: Capsule()).frame(minHeight: 44)
             }
-            .frame(minHeight: 48)
-            .background(card, in: Capsule())
-            if searchFocused || !search.isEmpty {
-                Button("Cancel") {
-                    searchFocused = false
-                    search = ""
-                }.foregroundStyle(IndexStyle.accent).frame(minHeight: 44)
+            .accessibilityLabel(paired ? (ringName.isEmpty ? "Index 01" : ringName) + ", paired" : "Pair Index 01")
+            .accessibilityHint("Opens ring details")
+            Spacer(minLength: 0)
+            Button { sheet = .recall } label: {
+                Label("Chat", systemImage: "bubble.left.and.bubble.right")
+                    .font(.subheadline.weight(.medium)).frame(minHeight: 44)
+            }.accessibilityHint("Open your conversation")
+            Button { sheet = .settings } label: {
+                Image(systemName: "gearshape")
+                    .font(.title3.weight(.regular))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }.accessibilityLabel("Settings")
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
+    }
+
+    private struct SearchSurface: ViewModifier {
+        func body(content: Content) -> some View {
+            content.font(.body)
+                .padding(.horizontal, 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(minHeight: 50)
+                .background(Color(uiColor: .tertiarySystemFill),
+                            in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                .contentShape(Rectangle())
+        }
+    }
+
+    private var searchPage: some View {
+        let matches = query.isEmpty ? notebook.entries : notebook.entries.filter {
+            displayText($0).localizedStandardContains(query)
+        }
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                    TextField("Search notes", text: $search)
+                        .focused($searchFocused)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .submitLabel(.search)
+                    if !search.isEmpty {
+                        Button {
+                            search = ""
+                            searchFocused = true
+                        } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                                .frame(width: 44, height: 44)
+                        }.accessibilityLabel("Clear search")
+                        .padding(.trailing, -10)
+                    }
+                }.modifier(SearchSurface())
+                Button("Cancel", action: closeSearch).frame(minHeight: 44)
             }
+            .padding(.horizontal, 16).padding(.vertical, 8)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if !matches.isEmpty {
+                        Text(query.isEmpty ? "Recent notes" : "\(matches.count) \(matches.count == 1 ? "match" : "matches")")
+                            .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                            .padding(.vertical, 14)
+                        ForEach(matches) { item in entryRow(item, inSearch: true) }
+                    } else { emptyState(noMatches: !query.isEmpty) }
+                }.padding(.horizontal, 20)
+            }
+            .id(query)
+        }
+        .background(canvas)
+        .onAppear { searchFocused = true }
+    }
+
+    private func closeSearch() {
+        searchFocused = false
+        searching = false
+        search = ""
+    }
+
+    private var libraryBar: some View {
+        let shape = RoundedRectangle(cornerRadius: 25, style: .continuous)
+        return HStack(alignment: .center, spacing: 12) {
+            HStack(spacing: 0) {
+                ForEach(NotebookSection.allCases) { destination in
+                    let selected = section == destination
+                    Button {
+                        section = destination
+                    } label: {
+                        VStack(spacing: 4) {
+                            Image(systemName: symbol(for: destination, selected: selected))
+                                .font(.system(size: 18, weight: selected ? .semibold : .regular))
+                            Text(destination.rawValue).font(.caption2.weight(selected ? .bold : .medium))
+                        }.foregroundStyle(selected ? IndexStyle.ink : IndexStyle.muted)
+                            .frame(maxWidth: .infinity, minHeight: 52).contentShape(Rectangle())
+                    }.accessibilityLabel(destination.rawValue)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }.padding(.horizontal, 8).padding(.vertical, 3)
+                .background(reduceTransparency ? AnyShapeStyle(card) : AnyShapeStyle(.thinMaterial), in: shape)
+                .overlay { shape.strokeBorder(.primary.opacity(0.12), lineWidth: 0.5).allowsHitTesting(false) }
+                .shadow(color: .black.opacity(0.08), radius: 9, y: 3)
+            if section == .notes || (account.session != nil && !account.needsSignIn) {
+                Button {
+                    if section == .notes { sheet = .editor(Capture(), true) }
+                    else { addingItem = true }
+                } label: {
+                    Image(systemName: "plus").font(.title2.weight(.medium))
+                        .foregroundStyle(card).frame(width: 54, height: 54)
+                        .background(IndexStyle.ink, in: Circle())
+                }.accessibilityLabel(section == .notes ? "New note" : section == .lists ? "Add item" : "New reminder")
+            }
+        }
+    }
+
+    private func symbol(for destination: NotebookSection, selected: Bool) -> String {
+        switch destination {
+        case .notes: return selected ? "book.closed.fill" : "book.closed"
+        case .lists: return "checklist"
+        case .reminders: return selected ? "bell.fill" : "bell"
         }
     }
 
@@ -200,13 +308,8 @@ struct NotebookView<Settings: View, Ring: View>: View {
     }
 
     private var groups: [SectionGroup] {
-        let term = query
-        let filtered = term.isEmpty ? notebook.entries : notebook.entries.filter {
-            let title = $0.text.isEmpty && $0.fromRing ? "Ring recording" : $0.text
-            return title.localizedStandardContains(term)
-        }
         let calendar = Calendar.current
-        let days = Dictionary(grouping: filtered) { calendar.startOfDay(for: $0.created) }
+        let days = Dictionary(grouping: notebook.entries) { calendar.startOfDay(for: $0.created) }
         return days.keys.sorted(by: >).map { day in
             let title: String
             if calendar.isDateInToday(day) { title = "Today" }
@@ -217,47 +320,51 @@ struct NotebookView<Settings: View, Ring: View>: View {
         }
     }
 
-    private func entryRow(_ item: Capture) -> some View {
-        let time = item.created.formatted(date: .omitted, time: .shortened)
-        let text = item.text.isEmpty && item.fromRing ? "Ring recording" : item.text
+    private func displayText(_ item: Capture) -> String {
+        item.text.isEmpty && item.fromRing ? "Ring recording" : item.text
+    }
+
+    private func preview(_ text: String, matching term: String) -> Text {
+        guard !term.isEmpty, let match = text.localizedStandardRange(of: term) else { return Text(text) }
+        let before = text[..<match.lowerBound]
+        let lineStart = before.lastIndex(where: \.isNewline).map { text.index(after: $0) } ?? text.startIndex
+        let start = text.index(match.lowerBound, offsetBy: -32, limitedBy: lineStart) ?? lineStart
+        let prefix = (start > lineStart ? "…" : "") + text[start..<match.lowerBound]
+        let rest = text[match.upperBound...].prefix { !$0.isNewline }
+        var excerpt = AttributedString(prefix)
+        var hit = AttributedString(String(text[match]))
+        hit.inlinePresentationIntent = .stronglyEmphasized
+        excerpt += hit
+        excerpt += AttributedString(String(rest))
+        return Text(excerpt)
+    }
+
+    private func entryRow(_ item: Capture, inSearch: Bool = false) -> some View {
+        let time = item.created.formatted(date: inSearch ? .abbreviated : .omitted, time: .shortened)
+        let text = displayText(item)
         return Button { sheet = .editor(item, false) } label: {
-            let words = Text(text).font(.body).multilineTextAlignment(.leading)
-            let stamp = Text(time).font(.caption).foregroundStyle(.secondary)
-            let stacked = VStack(alignment: .leading, spacing: 9) {
-                words.lineSpacing(3).lineLimit(typeSize.isAccessibilitySize ? nil : 4)
-                stamp
+            VStack(alignment: .leading, spacing: 8) {
+                Text(time).font(.caption.weight(.medium)).foregroundStyle(IndexStyle.muted)
+                preview(text, matching: inSearch ? query : "").font(.body).lineSpacing(3).multilineTextAlignment(.leading)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 4)
             }
-            Group {
-                if #available(iOS 16, *), !typeSize.isAccessibilitySize, !text.contains("\n") {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .firstTextBaseline, spacing: 14) {
-                            words.fixedSize(horizontal: true, vertical: false)
-                            Spacer(minLength: 0)
-                            stamp.fixedSize()
-                        }
-                        stacked
-                    }
-                } else {
-                    stacked
-                }
-            }
-            .padding(.horizontal, 18).padding(.vertical, 14)
+            .padding(.horizontal, 18).padding(.vertical, 15)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(minHeight: 58)
-            .background(card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .background(card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .shadow(color: .black.opacity(0.035), radius: 6, y: 3)
             .contentShape(Rectangle())
         }
         .accessibilityLabel(text + ", " + time)
         .padding(.bottom, 10)
     }
 
-    private var emptyState: some View {
+    private func emptyState(noMatches: Bool) -> some View {
         VStack(spacing: 9) {
-            Image(systemName: query.isEmpty ? "note.text" : "magnifyingglass")
+            Image(systemName: noMatches ? "magnifyingglass" : "note.text")
                 .font(.title).foregroundStyle(.secondary)
-            Text(!query.isEmpty ? "No matching notes" : "Your first note")
+            Text(noMatches ? "No matching notes" : "Your first note")
                 .font(.headline)
-            Text(!query.isEmpty ? "Try a different word." : "Hold your ring to capture a thought, or tap + to write.")
+            Text(noMatches ? "Try a different word." : "Hold your ring to capture a thought.")
                 .font(.subheadline).foregroundStyle(.secondary)
         }.frame(maxWidth: .infinity).multilineTextAlignment(.center).padding(.vertical, 42)
     }

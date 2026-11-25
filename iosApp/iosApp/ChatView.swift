@@ -1,0 +1,297 @@
+import SwiftUI
+
+private enum ChatStyle {
+    static let canvas = IndexStyle.adaptive(0xFBFAF7, 0x191A18)
+    static let bubble = IndexStyle.adaptive(0xEEECE5, 0x30312D)
+    static let hairline = IndexStyle.adaptive(0xDEDCD5, 0x41413D)
+    static let secondary = IndexStyle.adaptive(0x6D6F67, 0xB2B3A9)
+}
+
+private struct PaperFold: View {
+    var size: CGFloat
+    var body: some View {
+        Canvas { context, area in
+            let w = area.width, h = area.height
+            var page = Path()
+            page.move(to: CGPoint(x: 0.15*w, y: 0.13*h)); page.addLine(to: CGPoint(x: 0.84*w, y: 0.06*h))
+            page.addLine(to: CGPoint(x: 0.88*w, y: 0.63*h)); page.addLine(to: CGPoint(x: 0.59*w, y: 0.92*h))
+            page.addLine(to: CGPoint(x: 0.23*w, y: 0.96*h)); page.closeSubpath()
+            context.fill(page, with: .linearGradient(Gradient(colors: [Color(red:0.98,green:0.91,blue:0.72), Color(red:0.88,green:0.77,blue:0.56)]), startPoint:.zero,endPoint:CGPoint(x:w,y:h)))
+            var fold = Path()
+            fold.move(to:CGPoint(x:0.59*w,y:0.92*h)); fold.addLine(to:CGPoint(x:0.63*w,y:0.68*h))
+            fold.addLine(to:CGPoint(x:0.88*w,y:0.63*h)); fold.closeSubpath()
+            context.fill(fold, with:.color(Color(red:0.77,green:0.37,blue:0.14)))
+        }.frame(width:size,height:size).accessibilityHidden(true)
+    }
+}
+
+private struct ChatDay: Identifiable {
+    let id: Date
+    var turns: [ChatTurn]
+    var label: String {
+        if Calendar.current.isDateInToday(id) { return "Today" }
+        if Calendar.current.isDateInYesterday(id) { return "Yesterday" }
+        return id.formatted(date: .abbreviated, time: .omitted)
+    }
+}
+
+private struct ThreadEnd: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
+struct JotringChatView: View {
+    @ObservedObject private var account = JotringAccount.shared
+    var body: some View {
+        if let session = account.session, !account.needsSignIn {
+            Conversation(session: session).id(session.generation)
+        } else {
+            VStack(spacing: 18) {
+                PaperFold(size: 52)
+                Text("Chat with your notebook").font(.title2.weight(.semibold))
+                Text("Ask about something you saved, keep a list, or set a reminder.")
+                    .foregroundStyle(.secondary).multilineTextAlignment(.center)
+                NavigationLink("Sign in") { JotringAccountView() }.buttonStyle(.borderedProminent)
+            }.padding(32).frame(maxWidth: .infinity, maxHeight: .infinity).background(ChatStyle.canvas)
+        }
+    }
+}
+
+private struct Conversation: View {
+    let session: CloudSession
+    @ObservedObject private var account = JotringAccount.shared
+    @State private var draft = ""
+    @State private var sent: String?
+    @State private var sending = false
+    @State private var sendingID: String?
+    @State private var message = ""
+    @State private var nearBottom = true
+    @State private var didPosition = false
+    @State private var expandedSources = Set<String>()
+    @State private var sourceNote: Capture?
+    @State private var sourceExcerpt: RecallSource?
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @FocusState private var typing: Bool
+
+    private var retryKey: String { "jotring.chat.outbox." + session.scope }
+    private var turns: [ChatTurn] { account.chat.turns.sorted { ($0.created_at, $0.id) < ($1.created_at, $1.id) } }
+    var body: some View {
+        VStack(spacing: 0) {
+            thread
+            if let failed = UserDefaults.standard.dictionary(forKey: "jotring.chat.failedRing." + session.scope) as? [String:String],
+               let prompt = failed["query"], let id = failed["id"] {
+                VStack(alignment: .leading) {
+                    Text(account.ringNotice ?? "Ring message pending").font(.footnote)
+                    Text(prompt).lineLimit(2)
+                    HStack {
+                        Button("Retry") { send(prompt: prompt, id: id, ringRetry: true) }.disabled(sending)
+                        Button("Dismiss") { account.clearRingIssue() }
+                    }
+                }.padding(.horizontal)
+            }
+            if !message.isEmpty { Text(message).font(.footnote).foregroundStyle(.red).padding(.horizontal) }
+            composer
+        }
+        .background(ChatStyle.canvas.ignoresSafeArea()).tint(IndexStyle.ink)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                HStack(spacing: 5) { PaperFold(size: 22); Text("Chat").font(.headline) }
+                    .accessibilityElement(children: .ignore).accessibilityLabel("Chat").accessibilityAddTraits(.isHeader)
+            }
+        }
+        .sheet(item: $sourceNote) { note in NotebookEditor(note, notebook: Notebook.shared, isNew: false) }
+        .sheet(item: $sourceExcerpt) { source in
+            NavigationView {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text(Date(timeIntervalSince1970: Double(source.created_at) / 1000).formatted(date: .long, time: .omitted)).font(.footnote).foregroundStyle(.secondary)
+                        Text(source.text).textSelection(.enabled)
+                    }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
+                }.navigationTitle("Source excerpt").navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { sourceExcerpt = nil } } }
+            }.navigationViewStyle(.stack)
+        }
+        .task {
+            if let pending = UserDefaults.standard.dictionary(forKey: retryKey) as? [String:String] { draft = pending["query"] ?? "" }
+            await refresh()
+            if let saved = UserDefaults.standard.dictionary(forKey: retryKey) as? [String:String],
+               account.chat.turns.contains(where: { $0.id == saved["id"] }) {
+                UserDefaults.standard.removeObject(forKey: retryKey)
+                if draft == saved["query"] { draft = "" }
+            }
+        }
+    }
+
+    private var days: [ChatDay] {
+        let grouped = Dictionary(grouping: turns) { Calendar.current.startOfDay(for: Date(timeIntervalSince1970: Double($0.created_at) / 1000)) }
+        return grouped.keys.sorted().map { ChatDay(id: $0, turns: grouped[$0] ?? []) }
+    }
+
+    private var thread: some View {
+        GeometryReader { viewport in
+            ScrollViewReader { scroll in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        if turns.isEmpty && sent == nil { welcome.frame(minHeight: viewport.size.height * 0.86) }
+                        ForEach(days) { day in
+                            HStack(spacing: 12) {
+                                Rectangle().fill(ChatStyle.hairline).frame(height: 0.5)
+                                Text(day.label).font(.caption.weight(.medium)).foregroundStyle(ChatStyle.secondary)
+                                Rectangle().fill(ChatStyle.hairline).frame(height: 0.5)
+                            }.padding(.vertical, 22).accessibilityAddTraits(.isHeader)
+                            ForEach(day.turns) { turn in
+                                VStack(alignment: .leading, spacing: 17) {
+                                    question(turn.question)
+                                    Text(turn.answer).textSelection(.enabled).font(.body).lineSpacing(4)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    ForEach(turn.item_changes ?? []) { change in
+                                        Button { typing = false; account.openChange(change) } label: {
+                                            HStack(spacing: 7) {
+                                                Image(systemName: change.section == .reminders ? "bell" : "checklist")
+                                                Text(change.removed ? (change.section == .reminders ? "View reminders" : "View lists") : change.title)
+                                                    .lineLimit(2).multilineTextAlignment(.leading)
+                                                Image(systemName: "arrow.up.right").imageScale(.small)
+                                            }.font(.subheadline.weight(.medium)).padding(.vertical, 6)
+                                        }.buttonStyle(.plain).accessibilityHint("Open in " + change.section.rawValue)
+                                    }
+                                    if !turn.sources.isEmpty { sources(turn) }
+                                }.id(turn.id).padding(.bottom, 28)
+                            }
+                        }
+                        if let sent, !account.chat.turns.contains(where: { $0.id == sendingID }) {
+                            question(sent)
+                            HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Thinking…").font(.subheadline).foregroundStyle(ChatStyle.secondary) }
+                                .padding(.vertical, 15)
+                        }
+                        Color.clear.frame(height: 1).id("bottom").background(GeometryReader { marker in
+                            Color.clear.preference(key: ThreadEnd.self, value: marker.frame(in: .named("chatThread")).maxY)
+                        })
+                    }.frame(maxWidth: 580).padding(.horizontal, 20).frame(maxWidth: .infinity)
+                }
+                .coordinateSpace(name: "chatThread")
+                .onPreferenceChange(ThreadEnd.self) { edge in nearBottom = edge > 0 && edge <= viewport.size.height + 75 }
+                .refreshable { await refresh() }
+                .onAppear { position(scroll) }
+                .onChange(of: account.selectedTurn) { id in if id != nil { position(scroll) } }
+                .onChange(of: turns.last?.id) { _ in position(scroll) }
+                .onChange(of: sent) { text in if text != nil { scroll.scrollTo("bottom", anchor: .bottom) } }
+            }
+        }
+    }
+
+    private func position(_ scroll: ScrollViewProxy) {
+        if let id = account.selectedTurn {
+            if turns.contains(where: { $0.id == id }) { scroll.scrollTo(id, anchor: .center); account.consumeTurnSelection() }
+        } else if !turns.isEmpty && (nearBottom || !didPosition) {
+            didPosition = true; scroll.scrollTo("bottom", anchor: .bottom)
+        }
+    }
+
+    private var welcome: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            PaperFold(size: 42)
+            Text("Ask your notebook").font(.largeTitle.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 0) {
+                starter("Find a note", icon: "text.magnifyingglass", prompt: "What did I save about ")
+                starter("Make a list", icon: "checklist", prompt: "Add coffee to my shopping list")
+                starter("Set a reminder", icon: "bell", prompt: "Remind me tomorrow at 9 AM to ")
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
+    }
+
+    private func starter(_ label: String, icon: String, prompt: String) -> some View {
+        Button { draft = prompt; typing = true } label: {
+            HStack(spacing: 11) {
+                Image(systemName: icon).frame(width: 20).foregroundStyle(ChatStyle.secondary)
+                Text(label); Spacer(); Image(systemName: "arrow.up.left").font(.caption).foregroundStyle(ChatStyle.secondary)
+            }.font(.subheadline.weight(.medium)).padding(.vertical, 13).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityHint("Fills the message field")
+    }
+
+    private func sources(_ turn: ChatTurn) -> some View {
+        let expanded = expandedSources.contains(turn.id)
+        return VStack(alignment: .leading, spacing: 5) {
+            Button {
+                if expanded { expandedSources.remove(turn.id) } else { expandedSources.insert(turn.id) }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "doc.on.doc").imageScale(.small)
+                    Text(turn.sources.count == 1 ? "1 source" : "\(turn.sources.count) sources")
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption2.weight(.medium))
+                }.font(.caption.weight(.medium)).foregroundStyle(ChatStyle.secondary)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(Capsule().strokeBorder(ChatStyle.hairline))
+                    .frame(minHeight: 36)
+            }.buttonStyle(.plain).accessibilityValue(expanded ? "Expanded" : "Collapsed")
+            if expanded {
+                ForEach(turn.sources) { source in
+                    Button {
+                        if let note = Notebook.shared.entries.first(where: { $0.id == source.id }) { sourceNote = note }
+                        else { sourceExcerpt = source }
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "doc.text").font(.footnote)
+                            Text(source.text).font(.subheadline).lineLimit(2).multilineTextAlignment(.leading)
+                            Spacer(); Image(systemName: "chevron.right").font(.caption2)
+                        }.padding(.vertical, 9).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func question(_ text: String) -> some View {
+        HStack {
+            Spacer(minLength: typeSize.isAccessibilitySize ? 8 : 38)
+            Text(text).textSelection(.enabled).font(.body).lineSpacing(1)
+                .padding(.horizontal, 15).padding(.vertical, 11)
+                .background(ChatStyle.bubble, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+        }
+    }
+
+    private var composer: some View {
+        let ready = !sending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return HStack(alignment: .bottom, spacing: 6) {
+            Group {
+                if #available(iOS 16, *) { TextField("Message Jotring", text: $draft, axis: .vertical).lineLimit(1...5) }
+                else { TextField("Message Jotring", text: $draft) }
+            }.focused($typing).padding(.leading, 17).padding(.vertical, 13)
+            Button(action: send) {
+                Image(systemName: "arrow.up").font(.body.weight(.semibold))
+                    .foregroundStyle(ready ? ChatStyle.canvas : ChatStyle.secondary)
+                    .frame(width: 34, height: 34)
+                    .background(ready ? IndexStyle.ink : ChatStyle.bubble, in: Circle())
+                    .frame(width: 44, height: 46)
+            }.accessibilityLabel("Send message").disabled(!ready)
+        }.padding(.trailing, 3)
+            .background(IndexStyle.surface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(ChatStyle.hairline))
+            .frame(maxWidth: 580).padding(.horizontal, 16).padding(.bottom, 5).padding(.top, 6)
+    }
+
+    private func refresh() async { do { try await account.reloadChat() } catch { message = error.localizedDescription } }
+
+    private func send() {
+        let prompt = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sending, !prompt.isEmpty else { return }
+        let stored = UserDefaults.standard.dictionary(forKey: retryKey) as? [String:String]
+        let id = (stored?["query"] == prompt ? stored?["id"] : nil) ?? UUID().uuidString
+        send(prompt: prompt, id: id, ringRetry: false)
+    }
+
+    private func send(prompt: String, id: String, ringRetry: Bool) {
+        guard !sending else { return }
+        if !ringRetry { UserDefaults.standard.set(["id":id, "query":prompt], forKey: retryKey) }
+        draft = ""; typing = false; sendingID = id; sent = prompt; sending = true; message = ""
+        Task { @MainActor in
+            defer { sending = false; sent = nil; sendingID = nil }
+            if prompt.localizedCaseInsensitiveContains("remind") { _ = await ChatAlerts.shared.requestPermission() }
+            do {
+                let reply = try await account.ask(prompt, id: id)
+                if ringRetry { account.clearRingIssue(); account.presentRingAnswer(reply, showChat: false) }
+                else { UserDefaults.standard.removeObject(forKey: retryKey) }
+            }
+            catch { if !ringRetry && draft.isEmpty { draft = prompt }; message = error.localizedDescription }
+        }
+    }
+}

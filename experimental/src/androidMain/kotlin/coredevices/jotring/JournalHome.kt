@@ -18,7 +18,8 @@ import java.util.Date
 
 @Composable internal fun JournalHome(entries: List<Entry>, search: String, searchChanged: (String) -> Unit,
     paired: Boolean, activity: String, needsKey: Boolean, transcription: () -> Unit,
-    ring: () -> Unit, settings: () -> Unit, note: (String) -> Unit, recall: (() -> Unit)?) {
+    ring: () -> Unit, settings: () -> Unit, note: (String) -> Unit, chat: () -> Unit,
+    tab: HomeTab, select: (HomeTab) -> Unit, collection: @Composable () -> Unit) {
     val colors = MaterialTheme.colorScheme
     var searching by remember { mutableStateOf(false) }
     val groups = remember(entries) { entries.groupBy { day(it.time) } }
@@ -32,8 +33,22 @@ import java.util.Date
                 Text(if (paired) "Index 01" else "Pair Index 01")
             }
             Spacer(Modifier.weight(1f))
-            if (recall != null) IconButton(onClick = recall) { Icon(Icons.Outlined.QuestionAnswer, "Ask Jotring", tint = colors.primary) }
+            TextButton(onClick = chat) {
+                Icon(Icons.Outlined.QuestionAnswer, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Chat")
+            }
             IconButton(onClick = settings) { Icon(Icons.Outlined.Settings, "Settings", tint = colors.onSurfaceVariant) }
+        }
+        PrimaryTabRow(selectedTabIndex = tab.ordinal, containerColor = colors.surface) {
+            HomeTab.entries.forEach { page ->
+                Tab(selected = tab == page, onClick = { select(page) }, text = { Text(page.name) })
+            }
+        }
+        if (tab != HomeTab.Notes) {
+            if (activity != "idle") LiveLabel(activity)
+            collection()
+            return@Column
         }
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 20.dp)) {
             if (search.isNotBlank()) item { Text("${entries.size} ${if (entries.size == 1) "match" else "matches"}", color = colors.onSurfaceVariant) }

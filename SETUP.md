@@ -1,12 +1,12 @@
 # Jotring
 
-An iPhone and Android companion for the Pebble Index 01, with a Mac dictation receiver. This is a local fork of the open-source Pebble app at f324f3fd08fcc217d5a9d89c81a8fb59cbfbb7cc. The iPhone app pairs directly with the ring, collects audio over Bluetooth using Pebble’s Haversine integration, and transcribes ring recordings in English on the phone with Apple Speech or Whistle or through a cloud provider using your own API key. Webhooks are optional.
+An iPhone and Android companion for the Pebble Index 01, with a Mac dictation receiver. This is a local fork of the open-source Pebble app at f324f3fd08fcc217d5a9d89c81a8fb59cbfbb7cc. The iPhone app pairs directly with the ring, collects audio over Bluetooth using Pebble’s Haversine integration, and transcribes ring recordings in English on the phone with Apple Speech or Whistle or through your signed-in Jotring server. Webhooks are optional.
 
 ## Try it
 
 1. Build the iPhone host using the repository’s [iOS prerequisites](README.md#ios). Keep the checked-in app-group entitlements so the host and keyboard can share transcripts. The device deployment target is iOS 15.6 or later. Set your team and bundle ID in the local signing file described in the README. Provision the matching App Group on the host and keyboard and HealthKit on the host. Use a physical device for BLE.
 2. On the home screen, tap **Index 01**. Wake the ring with its button, tap **Scan for ring**, then select it. When switching phones, sync any recordings you want to keep before pairing again. **Your ring** shows hardware details as they become available. Tap **Bluetooth signal** while the ring is awake to check reception. If new recordings stop appearing, tap **Restart recording sync**. To unpair, tap **Forget this ring**. If iOS still lists the ring under **Settings → Bluetooth**, choose **Forget This Device** there too.
-3. In **Settings → Transcription → On this iPhone**, choose **Apple Speech** and allow Speech Recognition, or select **Cactus Whistle** for its bundled English model. For cloud transcription, open **Deepgram** or **AssemblyAI**, enter your API key, then tap **Use Deepgram** or **Use AssemblyAI**. The iPhone saves the key in Keychain. Each recording appears in your notebook once the audio is saved. Open the entry to play it, read the transcript when it arrives, or edit the text.
+3. In **Settings → Transcription → On this iPhone**, choose **Apple Speech** and allow Speech Recognition, or select **Cactus Whistle** for its bundled English model. For server transcription, sign in and choose **Jotring Cloud**. Each recording appears in your notebook once the audio is saved. Open the entry to play it, read the transcript when it arrives, or edit the text.
 4. In iPhone Settings → General → Keyboard → Keyboards, add Jotring and allow Full Access to share text with its host. Select it in a text field with the globe key. New transcripts can insert while the field remains active. Type directly on the English QWERTY layout. The strip shows when the ring is recording or transcribing. If you move to another field, tap **Insert** to place a recent pending dictation at the new cursor. The clock opens the full list of pending dictations. Secure fields use Apple's keyboard.
 5. Open Jotring on the Mac and choose **Pair phone…**. On iPhone, open **Settings → Mac connection → Scan Mac code**. Scan the two-minute, single-use code on the same local network and allow camera and Local Network access when prompted. The apps keep the pairing credential in Keychain. Bonjour resolves the paired Mac’s current address on each connection. An existing manual pairing migrates automatically and retires the old IP address once Bonjour authentication succeeds. While Jotring is running and the paired iPhone is reachable, the Jotring window and Mac menu bar show **Recording on ring** during a hold and **Transcribing…** while the phone processes the audio. The menu bar indicator clears when dictation finishes or the connection times out. Enable automatic insertion and grant macOS Accessibility access so the Mac can offer its focused editable field. If a field rejects insertion, use Copy. Automatic Mac insertion invokes the editor’s Paste command. Jotring temporarily stages the phrase on the clipboard and restores the previous items if the clipboard is still unchanged.
 6. Hold the ring in an editable iPhone field, speak, and release. Click into a Mac editor and use the same hold for the next recording. Verify each arrives once at its chosen destination. Repeat with the phone locked, and with the Mac offline followed by retry. These tests require real hardware.
@@ -18,7 +18,7 @@ On iPhone, **Settings → Mac connection → Forget Mac** removes the saved pair
 Build with JDK 17 and the Android SDK using `./gradlew :androidApp:assembleDebug`. For a clean checkout, copy `androidApp/src/google-services-dummy.json` to `androidApp/src/google-services.json` first. The package ID is `app.jotring.mobile`. On a fresh install, Jotring guides you through pairing, transcription, and your first note. **Skip for now** opens the journal. You can reopen the guide in **Settings → Ring setup**. Jotring can be installed alongside the Pebble app.
 
 1. Open **Index 01 → Scan for ring**, allow Nearby devices, then choose your ring. Pairing can clear recordings still on the ring. Sync them on the currently paired phone first. If Android already remembers the ring, Jotring can reuse the bond. Open **Index 01 → Previously paired ring? → Use existing pairing** if needed. To start over, choose **Forget this ring**, confirm in Jotring or Android Bluetooth settings, then return and scan.
-2. Open **Settings → Transcription** and select **Cactus Whistle** under **On this phone** for offline transcription, or save a key for a cloud provider. The app encrypts credentials with Android Keystore. Notes and queued recordings are kept in app-private storage.
+2. Open **Settings → Transcription** and select **Cactus Whistle** under **On this phone** for offline transcription, or sign in and choose **Jotring Cloud** to use your server. Notes and queued recordings are kept in app-private storage.
 3. In **Settings → Keyboard**, enable Jotring in Android’s input methods and choose it in an editor. Use the letter keys, saved phrases, or ring dictation. The IME checks the active field before automatically inserting a transcript. Open **Settings → Universal dictation** to practice on the phone or a paired Mac.
 4. To use a Mac, choose **Pair phone** in Jotring on the Mac, then **Settings → Mac connection → Scan Mac code** on Android. Photograph the code or choose its image. Both devices use the same local network.
 
@@ -32,7 +32,7 @@ Click once, then immediately hold the ring while speaking. The transcript is sav
 
 ## Compare transcription on your ring
 
-Deepgram uses Nova-3 with English selected. AssemblyAI uses Universal-3.6 Pro with English selected through its synchronous transcription API. Each cloud provider has a separate saved key. Changing the provider applies to pending and future transcription jobs. To compare an existing clip, switch providers, open the same ring note and tap **Transcribe again**. Review the new text before saving it. [AssemblyAI short recordings](https://www.assemblyai.com/docs/sync-stt/getting-started/transcribe-a-short-audio-file)
+Both phones offer **Jotring Cloud** for hosted or self-hosted transcription. Choose **Use a self-hosted server** during sign-in to use your own backend. The [server configuration](server/README.md#conversation-checklists-and-reminders) covers speech providers and the reasoning model. To transcribe a saved clip again, open its note and tap **Transcribe again**.
 
 ## Delivery behavior
 
@@ -42,18 +42,18 @@ The keyboard and Mac keep a two-minute history of focus and activity. The phone 
 
 ## Build the Mac receiver
 
-Open `apple/Jotring.xcodeproj` or build its Jotring scheme. To run the local authenticated-transfer check, compile `apple/Shared/Envelope.swift`, `apple/Shared/MacPairing.swift`, `apple/Mac/DeskAccountAPI.swift`, `apple/Mac/DeskRecallPreview.swift`, `apple/Mac/Inbox.swift`, and `apple/Tests/Transfer.swift` together with swiftc and run the executable. It uses a temporary preferences domain and tests receipt and deduplication without inserting into another app.
+Open `apple/Jotring.xcodeproj` or build its Jotring scheme. To run the local authenticated-transfer check, compile `apple/Shared/Envelope.swift`, `apple/Shared/MacPairing.swift`, `apple/Shared/Vocabulary.swift`, `apple/Mac/DeskAccountAPI.swift`, `apple/Mac/DeskRecallPreview.swift`, `apple/Mac/Inbox.swift`, and `apple/Tests/Transfer.swift` together with swiftc and run the executable. It uses a temporary preferences domain and tests receipt and deduplication without inserting into another app.
 
 Upstream pairing and transfers are in `libindex` and `experimental`. The custom iOS route enters at `RecordingProcessingQueue.handleRecording` for ring-originated recordings. The phone microphone workflow is unaffected.
 
 ## Verify account sync and Recall
 
-With a configured hosted build, sign in from the welcome screen on both devices and enable sync on the phone. For self-hosting, follow [the server setup](server/README.md), then choose **Use a self-hosted server** and enter the same HTTP actions address on each device. For a physical phone, use a reachable HTTPS origin. A loopback address on the phone points to the phone itself.
+With a configured hosted build, sign in with the same account on both devices and open Notes. For self-hosting, follow [the server setup](server/README.md), then choose **Use a self-hosted server** and enter the same HTTP actions address on each device. For a physical phone, use a reachable HTTPS origin. A loopback address on the phone points to the phone itself.
 
 On macOS, the following check exercises the account mirror without touching your notebook or Keychain. For sync, deletion, Recall, account isolation and sign-out, prepare a disposable local deployment as described in the [server tests](server/README.md#test), then pipe its synthetic sessions into the test.
 
 ```sh
-swiftc apple/Shared/BrowserLogin.swift apple/Mac/DeskAccountAPI.swift apple/Mac/DeskAccount.swift apple/Tests/AccountSync.swift -o /tmp/jotring-account-check
+swiftc apple/Shared/BrowserLogin.swift apple/Shared/Vocabulary.swift apple/Mac/DeskAccountAPI.swift apple/Mac/DeskAccount.swift apple/Tests/AccountSync.swift -o /tmp/jotring-account-check
 /tmp/jotring-account-check
 (cd server && export JOTRING_TEST_URL=http://127.0.0.1:3211 && node tests/mac-sessions.mjs | /tmp/jotring-account-check)
 ```

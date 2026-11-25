@@ -17,7 +17,7 @@ internal object CloudNotebook {
     private val lock = Mutex()
     private val safeId = Regex("[A-Za-z0-9_-]{1,160}")
     fun active(ctx: Context) = ctx.book().getString("cloud.active", null)
-    fun enabled(ctx: Context) = active(ctx) != null && ctx.book().getBoolean("cloud.enabled", false)
+    fun enabled(ctx: Context) = active(ctx) != null
     fun visible(ctx: Context, id: String): Boolean {
         val owner = ctx.book().getString("cloud.owner.$id", null)
         return owner == null || owner == active(ctx)
@@ -25,36 +25,42 @@ internal object CloudNotebook {
 
     @Synchronized fun recoverSession(ctx: Context) {
         // Android restores notebook preferences separately from this device's Keystore credentials.
-        if (active(ctx) != null && CloudAccount.read(ctx) == null) deactivate(ctx)
+        val owner = active(ctx) ?: return
+        if (CloudAccount.read(ctx) == null) deactivate(ctx) else {
+            if (!ctx.book().contains("cloud.signedAt")) ctx.book().edit().putLong("cloud.signedAt", System.currentTimeMillis()).apply()
+            adoptNotes(ctx, owner)
+        }
     }
 
     @Synchronized fun activate(ctx: Context, account: CloudAccount) {
         Secrets.save(ctx, "cloud-session", account.encoded())
         check(ctx.book().edit().putString("cloud.active", account.owner)
-            .putString("cloud.scope.${account.scope}", account.owner).putBoolean("cloud.enabled", false)
+            .putString("cloud.scope.${account.scope}", account.owner).putLong("cloud.signedAt", System.currentTimeMillis()).remove("cloud.enabled")
             .remove("cloud.answer").remove("cloud.result").remove("cloud.error").commit())
+        adoptNotes(ctx, account.owner)
+        schedule(ctx)
     }
 
     @Synchronized fun deactivate(ctx: Context) {
+        PrivateReplyAudio.stop()
+        active(ctx)?.let { owner ->
+            ChatReminders.reconcile(ctx, owner, ChatStore.state(ctx, owner).getJSONArray("items").records(), emptyList())
+        }
+        ctx.getSystemService(android.app.NotificationManager::class.java).cancel(3138)
         check(ctx.book().edit().remove("cloud.active").remove("cloud.enabled").remove("cloud.answer").remove("cloud.result").remove("cloud.error").commit())
         check(ctx.getSharedPreferences("jotring.credentials", Context.MODE_PRIVATE).edit().remove("cloud-session").commit())
     }
 
-    private fun localImports(ctx: Context): List<Entry> {
+    private fun adoptNotes(ctx: Context, owner: String) {
+        Vocabulary.adoptGuestRules(ctx, owner)
         val prefs = ctx.book()
-        return Entry.all(ctx).filter { it.text.isNotBlank() && !prefs.contains("cloud.owner.${it.id}") && !isQuestion(prefs, it.id) }
-    }
-    fun importCount(ctx: Context) = localImports(ctx).size
-
-    @Synchronized fun setEnabled(ctx: Context, enabled: Boolean, importExisting: Boolean = false) {
-        val prefs = ctx.book()
-        val owner = requireNotNull(active(ctx))
-        val edit = prefs.edit().putBoolean("cloud.enabled", enabled)
-        if (enabled && importExisting) {
-            localImports(ctx).forEach { addDirty(prefs, edit, owner, it.id, it.time) }
+        val edit = prefs.edit()
+        for (entry in Entry.all(ctx)) {
+            if (prefs.contains("cloud.owner.${entry.id}") || isQuestion(prefs, entry.id)) continue
+            if (entry.text.isBlank()) edit.putString("cloud.owner.${entry.id}", owner)
+            else addDirty(prefs, edit, owner, entry.id, entry.time)
         }
         check(edit.commit())
-        if (enabled) schedule(ctx)
     }
 
     fun bindQuestion(ctx: Context, edit: SharedPreferences.Editor, id: String) {
@@ -87,6 +93,29 @@ internal object CloudNotebook {
         edit.putLong("cloud.created.${entry.id}", entry.time)
     }
 
+    @Synchronized fun hostedRecordingId(ctx: Context, local: String, owner: String?): String {
+        val prefs = ctx.book()
+        check(owner != null && active(ctx) == owner && prefs.getString("cloud.owner.$local", null) == owner)
+        val remote = prefs.getString("cloud.id.$local", local)!!
+        check(prefs.edit().putString("cloud.lookup.$owner.$remote", local).putString("cloud.id.$local", remote).commit())
+        return remote
+    }
+
+    @Synchronized fun queueCapture(ctx: Context, entry: Entry, pressed: Long) {
+        val prefs = ctx.book()
+        val owner = active(ctx) ?: return
+        val saved = Entry.load(ctx, entry.id) ?: return
+        if (saved.text != entry.text || prefs.getString("cloud.owner.${entry.id}", null) != owner ||
+            prefs.getLong("cloud.signedAt", Long.MAX_VALUE) > pressed) return
+        val edit = prefs.edit()
+        val updated = maxOf(saved.time, System.currentTimeMillis(), prefs.getLong("cloud.updated.${entry.id}", 0) + 1)
+        addDirty(prefs, edit, owner, entry.id, updated)
+        edit.putLong("cloud.captureVersion.${entry.id}", updated)
+        edit.putString("cloud.captureZone.${entry.id}", java.util.TimeZone.getDefault().id)
+        check(edit.commit())
+        schedule(ctx)
+    }
+
     fun schedule(ctx: Context) {
         if (!enabled(ctx)) return
         val wm = WorkManager.getInstance(ctx)
@@ -114,7 +143,10 @@ internal object CloudNotebook {
             }
             changes.put(JSONObject().put("id", prefs.getString("cloud.id.$id", id)).put("text", entry?.text.orEmpty())
                 .put("created_at", entry?.time ?: prefs.getLong("cloud.created.$id", version)).put("updated_at", version)
-                .put("deleted", entry == null))
+                .put("deleted", entry == null).apply {
+                    if (entry != null && prefs.getLong("cloud.captureVersion.$id", -1) == version)
+                        put("capture_zone", prefs.getString("cloud.captureZone.$id", null))
+                })
             sent[id] = version
             if (sent.size >= limit) break
         }
@@ -150,7 +182,7 @@ internal object CloudNotebook {
             if (updated < previous || (updated == previous && !deleted && previous != 0L && !prefs.contains("note.$local"))) return@forEach
             edit.putString("cloud.owner.$local", owner).putString("cloud.id.$local", remoteId)
                 .putString("cloud.lookup.$owner.$remoteId", local).putLong("cloud.updated.$local", updated)
-                .putLong("cloud.created.$local", change.getLong("created_at")).remove("cloud.dirty.$local")
+                .putLong("cloud.created.$local", change.getLong("created_at")).remove("cloud.dirty.$local").remove("cloud.captureVersion.$local").remove("cloud.captureZone.$local")
             if (deleted) {
                 edit.remove("note.$local").remove("audio.$local").remove("agent.$local").remove("clip.$local")
                 edit.putBoolean("removed.$local", true)
@@ -188,6 +220,10 @@ internal object CloudNotebook {
                     continue
                 }
                 apply(ctx, account, next, reply)
+                if (active(ctx) == account.owner) {
+                    val receipts = reply.optJSONArray("capture_replies")?.records().orEmpty()
+                    for (receipt in receipts) Recall.notifyReply(ctx, receipt.getString("answer"))
+                }
                 if (!reply.getBoolean("has_more")) {
                     val remaining = batch(ctx, account, limit) ?: return@withLock
                     if (remaining.sent.isEmpty()) {
@@ -195,6 +231,7 @@ internal object CloudNotebook {
                             ctx.book().edit().putString("cloud.error",
                                 "Some notes exceed 32,768 characters. Shorten them to sync them.").apply()
                         }
+                        Vocabulary.sync(ctx, account)
                         break
                     }
                 }
@@ -211,7 +248,11 @@ class CloudSyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(
         val ctx = applicationContext
         if (!CloudNotebook.enabled(ctx)) return Result.success()
         val account = CloudAccount.read(ctx) ?: return Result.failure()
-        return try { CloudNotebook.sync(ctx, account); Result.success() }
+        return try {
+            CloudNotebook.sync(ctx, account)
+            ChatStore.refresh(ctx, account)
+            Result.success()
+        }
         catch (cancel: CancellationException) { throw cancel }
         catch (error: Exception) {
             if (CloudNotebook.active(ctx) == account.owner) ctx.book().edit().putString("cloud.error",

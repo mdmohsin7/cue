@@ -3,6 +3,7 @@
 <plist version="1.0"><dict>
 <key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
 <key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
+<key>JotringAppleSignIn</key><string>$(JOTRING_MAC_ENTITLEMENTS)</string>
 <key>JotringServerURL</key><string>$(JOTRING_SERVER_URL)</string>
 <key>NSBonjourServices</key><array><string>_indexvoice._tcp</string></array>
 <key>NSLocalNetworkUsageDescription</key><string>Let your paired phone discover this Mac to sync your notebook and send dictation.</string>
