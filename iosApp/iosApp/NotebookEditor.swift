@@ -378,6 +378,11 @@ struct NotebookEditor: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text(entry.created.formatted(date: .long, time: .shortened))
                                     .font(.subheadline).foregroundStyle(.secondary)
+                                if entry.id.hasPrefix("saved-image-"), let session = account.session, notebook.cloudScope == session.scope {
+                                    WindowImagePreview {
+                                        try await WindowImageTransfer.read(id: entry.id, origin: session.origin, token: session.token, session: CloudTransport.shared.session)
+                                    }.id(session.generation + entry.id)
+                                }
                                 if let capture = SavedCaptureNote(id: entry.id, text: entry.text) {
                                     SavedCaptureDetail(note: capture)
                                 } else {

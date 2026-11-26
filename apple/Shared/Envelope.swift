@@ -336,6 +336,7 @@ struct Capture: Codable, Identifiable, Equatable {
     var kind: CaptureKind
     var dictationTarget: DictationTarget?
     var isDictation: Bool { dictationTarget == .iphone || dictationTarget == .mac }
+    var imageDescription: String?
     var audioOnly: Bool?
     var done = false
     var due: Date?
@@ -348,6 +349,23 @@ struct Capture: Codable, Identifiable, Equatable {
     init(_ note: Utterance) {
         self.init(id: note.id, created: note.time > 0 ? Date(timeIntervalSince1970: note.time) : Date(),
                   fromRing: true, text: note.text)
+    }
+}
+
+enum WindowImageTransfer {
+    static func request(id: String, origin: URL, token: String) -> URLRequest {
+        var parts = URLComponents(url: origin.appendingPathComponent("v1/screenshot"), resolvingAgainstBaseURL: false)!
+        parts.queryItems = [URLQueryItem(name: "id", value: id)]
+        var request = URLRequest(url: parts.url!)
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        return request
+    }
+    static func read(id: String, origin: URL, token: String, session: URLSession) async throws -> Data {
+        let (bytes, response) = try await session.data(for: request(id: id, origin: origin, token: token))
+        guard (response as? HTTPURLResponse)?.statusCode == 200, response.mimeType == "image/jpeg",
+              bytes.count <= 3 * 1024 * 1024 else { throw URLError(.badServerResponse) }
+        return bytes
     }
 }
 

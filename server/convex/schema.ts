@@ -48,12 +48,14 @@ export default defineSchema({
     ["owner"],
   ),
   notes: defineTable({ ...noteFields, owner: v.string(), revision: v.number(),
+    windowImage: v.optional(v.id("_storage")), image_description: v.optional(v.string()),
     captureZone: v.optional(v.string()), captureState: v.optional(v.union(v.literal("pending"), v.literal("done"),v.literal("failed"),v.literal("cancelled"))),
     captureRun:v.optional(v.number()),captureLease:v.optional(v.string()),captureJob:v.optional(v.id("_scheduled_functions")),captureTurn:v.optional(v.id("chatTurns")),
   })
     .index("by_owner_id", ["owner", "id"])
     .index("by_owner_revision", ["owner", "revision"])
     .index("by_owner_live_created", ["owner","deleted","created_at"])
+    .searchIndex("by_image_description", { searchField: "image_description", filterFields: ["owner", "deleted"] })
     .searchIndex("by_text", {
       searchField: "text",
       filterFields: ["owner", "deleted"],

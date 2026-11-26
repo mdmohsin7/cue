@@ -89,7 +89,7 @@ struct DeskCloudView: View {
                     TextField("Search notes", text: $filter).textFieldStyle(.roundedBorder)
                         .focused($searchFocused).onAppear { searchFocused = true }.onExitCommand { searchingNotes = false }
                 }
-                let notes = searchingNotes && !filter.isEmpty ? account.notes.filter { $0.text.localizedStandardContains(filter) } : account.notes
+                let notes = searchingNotes && !filter.isEmpty ? account.notes.filter { $0.text.localizedStandardContains(filter) || $0.image_description?.localizedStandardContains(filter) == true } : account.notes
                 if notes.isEmpty {
                     Spacer()
                     Text(account.notes.isEmpty ? (account.syncing ? "Loading your notes…" : "No notes yet") : "No matching notes").foregroundStyle(.secondary)
@@ -112,6 +112,9 @@ struct DeskCloudView: View {
                                         Image(nsImage: image).resizable().scaledToFit().frame(maxHeight: 360)
                                             .clipShape(RoundedRectangle(cornerRadius: 8))
                                     }.buttonStyle(.plain).deskPointer().accessibilityLabel("Open window screenshot")
+                                }
+                                if note.id.hasPrefix("saved-image-"), account.windowImage(for: note.id) == nil {
+                                    WindowImagePreview { try await account.fetchWindowImage(note.id) }.id(note.id)
                                 }
                                 if let capture = SavedCaptureNote(id: note.id, text: note.text) {
                                     SavedCaptureDetail(note: capture)
@@ -170,6 +173,13 @@ struct DeskCloudView: View {
                     .font(.caption).foregroundStyle(.secondary)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
+                        if value.id.hasPrefix("saved-image-"), let note = account.mirror.notes[value.id], !note.deleted {
+                            if let url = account.windowImage(for: value.id) {
+                                Button("Open saved screenshot") { NSWorkspace.shared.open(url) }
+                            } else {
+                                WindowImagePreview { try await account.fetchWindowImage(value.id) }.id(value.id)
+                            }
+                        }
                         if let url = inbox.pageSource(value.id) { Link("Open original", destination: url) }
                         Text(value.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                         if let note = account.mirror.notes[value.id], !note.deleted, note.text != value.text {

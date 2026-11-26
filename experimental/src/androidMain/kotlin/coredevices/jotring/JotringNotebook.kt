@@ -161,7 +161,7 @@ private enum class Screen(val title: String) {
     val notes = remember(allEntries) { allEntries.filter { it.dictationTarget == null } }
     val query = search.trim()
     val entries = remember(notes, query) {
-        if (query.isEmpty()) notes else notes.filter { it.text.ifBlank { "Voice note" }.contains(query, ignoreCase = true) }
+        if (query.isEmpty()) notes else notes.filter { it.text.ifBlank { "Voice note" }.contains(query, ignoreCase = true) || it.imageDescription?.contains(query, ignoreCase = true) == true }
     }
     val index = remember { GlobalContext.get().get<LibIndex>() }
     val rings by index.rings.collectAsState()

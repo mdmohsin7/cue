@@ -1,4 +1,6 @@
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 // Set JOTRING_TEST_URL and provide three disposable sessions on stdin for the HTTP checks.
 @main enum AccountSyncChecks {
@@ -69,6 +71,28 @@ import Foundation
         _ = try await api.sync(owner, cursor: edited.cursor, changes: [note])
         let deleted = try await api.sync(second, cursor: edited.cursor, changes: [])
         precondition(deleted.changes.contains(note))
+        let imageID = "saved-image-" + UUID().uuidString
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(imageID + ".png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let context = CGContext(data: nil, width: 32, height: 16, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        context.setFillColor(CGColor(red: 0, green: 0, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 32, height: 16))
+        let output = CGImageDestinationCreateWithURL(file as CFURL, UTType.png.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(output, context.makeImage()!, nil)
+        precondition(CGImageDestinationFinalize(output))
+        var imageNote = AccountNote(id: imageID, text: "Test capture", created_at: 1000, updated_at: 1000, deleted: false)
+        _ = try await api.sync(owner, cursor: 0, changes: [imageNote])
+        try await api.uploadWindowImage(file, id: imageID, account: owner)
+        let jpeg = try await api.windowImage(imageID, account: second)
+        let source = CGImageSourceCreateWithData(jpeg as CFData, nil)!
+        precondition(CGImageSourceGetType(source) == UTType.jpeg.identifier as CFString)
+        precondition(CGImageSourceCreateImageAtIndex(source, 0, nil)?.width == 32)
+        imageNote.deleted = true
+        imageNote.updated_at += 1
+        imageNote.text = ""
+        _ = try await api.sync(owner, cursor: 0, changes: [imageNote])
+        print("Native Mac capture encoded, uploaded and decoded from another session.")
         try await api.signOut(owner)
         do {
             _ = try await api.sync(owner, cursor: 0, changes: [])

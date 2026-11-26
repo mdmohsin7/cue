@@ -61,6 +61,7 @@ For an external embedding service or synthesized answers, configure either or bo
 | `JOTRING_EMBED_MODEL` | Embedding model that returns 384 dimensions and accepts the `dimensions` argument. |
 | `JOTRING_EMBED_KEY` | Optional bearer credential for the embedding service. |
 | `JOTRING_CHAT_URL` | Base URL for `/chat/completions`. |
+| `JOTRING_VISION_MODEL` | Optional image-capable model at the chat endpoint. Defaults to the chat model. |
 | `JOTRING_CHAT_MODEL` | Chat model capable of returning JSON answers with source numbers. |
 | `JOTRING_CHAT_KEY` | Optional bearer credential for the chat service. |
 
@@ -152,3 +153,5 @@ For model integration tests, use a separate disposable **native loopback** deplo
 Run `node --test tests/chat.mjs` against the same disposable model fixture deployment to exercise authenticated conversation state, grounded recaps, write authorization, idempotency, reminders and follow-ups.
 
 Run `node --test tests/capture-actions.mjs` against the disposable model-test deployment to exercise failed inference, concurrent retries, invalidated work and per-note item ownership.
+
+Saved window images use the authenticated `/v1/screenshot` route and private Convex storage. The server analyzes each new image and indexes its description alongside the note for Recall. Configure an image-capable chat completions endpoint to enable this on a self-hosted deployment. A failed analysis retries automatically. After fixing the provider, an administrator can retry `screenshots:analyze` with the internal note ID and `attempt: 0`. Deleting the note removes the attachment and its description. Run `node --test tests/screenshots.mjs` on the disposable model test deployment to verify the full path.

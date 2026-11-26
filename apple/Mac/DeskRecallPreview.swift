@@ -41,7 +41,7 @@ final class DeskRecallPreview {
         panel = nil
     }
 
-    func show(query: String, answer: String, sources: [RecallSource], sourceURL: @escaping (String) -> URL? = { _ in nil }, pickField: Bool, canConfirm: Bool, insert: @escaping () -> Bool) -> UUID? {
+    func show(query: String, answer: String, sources: [RecallSource], sourceURL: @escaping (String) -> URL? = { _ in nil }, sourceImage: @escaping (String) async throws -> Data = { _ in throw URLError(.fileDoesNotExist) }, pickField: Bool, canConfirm: Bool, insert: @escaping () -> Bool) -> UUID? {
         close()
         let offer = RingInsertOffer()
         offer.available = canConfirm && !sources.isEmpty && !pickField
@@ -58,7 +58,7 @@ final class DeskRecallPreview {
         window.becomesKeyOnlyIfNeeded = true
         window.level = .floating
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-        window.contentView = NSHostingView(rootView: RecallPanelContent(query: query, answer: answer, sources: sources, sourceURL: sourceURL, pickField: pickField, offer: offer,
+        window.contentView = NSHostingView(rootView: RecallPanelContent(query: query, answer: answer, sources: sources, sourceURL: sourceURL, sourceImage: sourceImage, pickField: pickField, offer: offer,
             insert: insert, dismiss: { [weak self] in self?.close() }))
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         if let frame = screen?.visibleFrame {
@@ -75,12 +75,14 @@ private struct RecallPanelContent: View {
     let answer: String
     let sources: [RecallSource]
     let sourceURL: (String) -> URL?
+    let sourceImage: (String) async throws -> Data
     let pickField: Bool
     @ObservedObject var offer: RingInsertOffer
     let insert: () -> Bool
     let dismiss: () -> Void
     @State private var error = false
     @State private var showSources = false
+    @State private var viewing: RecallSource?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -97,6 +99,9 @@ private struct RecallPanelContent: View {
                         DisclosureGroup("Source notes (\(sources.count))", isExpanded: $showSources) {
                             ForEach(sources) { source in
                                 Text(source.text).font(.caption).padding(.vertical, 3)
+                                if source.id.hasPrefix("saved-image-") {
+                                    Button("View saved screenshot") { viewing = source }.deskPointer()
+                                }
                                 if let url = sourceURL(source.id) { Link("Open original", destination: url) }
                             }
                         }
@@ -122,5 +127,11 @@ private struct RecallPanelContent: View {
                 }
             }
         }.padding(18)
+        .sheet(item: $viewing) { source in
+            VStack(alignment: .trailing) {
+                Button("Done") { viewing = nil }.deskPointer()
+                WindowImagePreview { try await sourceImage(source.id) }
+            }.padding().frame(minWidth: 540, minHeight: 320)
+        }
     }
 }

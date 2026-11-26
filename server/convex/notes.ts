@@ -7,14 +7,18 @@ import type { Doc } from "./_generated/dataModel";
 import { embeddingPartition, noteValidator, spellingValidator } from "./schema";
 
 type Note = Infer<typeof noteValidator>;
-function wire(n: Note): Note {
+function wire(n: Note & {image_description?: string}) {
   return {
     id: n.id,
     text: n.text,
     created_at: n.created_at,
     updated_at: n.updated_at,
     deleted: n.deleted,
+    ...(n.image_description ? {image_description: n.image_description} : {}),
   };
+}
+export function recallText(note: Note & {image_description?: string}) {
+  return note.image_description ? note.text + "\n\nWindow screenshot: " + note.image_description : note.text;
 }
 // A deterministic ordering makes repeat requests and equal-clock edits converge.
 function newer(a: Note, b: Note) {
@@ -132,8 +136,10 @@ export const sync = internalMutation({
       }
       revision++;
       if (stored) {
+        if (n.deleted && stored.windowImage) await ctx.storage.delete(stored.windowImage);
         await ctx.db.replace(stored._id, {
           ...n,
+          ...(!n.deleted && stored.windowImage ? {windowImage: stored.windowImage, image_description: stored.image_description} : {}),
           revision,
           owner,
           ...metadata,
@@ -151,7 +157,7 @@ export const sync = internalMutation({
           attempt: 0,
         });
       }
-      winners.set(n.id, wire(n));
+      winners.set(n.id, wire({ ...n, image_description: n.deleted ? undefined : stored?.image_description }));
     }
     if (revision !== (book?.revision ?? 0)) {
       if (book) await ctx.db.patch(book._id, { revision });
@@ -192,7 +198,9 @@ export const lexical = internalQuery({
           q.search("text", term).eq("owner", owner).eq("deleted", false),
         )
         .take(8);
-      hits.forEach((row, index) =>
+      const visual = await ctx.db.query("notes").withSearchIndex("by_image_description", q =>
+        q.search("image_description", term).eq("owner", owner).eq("deleted", false)).take(8);
+      [...hits, ...visual].forEach((row, index) =>
         ranked.set(row.id, {
           row,
           score: (ranked.get(row.id)?.score ?? 0) + 1 / (10 + index),
@@ -202,7 +210,7 @@ export const lexical = internalQuery({
     return [...ranked.values()]
       .sort((a, b) => b.score - a.score)
       .slice(0, 8)
-      .map((hit) => wire(hit.row));
+      .map(({row}) => ({...wire(row), text: recallText(row)}));
   },
 });
 export const recording = internalQuery({
@@ -263,7 +271,7 @@ export const resolveEmbeddings = internalQuery({
         !note.deleted &&
         note.revision === e.revision
       )
-        result.push(wire(note));
+        result.push({...wire(note), text: recallText(note)});
     }
     return result;
   },

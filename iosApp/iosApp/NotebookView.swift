@@ -216,7 +216,7 @@ struct NotebookView<Settings: View, Ring: View>: View {
 
     private var searchPage: some View {
         let matches = query.isEmpty ? notebook.notes : notebook.notes.filter {
-            displayText($0).localizedStandardContains(query)
+            displayText($0).localizedStandardContains(query) || $0.imageDescription?.localizedStandardContains(query) == true
         }
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {

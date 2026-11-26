@@ -43,7 +43,7 @@ struct RingControlsView: View {
                     Image(systemName: "bookmark").foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Save for later").font(.headline)
-                        Text("Double-click in any app. If you assigned another action to double-click, triple-click to highlight Save for later, then double-click to save.")
+                        Text("Selected text is saved as a passage. With no selection, the window image syncs to your notebook and is analyzed for Recall. If you assigned another action to double-click, triple-click to highlight Save for later, then double-click to save.")
                             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 }

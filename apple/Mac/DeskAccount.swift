@@ -9,6 +9,7 @@ struct DeskChatDraft: Codable {
 }
 
 struct DeskMirror: Codable {
+    var imageUploads: Set<String>?
     var pageReceipts: [String: Double]?
     var chatDraft: DeskChatDraft?
     var notes: [String: AccountNote] = [:]
@@ -32,8 +33,9 @@ struct DeskMirror: Codable {
     mutating func edit(id: String, text: String, deleted: Bool, created: Int64? = nil) {
         let current = notes[id]
         let now = Int64(Date().timeIntervalSince1970 * 1000)
-        let note = AccountNote(id: id, text: deleted ? "" : text, created_at: current?.created_at ?? created ?? now,
+        var note = AccountNote(id: id, text: deleted ? "" : text, created_at: current?.created_at ?? created ?? now,
                                updated_at: max(now, (current?.updated_at ?? 0) + 1), deleted: deleted)
+        note.image_description = deleted ? nil : current?.image_description
         notes[id] = note
         pending[id] = note
     }
@@ -115,7 +117,8 @@ enum DeskCredentials {
     }
 
     private func windowImageURL(_ id: String, account: AccountSession) -> URL? {
-        guard id.hasPrefix("saved-"), let uuid = UUID(uuidString: String(id.dropFirst(6))) else { return nil }
+        let prefix = id.hasPrefix("saved-image-") ? "saved-image-" : "saved-"
+        guard id.hasPrefix(prefix), let uuid = UUID(uuidString: String(id.dropFirst(prefix.count))) else { return nil }
         return file(account).deletingPathExtension().appendingPathComponent(uuid.uuidString + ".png")
     }
 
@@ -127,14 +130,14 @@ enum DeskCredentials {
 
     func saveCapture(_ capture: MacCapture) throws -> String {
         guard let session else { throw RingActionError("Sign in to your Jotring notebook to save for later.") }
-        let id = "saved-" + UUID().uuidString
+        let id = (capture.windowPNG == nil ? "saved-" : "saved-image-") + UUID().uuidString
         let path = windowImageURL(id, account: session)!
         if let image = capture.windowPNG {
             try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true,
                                                    attributes: [.posixPermissions: NSNumber(value: 0o700)])
             try image.write(to: path, options: .atomic)
         }
-        guard save(id: id, text: capture.text) else {
+        guard save(id: id, text: capture.text, uploadImage: capture.windowPNG != nil) else {
             if capture.windowPNG != nil { try? FileManager.default.removeItem(at: path) }
             throw RingActionError(message ?? "Couldn’t save this capture.")
         }
@@ -216,13 +219,15 @@ enum DeskCredentials {
         catch { if generation == epoch { message = "Signed out on this Mac. The server could not confirm session revocation." } }
     }
 
-    @discardableResult func save(id: String, text: String, deleted: Bool = false, pageReceipt: String? = nil) -> Bool {
+    @discardableResult func save(id: String, text: String, deleted: Bool = false, pageReceipt: String? = nil, uploadImage: Bool = false) -> Bool {
         guard let account = session else { return false }
         if let pageReceipt, mirror.pageReceipts?[pageReceipt] != nil { return true }
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard deleted || !value.isEmpty else { return false }
         guard text.utf16.count <= 32768 || deleted else { message = "A synced note can contain up to 32,768 characters."; return false }
         var next = mirror
+        if uploadImage { next.imageUploads = (next.imageUploads ?? []).union([id]) }
+        if deleted { next.imageUploads?.remove(id) }
         if let pageReceipt {
             let now = Date().timeIntervalSince1970
             var receipts = (next.pageReceipts ?? [:]).filter { now - $0.value < 31 * 86400 }
@@ -268,7 +273,7 @@ enum DeskCredentials {
                     continue
                 } catch AccountError.resetCursor where generation == epoch && mirror.cursor > 0 {
                     // A restored server may predate this cursor. Repopulate from it and keep unsent edits.
-                    try persist(DeskMirror(pageReceipts: mirror.pageReceipts, chatDraft: mirror.chatDraft, notes: mirror.pending, pending: mirror.pending), for: account)
+                    try persist(DeskMirror(imageUploads: mirror.imageUploads, pageReceipts: mirror.pageReceipts, chatDraft: mirror.chatDraft, notes: mirror.pending, pending: mirror.pending), for: account)
                     continue
                 }
                 guard generation == epoch else { return }
@@ -281,6 +286,16 @@ enum DeskCredentials {
                 if !page.has_more && mirror.pending.isEmpty { break }
             } while !Task.isCancelled
             guard generation == epoch, !Task.isCancelled else { return }
+            for id in mirror.imageUploads ?? [] {
+                if let note = mirror.notes[id], !note.deleted {
+                    guard let path = windowImage(for: id) else { throw AccountError.message("The saved screenshot file is missing on this Mac.") }
+                    try await api.uploadWindowImage(path, id: id, account: account)
+                }
+                guard generation == epoch else { return }
+                var next = mirror
+                next.imageUploads?.remove(id)
+                try persist(next, for: account)
+            }
             let scope = file(account).lastPathComponent
             let rules = try await api.vocabulary(account, rules: Vocabulary.rules(scope))
             guard generation == epoch else { return }
@@ -294,6 +309,11 @@ enum DeskCredentials {
             }
             message = error.localizedDescription
         }
+    }
+
+    func fetchWindowImage(_ id: String) async throws -> Data {
+        guard let account = session else { throw AccountError.expired }
+        return try await api.windowImage(id, account: account)
     }
 
     func loadConversation() async {

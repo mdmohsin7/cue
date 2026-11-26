@@ -8,7 +8,10 @@ import { formatter } from "../recall/calendar";
 import { ingest } from "./audio";
 import { registerNativeLogin } from "./nativeLogin";
 
+import { screenshot } from "./screenshots";
+
 const http = httpRouter();
+for (const method of ["GET", "POST"] as const) http.route({path: "/v1/screenshot", method, handler: screenshot});
 registerNativeLogin(http);
 http.route({ path: "/v1/audio", method: "POST", handler: ingest });
 authComponent.registerRoutes(http, createAuth);

@@ -270,6 +270,7 @@ final class Inbox: ObservableObject {
         timer?.invalidate()
         observers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
     }
+    var sourceImage: (String) async throws -> Data = { _ in throw URLError(.fileDoesNotExist) }
     var pageSource: (String) -> URL? = { _ in nil }
     private let recallPanel = DeskRecallPreview()
     private var previewReceipts: [String: Date] = [:]
@@ -278,7 +279,7 @@ final class Inbox: ObservableObject {
 
     @discardableResult
     func previewRecall(query: String, answer: String, sources: [RecallSource], field expected: UUID? = nil, canConfirm: Bool = false) -> UUID? {
-        recallPanel.show(query: query, answer: answer, sources: sources, sourceURL: pageSource, pickField: expected == nil, canConfirm: canConfirm) { [weak self] in
+        recallPanel.show(query: query, answer: answer, sources: sources, sourceURL: pageSource, sourceImage: sourceImage, pickField: expected == nil, canConfirm: canConfirm) { [weak self] in
             guard let self else { return false }
             self.sampleFocus()
             guard let current = self.fieldToken, expected == nil || expected == current,

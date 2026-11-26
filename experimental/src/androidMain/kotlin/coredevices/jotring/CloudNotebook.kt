@@ -192,7 +192,7 @@ internal object CloudNotebook {
                 if (prefs.contains("clip.$local") || recordingFile(ctx, local).exists()) deletedRecordings.add(local)
             } else {
                 val entry = Entry.load(ctx, local) ?: Entry(id = local, time = change.getLong("created_at"))
-                edit.putString("note.$local", entry.copy(text = change.getString("text")).json())
+                edit.putString("note.$local", entry.copy(text = change.getString("text"), imageDescription = change.optString("image_description").ifEmpty { null }).json())
             }
         }
         for ((id, version) in batch.sent) {

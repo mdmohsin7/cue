@@ -60,7 +60,7 @@ With a configured hosted build, sign in with the same account on both devices an
 On macOS, the following check exercises the account mirror without touching your notebook or Keychain. For sync, deletion, Recall, account isolation and sign-out, prepare a disposable local deployment as described in the [server tests](server/README.md#test), then pipe its synthetic sessions into the test.
 
 ```sh
-swiftc apple/Shared/BrowserLogin.swift apple/Shared/Vocabulary.swift apple/Mac/DeskAccountAPI.swift apple/Mac/DeskAccount.swift apple/Tests/AccountSync.swift -o /tmp/jotring-account-check
+swiftc -D JOTRING_MAC_CHECK apple/Shared/*.swift apple/Mac/*.swift apple/Tests/AccountSync.swift -o /tmp/jotring-account-check
 /tmp/jotring-account-check
 (cd server && export JOTRING_TEST_URL=http://127.0.0.1:3211 && node tests/mac-sessions.mjs | /tmp/jotring-account-check)
 ```

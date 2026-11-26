@@ -81,3 +81,52 @@ struct SavedCaptureDetail: View {
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
+
+struct WindowImagePreview: View {
+    let load: () async throws -> Data
+    @State private var image: Image?
+    @State private var size: CGSize = .zero
+    @State private var failed = false
+    @State private var attempt = 0
+    @State private var expanded = false
+
+    var body: some View {
+        Group {
+            if let image {
+                Button { expanded = true } label: {
+                    image.resizable().scaledToFit().frame(maxHeight: 360).clipShape(RoundedRectangle(cornerRadius: 8))
+                }.buttonStyle(.plain).accessibilityLabel("Open saved screenshot")
+            } else if failed {
+                Button("Reload screenshot") { attempt += 1 }
+            } else {
+                ProgressView("Loading screenshot")
+            }
+        }
+        .task(id: attempt) {
+            failed = false
+            do {
+                let data = try await load()
+                try Task.checkCancellation()
+                #if os(macOS)
+                guard let bitmap = NSImage(data: data) else { throw URLError(.cannotDecodeContentData) }
+                image = Image(nsImage: bitmap)
+                #else
+                guard let bitmap = UIImage(data: data) else { throw URLError(.cannotDecodeContentData) }
+                image = Image(uiImage: bitmap)
+                #endif
+                size = bitmap.size
+            } catch { if !Task.isCancelled { failed = true } }
+        }
+        .sheet(isPresented: $expanded) {
+            VStack(alignment: .trailing) {
+                Button("Done") { expanded = false }.padding()
+                ScrollView([.horizontal, .vertical]) {
+                    image?.resizable().frame(width: size.width, height: size.height)
+                }
+            }
+            #if os(macOS)
+            .frame(minWidth: 580, minHeight: 420)
+            #endif
+        }
+    }
+}

@@ -1,3 +1,4 @@
+import { recallText } from "./notes";
 import { v, type Infer } from "convex/values";
 import {
   internalMutation,
@@ -455,7 +456,7 @@ export const cited = internalQuery({
     );
     return rows.flatMap((n) =>
       n && !n.deleted
-        ? [{ id: n.id, text: n.text.slice(0, 1000), created_at: n.created_at }]
+        ? [{ id: n.id, text: recallText(n).slice(0, 4000), created_at: n.created_at }]
         : [],
     );
   },

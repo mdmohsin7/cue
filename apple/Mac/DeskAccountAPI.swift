@@ -1,4 +1,6 @@
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 struct AccountNote: Identifiable, Codable, Equatable {
     let id: String
@@ -6,6 +8,7 @@ struct AccountNote: Identifiable, Codable, Equatable {
     let created_at: Int64
     var updated_at: Int64
     var deleted: Bool
+    var image_description: String?
 
     func supersedes(_ other: Self) -> Bool {
         if updated_at != other.updated_at { return updated_at > other.updated_at }
@@ -166,6 +169,34 @@ final class DeskAccountAPI: NSObject, URLSessionTaskDelegate {
         let (data, _) = try await post("v1/sync", base: account.server, token: account.token,
                                        body: JSONEncoder().encode(Body(cursor: cursor, changes: changes)))
         return try JSONDecoder().decode(SyncPage.self, from: data)
+    }
+
+    func windowImage(_ id: String, account: AccountSession) async throws -> Data {
+        try await WindowImageTransfer.read(id: id, origin: account.server, token: account.token, session: session)
+    }
+
+    func uploadWindowImage(_ file: URL, id: String, account: AccountSession) async throws {
+        let jpeg: Data = try await Task.detached {
+            guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+                  let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 2800
+                  ] as CFDictionary) else { throw AccountError.message("Couldn’t read the screenshot.") }
+            for quality in [0.87, 0.70, 0.48, 0.30] {
+                let bytes = NSMutableData()
+                guard let destination = CGImageDestinationCreateWithData(bytes, UTType.jpeg.identifier as CFString, 1, nil) else { break }
+                CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
+                if CGImageDestinationFinalize(destination), bytes.length <= 3 * 1024 * 1024 { return bytes as Data }
+            }
+            throw AccountError.message("Couldn’t prepare the screenshot for sync.")
+        }.value
+        var request = WindowImageTransfer.request(id: id, origin: account.server, token: account.token)
+        request.httpMethod = "POST"
+        request.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
+        let (_, response) = try await session.upload(for: request, from: jpeg)
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        if http.statusCode == 401 { throw AccountError.expired }
+        guard http.statusCode == 204 else { throw AccountError.message("Screenshot upload is pending (HTTP \(http.statusCode)). Jotring will retry.") }
     }
 
     func vocabulary(_ account: AccountSession, rules: [Spelling]) async throws -> [Spelling] {

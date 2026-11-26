@@ -3,6 +3,13 @@ package coredevices.jotring
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.window.Dialog
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -195,7 +202,13 @@ internal data class SavedCaptureSections(
                 }
                 LaunchedEffect(Unit) { focus.requestFocus() }
             } else {
-                val page = SavedCaptureSections.read(ctx.book().getString("cloud.id." + entry.id, entry.id), entry.text)
+                val sourceId = ctx.book().getString("cloud.id." + entry.id, entry.id) ?: entry.id
+                if (sourceId.startsWith("saved-image-")) {
+                    CloudAccount.read(ctx)?.takeIf { it.owner == ctx.book().getString("cloud.owner." + entry.id, null) }?.let {
+                        key(it.owner, sourceId) { WindowImagePreview(it, sourceId) }
+                    }
+                }
+                val page = SavedCaptureSections.read(sourceId, entry.text)
                 if (page != null) {
                     Text("From " + page.source, style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
                     SelectionContainer { Text(page.title, style = MaterialTheme.typography.titleLarge) }
@@ -233,4 +246,44 @@ internal data class SavedCaptureSections(
     if (deleting) AlertDialog(onDismissRequest = { deleting = false }, title = { Text("Delete this note?") },
         confirmButton = { TextButton(onClick = { entry.delete(ctx); close() }) { Text("Delete", color = colors.error) } },
         dismissButton = { TextButton(onClick = { deleting = false }) { Text("Cancel") } })
+}
+
+@Composable private fun WindowImagePreview(account: CloudAccount, id: String) {
+    var attempt by remember { mutableIntStateOf(0) }
+    var failed by remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(false) }
+    val bitmap by produceState<android.graphics.Bitmap?>(null, account, id, attempt) {
+        failed = false
+        try { value = withContext(Dispatchers.IO) { CloudApi.windowImage(account, id) } }
+        catch (cancel: CancellationException) { throw cancel }
+        catch (_: java.io.IOException) { failed = true }
+    }
+    val image = bitmap?.asImageBitmap()
+    if (image == null) {
+        if (failed) TextButton(onClick = { attempt++ }) { Text("Reload screenshot") }
+        else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        return
+    }
+    Image(image, "Open saved screenshot", Modifier.fillMaxWidth().heightIn(max = 320.dp).clickable { expanded = true })
+    if (expanded) Dialog(onDismissRequest = { expanded = false }) {
+        Surface(shape = MaterialTheme.shapes.large) {
+            Column(horizontalAlignment = Alignment.End) {
+                TextButton(onClick = { expanded = false }) { Text("Done") }
+                var zoom by remember { mutableFloatStateOf(1f) }
+                var offset by remember { mutableStateOf(Offset.Zero) }
+                Box(Modifier.fillMaxWidth().heightIn(max = 540.dp).clipToBounds().pointerInput(Unit) {
+                    detectTransformGestures { _, pan, scale, _ ->
+                        zoom = (zoom * scale).coerceIn(1f, 6f)
+                        val x = size.width * (zoom - 1) / 2
+                        val y = size.height * (zoom - 1) / 2
+                        offset = Offset((offset.x + pan.x).coerceIn(-x, x), (offset.y + pan.y).coerceIn(-y, y))
+                    }
+                }) {
+                    Image(image, "Saved screenshot", Modifier.fillMaxWidth().graphicsLayer {
+                        scaleX = zoom; scaleY = zoom; translationX = offset.x; translationY = offset.y
+                    })
+                }
+            }
+        }
+    }
 }

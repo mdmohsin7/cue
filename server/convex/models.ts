@@ -4,6 +4,7 @@ import { internalAction, type ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { DIMENSIONS, embeddingPartition, noteValidator } from "./schema";
 
+import { recallText } from "./notes";
 import { builtinModel, encode } from "../recall/encoder";
 import { excerpt, terms } from "../recall/passages";
 
@@ -83,7 +84,7 @@ export const indexNote = internalAction({
         id: row._id,
         revision: row.revision,
         model,
-        vector: await embed(row.text, model),
+        vector: await embed(recallText(row), model),
       });
     } catch {
       if (args.attempt < 3)
