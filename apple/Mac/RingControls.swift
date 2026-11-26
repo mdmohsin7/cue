@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
 struct MacClicks: Decodable {
     let type: String
     let phone: PhoneIdentity
+    var wantsPageReceipt: Bool? = nil
     let count: Int
     let released: Double
 }
@@ -16,6 +17,7 @@ struct MacClicks: Decodable {
 struct RingActivityPreview: Decodable {
     let type: String
     let phone: PhoneIdentity
+    var wantsPageReceipt: Bool? = nil
     let observed: Double
 }
 
@@ -49,8 +51,19 @@ final class RingControls: ObservableObject {
         group.actions.insert(save, at: group.actions.isEmpty || primaryIsSave ? 0 : 1)
         return group
     }
-    var annotatePage: ((String, String) -> Bool)?
-    private var offers: [UUID: PageAnnotationOffer] = [:]
+    enum CommentResult { case added, unavailable, retry }
+    var annotatePage: ((String, String, String) -> CommentResult)?
+    private var savingGesture: [UUID: Double] = [:]
+    private var offers: [UUID: PageAnnotationOffer] = [:] {
+        didSet {
+            if let data = try? JSONEncoder().encode(offers) { defaults.set(data, forKey: "ring.pageOffers.v1") }
+        }
+    }
+    func isSaving(phone: UUID, gesture: Double) -> Bool { savingGesture[phone] == gesture }
+    func forgetOffers(from phone: UUID) {
+        savingGesture.removeValue(forKey: phone)
+        offers = offers.filter { $0.value.phone != phone }
+    }
     private enum AnnotationStage: Int { case offered, incomingAudio, recording, receiving, transcribing }
     private var activeOffer: UUID?
     private var stage = AnnotationStage.offered
@@ -133,7 +146,7 @@ final class RingControls: ObservableObject {
         return true
     }
 
-    func clearPageOffers() { contactPulse = nil; readingClicks = nil; captureEpoch = UUID(); offers.removeAll(); activeOffer = nil; edgeMessage = nil; refreshEdge() }
+    func clearPageOffers() { contactPulse = nil; readingClicks = nil; captureEpoch = UUID(); savingGesture.removeAll(); offers.removeAll(); activeOffer = nil; edgeMessage = nil; refreshEdge() }
 
     private func endPagePrompt() {
         contactPulse = nil
@@ -144,14 +157,14 @@ final class RingControls: ObservableObject {
         edgeMessage = nil
     }
 
-    func offerAnnotation(noteID: String, phone: UUID) {
+    func offerAnnotation(noteID: String, phone: UUID, gesture: Double? = nil) {
         let now = Date().timeIntervalSince1970
         // A phone may resolve the recording after the user has already saved another tab.
-        offers = offers.filter { now - $0.value.opened <= FocusHistory.maxAge + PageAnnotationOffer.window }
+        offers = offers.filter { now - $0.value.opened <= 30 * 86400 }
         for (token, previous) in offers where previous.phone == phone && previous.closed == nil {
             offers[token]?.closed = now
         }
-        let offer = PageAnnotationOffer(noteID: noteID, phone: phone, opened: now)
+        let offer = PageAnnotationOffer(noteID: noteID, phone: phone, opened: now, gesture: gesture)
         offers[offer.token] = offer
         activeOffer = offer.token
         stage = .offered
@@ -211,8 +224,7 @@ final class RingControls: ObservableObject {
         let now = Date().timeIntervalSince1970
         guard sessionAwake, Self.unlocked, (0...FocusHistory.maxAge).contains(now - press),
               ["preview", "claim"].contains(intent) else { return nil }
-        offers = offers.filter { now - $0.value.opened <= FocusHistory.maxAge + PageAnnotationOffer.window }
-        guard var offer = offers.values.filter({ $0.accepts(press, from: phone) }).max(by: { $0.opened < $1.opened }) else { return nil }
+        guard var offer = offers.values.filter({ $0.completedRecording == nil && $0.accepts(press, from: phone) }).max(by: { $0.opened < $1.opened }) else { return nil }
         if offer.token == activeOffer {
             if intent == "preview" { previewPress = press; showStage(.recording) }
             else { showStage(.receiving) }
@@ -225,18 +237,29 @@ final class RingControls: ObservableObject {
     }
 
     func attach(_ note: Utterance, from phone: UUID) -> Bool {
-        guard let token = note.field, let offer = offers[token], offer.phone == phone, offer.press == note.time else { return false }
-        guard annotatePage?(offer.noteID, note.text) == true else {
-            if activeOffer == token { showMessage("Couldn’t add your note", seconds: 6) }
-            return false
+        guard let token = note.field, offers[token]?.press == note.time else { return false }
+        return attach(PageCommentPacket(recordingID: note.id, words: note.text, pressedAt: note.time, token: token), from: phone) == .added
+    }
+
+    func attach(_ packet: PageCommentPacket, from phone: UUID) -> CommentResult {
+        let offer = packet.token.flatMap { offers[$0] } ?? offers.values.first {
+            packet.token == nil && $0.phone == phone && packet.gesture != nil && $0.gesture == packet.gesture
         }
-        offers.removeValue(forKey: token)
+        guard var offer, offer.accepts(packet.pressedAt, from: phone) else { return .unavailable }
+        if let completed = offer.completedRecording { return completed == packet.recordingID ? .added : .unavailable }
+        let token = offer.token
+        let receipt = token.uuidString + "/" + packet.recordingID
+        let result = annotatePage?(offer.noteID, packet.words, receipt) ?? .retry
+        guard result == .added else { return result }
+        offer.completedRecording = packet.recordingID
+        offer.press = packet.pressedAt
+        offers[token] = offer
         if activeOffer == token {
             activeOffer = nil
             gestureLog.info("Saved spoken annotation")
             showMessage("Note added", style: .success, seconds: 3)
         }
-        return true
+        return .added
     }
 
     private func showMessage(_ text: String, style: EdgeStatusStyle = .info, seconds: Double? = nil) {
@@ -284,6 +307,10 @@ final class RingControls: ObservableObject {
     init(defaults: UserDefaults, shortcutsTool: URL = URL(fileURLWithPath: "/usr/bin/shortcuts")) {
         self.shortcutsTool = shortcutsTool
         self.defaults = defaults
+        if let data = defaults.data(forKey: "ring.pageOffers.v1"),
+           let saved = try? JSONDecoder().decode([UUID: PageAnnotationOffer].self, from: data) {
+            offers = saved.filter { Date().timeIntervalSince1970 - $0.value.opened <= 30 * 86400 }
+        }
         showsEdge = defaults.object(forKey: "ring.showsEdge") as? Bool ?? (defaults === UserDefaults.standard)
         if let data = defaults.data(forKey: "ring.actions") {
             bindings = (try? JSONDecoder().decode([AppActions].self, from: data)) ?? []
@@ -439,9 +466,9 @@ final class RingControls: ObservableObject {
                   release >= active.opened, now < active.expires, palette.visible else { return false }
             if clicks.count == 2 {
                 closePalette()
-                return perform(group.actions[active.index].kind, in: front, phone: clicks.phone.id)
+                return perform(group.actions[active.index].kind, in: front, phone: clicks.phone.id, gesture: clicks.released)
             }
-        } else if clicks.count == 2 { if inspecting { closePalette() }; return perform(group.actions[0].kind, in: front, phone: clicks.phone.id) }
+        } else if clicks.count == 2 { if inspecting { closePalette() }; return perform(group.actions[0].kind, in: front, phone: clicks.phone.id, gesture: clicks.released) }
         guard group.actions.count > 1 else { return false }
         let index = ((selection?.index ?? 0) + 1) % group.actions.count
         selection = (id, front.processIdentifier, clicks.phone.id, index, now, now.addingTimeInterval(10))
@@ -452,7 +479,7 @@ final class RingControls: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: expiry)
         return true
     }
-    private func perform(_ action: RingActionKind, in app: NSRunningApplication, phone: UUID? = nil) -> Bool {
+    private func perform(_ action: RingActionKind, in app: NSRunningApplication, phone: UUID? = nil, gesture: Double? = nil) -> Bool {
         do {
             switch action {
             case .preset(.savePage):
@@ -460,6 +487,7 @@ final class RingControls: ObservableObject {
                 guard !capturingPage else { return false }
                 activeOffer = nil
                 capturingPage = true
+                if let phone { savingGesture[phone] = gesture }
                 showMessage("Saving…", style: .progress)
                 let epoch = captureEpoch
                 Task { @MainActor in
@@ -469,7 +497,7 @@ final class RingControls: ObservableObject {
                         guard epoch == captureEpoch, sessionAwake, Self.unlocked else { return }
                         let id = try savePage(page)
                         gestureLog.info("Saved note locally")
-                        if let phone { offerAnnotation(noteID: id, phone: phone) }
+                        if let phone { offerAnnotation(noteID: id, phone: phone, gesture: gesture) }
                         else { showMessage("Saved to Notes", style: .success, seconds: 3) }
                     } catch { showMessage(error.localizedDescription, seconds: 6) }
                 }

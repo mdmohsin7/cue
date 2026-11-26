@@ -46,6 +46,8 @@ class JotringSpeech(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
             val classified = if (entry == null || entry.text.isBlank()) (entry ?: Entry(id = id, time = time)).copy(dictationTarget = target) else entry
             edit.putString("note.$id", classified.json()).putBoolean("speech.routed.$id", true)
                 .putString("speech.field.$id", route.field).putString("speech.peer.$id", route.peer)
+            if (route.page) edit.putBoolean("speech.page.$id", true)
+            route.gesture?.let { edit.putLong("speech.gesture.$id", it) }
             if (prefs.contains("clip.$id")) {
                 check(edit.commit())
                 return
@@ -59,6 +61,14 @@ class JotringSpeech(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
             if (!ready) edit.putLong("audio.$id", pressed)
             check(edit.commit())
             Unit
+        }
+
+        fun retryPageComments(ctx: Context) {
+            val prefs = ctx.book()
+            for (key in prefs.all.keys.filter { it.startsWith("speech.waitingPage.") }) {
+                val id = key.removePrefix("speech.waitingPage.")
+                if (prefs.contains("audio.$id")) schedule(ctx, id, replace = true)
+            }
         }
 
         fun enqueue(ctx: Context, id: String, pressed: Long) {
@@ -83,7 +93,7 @@ class JotringSpeech(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
             synchronized(CloudNotebook) {
                 val prefs = ctx.book()
                 val existing = Entry.load(ctx, id)
-                val edit = prefs.edit().remove("note.$id").remove("audio.$id").remove("clip.$id").remove("agent.$id").remove("speech.vocabulary.$id").remove("speech.field.$id").remove("speech.peer.$id").remove("speech.routed.$id")
+                val edit = prefs.edit().remove("note.$id").remove("audio.$id").remove("clip.$id").remove("agent.$id").remove("speech.vocabulary.$id").remove("speech.waitingPage.$id").remove("speech.page.$id").remove("speech.gesture.$id").remove("speech.field.$id").remove("speech.peer.$id").remove("speech.routed.$id")
                 if (existing != null) CloudNotebook.mark(ctx, edit, existing, deleted = true)
                 if (prefs.contains("clip.$id")) edit.putBoolean("removed.$id", true)
                 check(edit.commit())
@@ -202,7 +212,10 @@ class JotringSpeech(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
         val target = prefs.getString("agent.$id", null)
         if (target == null && prefs.getString("speech.hostedRoute.$id", null) != "notebook") {
             when (MacLink.route(ctx, entry, pressed)) {
-                MacLink.Destination.Retry -> return@withContext Result.retry()
+                MacLink.Destination.Retry -> {
+                    if (prefs.getBoolean("speech.page.$id", false)) prefs.edit().putBoolean("speech.waitingPage.$id", true).apply()
+                    return@withContext Result.retry()
+                }
                 MacLink.Destination.Handled -> Unit
                 MacLink.Destination.Notebook -> if (!prefs.contains("speech.hostedRoute.$id") && prefs.getBoolean("speech.analyze.$id", false)) CloudNotebook.queueCapture(ctx, entry, pressed)
             }
@@ -215,7 +228,7 @@ class JotringSpeech(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
                 if (error is java.io.IOException && (error !is CloudFailure || error.status == 429 || error.status >= 500 || error.status == 409 && runAttemptCount < 4)) return@withContext Result.retry()
             }
         } else if (target != null) jotringAgent.send(id, entry.text, target)
-        check(prefs.edit().remove("audio.$id").remove("speech.hostedRoute.$id").remove("speech.analyze.$id").remove("speech.vocabulary.$id").remove("speech.field.$id").remove("speech.peer.$id").remove("speech.routed.$id").remove("speech.issue").commit())
+        check(prefs.edit().remove("audio.$id").remove("speech.hostedRoute.$id").remove("speech.analyze.$id").remove("speech.vocabulary.$id").remove("speech.waitingPage.$id").remove("speech.page.$id").remove("speech.gesture.$id").remove("speech.field.$id").remove("speech.peer.$id").remove("speech.routed.$id").remove("speech.issue").commit())
         Result.success()
     }
 }

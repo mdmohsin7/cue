@@ -9,6 +9,7 @@ struct DeskChatDraft: Codable {
 }
 
 struct DeskMirror: Codable {
+    var pageReceipts: [String: Double]?
     var chatDraft: DeskChatDraft?
     var notes: [String: AccountNote] = [:]
     var pending: [String: AccountNote] = [:]
@@ -113,6 +114,33 @@ enum DeskCredentials {
         return root.appendingPathComponent(name + ".json")
     }
 
+    private func windowImageURL(_ id: String, account: AccountSession) -> URL? {
+        guard id.hasPrefix("saved-"), let uuid = UUID(uuidString: String(id.dropFirst(6))) else { return nil }
+        return file(account).deletingPathExtension().appendingPathComponent(uuid.uuidString + ".png")
+    }
+
+    func windowImage(for id: String) -> URL? {
+        guard let session, let path = windowImageURL(id, account: session),
+              FileManager.default.fileExists(atPath: path.path) else { return nil }
+        return path
+    }
+
+    func saveCapture(_ capture: MacCapture) throws -> String {
+        guard let session else { throw RingActionError("Sign in to your Jotring notebook to save for later.") }
+        let id = "saved-" + UUID().uuidString
+        let path = windowImageURL(id, account: session)!
+        if let image = capture.windowPNG {
+            try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                                   attributes: [.posixPermissions: NSNumber(value: 0o700)])
+            try image.write(to: path, options: .atomic)
+        }
+        guard save(id: id, text: capture.text) else {
+            if capture.windowPNG != nil { try? FileManager.default.removeItem(at: path) }
+            throw RingActionError(message ?? "Couldn’t save this capture.")
+        }
+        return id
+    }
+
     private func activate(_ account: AccountSession) throws {
         let path = file(account)
         let loaded = FileManager.default.fileExists(atPath: path.path)
@@ -188,15 +216,23 @@ enum DeskCredentials {
         catch { if generation == epoch { message = "Signed out on this Mac. The server could not confirm session revocation." } }
     }
 
-    @discardableResult func save(id: String, text: String, deleted: Bool = false) -> Bool {
+    @discardableResult func save(id: String, text: String, deleted: Bool = false, pageReceipt: String? = nil) -> Bool {
         guard let account = session else { return false }
+        if let pageReceipt, mirror.pageReceipts?[pageReceipt] != nil { return true }
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard deleted || !value.isEmpty else { return false }
         guard text.utf16.count <= 32768 || deleted else { message = "A synced note can contain up to 32,768 characters."; return false }
         var next = mirror
+        if let pageReceipt {
+            let now = Date().timeIntervalSince1970
+            var receipts = (next.pageReceipts ?? [:]).filter { now - $0.value < 31 * 86400 }
+            receipts[pageReceipt] = now
+            next.pageReceipts = receipts
+        }
         next.edit(id: id, text: text, deleted: deleted)
         do {
             try persist(next, for: account)
+            if deleted, let path = windowImageURL(id, account: account) { try? FileManager.default.removeItem(at: path) }
             Task { await sync() }
             return true
         } catch { message = error.localizedDescription; return false }
@@ -232,13 +268,16 @@ enum DeskCredentials {
                     continue
                 } catch AccountError.resetCursor where generation == epoch && mirror.cursor > 0 {
                     // A restored server may predate this cursor. Repopulate from it and keep unsent edits.
-                    try persist(DeskMirror(chatDraft: mirror.chatDraft, notes: mirror.pending, pending: mirror.pending), for: account)
+                    try persist(DeskMirror(pageReceipts: mirror.pageReceipts, chatDraft: mirror.chatDraft, notes: mirror.pending, pending: mirror.pending), for: account)
                     continue
                 }
                 guard generation == epoch else { return }
                 var next = mirror
                 try next.apply(page, sent: batch)
                 if !batch.isEmpty || page.cursor != mirror.cursor || !page.changes.isEmpty { try persist(next, for: account) }
+                for item in page.changes where item.deleted && mirror.notes[item.id]?.deleted == true {
+                    if let path = windowImageURL(item.id, account: account) { try? FileManager.default.removeItem(at: path) }
+                }
                 if !page.has_more && mirror.pending.isEmpty { break }
             } while !Task.isCancelled
             guard generation == epoch, !Task.isCancelled else { return }

@@ -62,6 +62,7 @@ struct MacDisconnect: Codable {
 struct MacHelloReply: Codable {
     let challenge: UUID
     let computerName: String
+    var savedPageRecovery: Bool? = nil
     var notebookVersion: Int? = nil
     var notebookDigest: String? = nil
 }

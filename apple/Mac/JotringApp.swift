@@ -39,17 +39,13 @@ struct JotringApp: App {
     @MainActor init() {
         let account = DeskAccount()
         let inbox = Inbox()
-        inbox.ringControls.savePage = { capture in
-            guard account.session != nil else { throw RingActionError("Sign in to your Jotring notebook to save for later.") }
-            let id = "saved-" + UUID().uuidString
-            guard account.save(id: id, text: capture.text) else { throw RingActionError(account.message ?? "Could not save to Notes.") }
-            return id
-        }
-        inbox.ringControls.annotatePage = { id, words in
+        inbox.ringControls.savePage = { try account.saveCapture($0) }
+        inbox.ringControls.annotatePage = { id, words, receipt in
+            guard account.session != nil else { return .retry }
             guard let note = account.mirror.notes[id], !note.deleted,
-                  var capture = SavedCaptureNote(id: id, text: note.text), id.hasPrefix("saved-") else { return false }
+                  var capture = SavedCaptureNote(id: id, text: note.text), id.hasPrefix("saved-") else { return .unavailable }
             capture.annotation = [capture.annotation, words].filter { !$0.isEmpty }.joined(separator: "\n\n")
-            return account.save(id: id, text: capture.text)
+            return account.save(id: id, text: capture.text, pageReceipt: receipt) ? .added : .retry
         }
         inbox.pageSource = { id in
             guard let note = account.mirror.notes[id], !note.deleted else { return nil }

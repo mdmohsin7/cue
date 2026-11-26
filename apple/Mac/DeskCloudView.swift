@@ -107,6 +107,12 @@ struct DeskCloudView: View {
                         Text(note.createdDate.formatted()).font(.caption).foregroundStyle(.secondary)
                         ScrollView {
                             VStack(alignment: .leading, spacing: 14) {
+                                if let file = account.windowImage(for: note.id), let image = NSImage(contentsOf: file) {
+                                    Button { NSWorkspace.shared.open(file) } label: {
+                                        Image(nsImage: image).resizable().scaledToFit().frame(maxHeight: 360)
+                                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    }.buttonStyle(.plain).deskPointer().accessibilityLabel("Open window screenshot")
+                                }
                                 if let capture = SavedCaptureNote(id: note.id, text: note.text) {
                                     SavedCaptureDetail(note: capture)
                                 } else {

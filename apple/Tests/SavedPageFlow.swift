@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import Network
+import ScreenCaptureKit
 
 /// The phone packets use the real encrypted transport. All notes and receipts are disposable.
 @main struct SavedPageFlow {
@@ -23,9 +24,9 @@ import Network
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(true, forKey: "pairedReceiver")
-        let port = NWEndpoint.Port(rawValue: UInt16.random(in: 50000...58999))!
+        var port = NWEndpoint.Port(rawValue: UInt16.random(in: 50000...58999))!
         let inbox = Inbox(defaults: defaults, port: port)
-        let key = Envelope.key(inbox.token)!
+        var key = Envelope.key(inbox.token)!
         let phone = UUID()
         let controls = inbox.ringControls
         let appID = "test.editor"
@@ -55,9 +56,9 @@ import Network
         precondition((try? MacCapture.clipping(app: "Editor", window: "Editor", document: nil, selection: "")) == nil)
         print("Global action, existing overrides, legacy assignments and native clippings passed.")
         var pages: [String: String] = [:]
-        controls.annotatePage = { id, words in
+        controls.annotatePage = { id, words, _ in
             pages[id, default: ""] += words
-            return true
+            return .added
         }
         func exchange(_ data: [String: Any], from sender: UUID) async throws -> Data {
             var object = data
@@ -187,6 +188,55 @@ import Network
         let finalField = try JSONDecoder().decode(FocusReply.self, from: finalProbe).focus!.token
         _ = try await exchange(["id":"follow-up", "field":finalField.uuidString, "time":finalPress, "text":"Second comment."], from: phone)
         precondition(controls.feedback == "Note added" && pages["web-second"] == "Second comment.")
+        // The receiver that accepted the save goes away. Before reconnecting,
+        // the phone has the gesture receipt, but has never claimed focused text.
+        let offlineGesture = Date().timeIntervalSince1970 - 5
+        controls.offerAnnotation(noteID: "saved-offline", phone: phone, gesture: offlineGesture)
+        let offlinePress = Date().timeIntervalSince1970
+        let recoveryPacket: [String: Any] = ["type":"page.comment", "gesture":offlineGesture, "pressedAt":offlinePress,
+                                             "recordingID":"pending-comment", "words":"After reconnect: purple notebook"]
+        port = NWEndpoint.Port(rawValue: UInt16.random(in: 59000...62999))!
+        do {
+            _ = try await exchange(recoveryPacket, from: phone)
+            fatalError("Offline receiver unexpectedly replied")
+        } catch {}
+        let restored = Inbox(defaults: defaults, port: port)
+        key = Envelope.key(restored.token)!
+        restored.ringControls.annotatePage = controls.annotatePage
+        restored.ringControls.offerAnnotation(noteID: "saved-newer", phone: phone)
+        try await Task.sleep(nanoseconds: 250_000_000)
+        for _ in 0..<2 {
+            let reply = try await exchange(recoveryPacket, from: phone)
+            precondition(String(decoding: reply, as: UTF8.self) == "annotated:pending-comment")
+        }
+        precondition(pages["saved-offline"] == "After reconnect: purple notebook" && pages["saved-newer"] == nil)
+        var refused = recoveryPacket
+        refused["recordingID"] = "unrelated"
+        let refusedReply = try await exchange(refused, from: phone)
+        precondition(String(decoding: refusedReply, as: UTF8.self) == "unavailable:unrelated" && restored.dictations.isEmpty)
+        print("Offline delivery, restored receiver, original destination, duplicate receipt and no dictation fallback passed.")
+
+        if #available(macOS 14.4, *) {
+            let fixture = NSWindow(contentRect: NSRect(x: 24, y: 24, width: 320, height: 180), styleMask: [.borderless], backing: .buffered, defer: false)
+            let ink = NSColor(srgbRed: 1, green: 0.45, blue: 0.02, alpha: 1)
+            fixture.backgroundColor = ink
+            let swatch = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 180))
+            swatch.wantsLayer = true
+            swatch.layer?.backgroundColor = ink.cgColor
+            fixture.contentView = swatch
+            fixture.display()
+            fixture.orderFrontRegardless()
+            defer { fixture.orderOut(nil) }
+            try await Task.sleep(nanoseconds: 200_000_000)
+            let own = try await SCShareableContent.currentProcess
+            let target = own.windows.first { $0.windowID == CGWindowID(fixture.windowNumber) }!
+            let png = try await MacCapture.windowPNG(for: target)
+            let bitmap = NSBitmapImageRep(data: png)!
+            let pixel = bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2)!.usingColorSpace(.sRGB)!
+            precondition(pixel.redComponent > 0.8 && pixel.greenComponent > 0.3 && pixel.blueComponent < 0.3, "Unexpected fixture pixel " + pixel.description)
+            precondition(abs(Double(bitmap.pixelsWide) / Double(bitmap.pixelsHigh) - 320.0 / 180.0) < 0.02)
+            print("Captured the fixture window alone and verified the PNG dimensions and center pixel.")
+        }
         print("Delayed delivery stayed on its original page. A duplicate was acknowledged once, a different phone could not claim the offer, and dictation history stayed empty.")
     }
 }

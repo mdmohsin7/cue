@@ -8,6 +8,52 @@ final class VoiceDispatch: ObservableObject {
     static let shared = VoiceDispatch()
     private let prefs = UserDefaults.standard
     private var inFlight = false
+    @Published private(set) var hasPendingPageComment = false
+    private var sendingComments = Set<String>()
+    private var waitingComments = Set<String>()
+    func resumePageComments() {
+        guard !waitingComments.isEmpty else { return }
+        waitingComments.removeAll()
+        drain()
+    }
+
+    private func deliverComment(slot: String, note: Utterance) {
+        guard let row = prefs.dictionary(forKey: slot), !waitingComments.contains(slot),
+              !sendingComments.contains(slot) else { return }
+        func keepForReview() {
+            var saved = row
+            saved["target"] = "saved"
+            prefs.set(saved, forKey: slot)
+            status = "Saved for review on iPhone"
+            DispatchQueue.main.async { self.drain() }
+        }
+        guard let key = PairedMac.shared.credential, row["peer"] as? String == MacService.name(for: key) else {
+            keepForReview(); return
+        }
+        let packet = PageCommentPacket(recordingID: note.id, words: note.text, pressedAt: note.time,
+            token: (row["field"] as? String).flatMap(UUID.init(uuidString:)),
+            gesture: (row["gesture"] as? String).flatMap(Double.init))
+        guard let bytes = try? JSONEncoder().encode(packet) else { keepForReview(); return }
+        sendingComments.insert(slot)
+        PairedMac.shared.send(bytes, credential: key) { reply in
+            self.sendingComments.remove(slot)
+            guard PairedMac.shared.credential == key, self.prefs.dictionary(forKey: slot)?["target"] as? String == "page" else { return }
+            switch reply.flatMap({ String(data: $0, encoding: .utf8) }) {
+            case "annotated:" + note.id:
+                self.prefs.removeObject(forKey: slot)
+                self.status = "Added to saved page"
+                self.drain()
+            case "unavailable:" + note.id:
+                keepForReview()
+            default:
+                self.waitingComments.insert(slot)
+                self.status = "Waiting for Mac"
+                DispatchQueue.main.asyncAfter(deadline: .now() + 30) {
+                    if self.waitingComments.remove(slot) != nil { self.drain() }
+                }
+            }
+        }
+    }
     private var unconfirmed = Set<String>()
     private var sendingToAgent = Set<String>()
     private var observer: NSObjectProtocol?
@@ -31,11 +77,13 @@ final class VoiceDispatch: ObservableObject {
     func retry() { unconfirmed.removeAll(); drain() }
     func macPairingChanged() {
         for (slot, value) in prefs.dictionaryRepresentation() where slot.hasPrefix("voice.out.") {
-            guard var row = value as? [String: Any], row["target"] as? String == "mac" else { continue }
+            guard var row = value as? [String: Any], ["mac", "page"].contains(row["target"] as? String ?? "") else { continue }
             row["target"] = "saved"
             row.removeValue(forKey: "field")
             prefs.set(row, forKey: slot)
         }
+        waitingComments.removeAll()
+        hasPendingPageComment = false
         unconfirmed.removeAll()
         lastMacReceipt = nil
         status = ""
@@ -47,6 +95,7 @@ final class VoiceDispatch: ObservableObject {
                   let time = d["time"] as? Double, let dest = d["target"] as? String else { return nil }
             return (k, Utterance(id: id, text: text, time: time), dest)
         }.sorted { $0.1.time < $1.1.time }
+        hasPendingPageComment = rows.contains { $0.2 == "page" }
         // A notebook storage failure must not interrupt typing into a focused editor.
         var toArchive = rows.compactMap { row -> (Utterance, String?)? in
             let record = prefs.dictionary(forKey: row.0)
@@ -120,7 +169,8 @@ final class VoiceDispatch: ObservableObject {
                 self.drain()
             }
         }
-        guard !inFlight, let (slot, original, route) = rows.first(where: { $0.2 != "saved" && $0.2 != "agent" && !unconfirmed.contains($0.0) }) else { return }
+        for (slot, note, route) in rows where route == "page" { deliverComment(slot: slot, note: note) }
+        guard !inFlight, let (slot, original, route) = rows.first(where: { $0.2 != "page" && $0.2 != "saved" && $0.2 != "agent" && !unconfirmed.contains($0.0) }) else { return }
         let store = keyboardStore
         let history = store?.data(forKey: "voice.keyboardFocus.v1").flatMap { try? JSONDecoder().decode(FocusHistory.self, from: $0) }
         let phone = history?.atPress(original.time, now: Date().timeIntervalSince1970, activeKeyboard: true)
@@ -195,6 +245,14 @@ final class VoiceDispatch: ObservableObject {
                 saveForPhone(phone?.token, checkKeyboard: true, notebookConfirmed: data == nil || (reply?.nonce == probe.nonce && reply?.focus == nil)); return
             }
             var row = self.prefs.dictionary(forKey: slot) ?? [:]
+            if reply?.durableAnnotation == true {
+                row["target"] = "page"
+                row["field"] = mac.token.uuidString
+                row["peer"] = MacService.name(for: credential)
+                self.prefs.set(row, forKey: slot)
+                self.drain()
+                return
+            }
             row["target"] = "mac"; row["field"] = mac.token.uuidString
             self.prefs.set(row, forKey: slot)
             deliver(mac.token)
@@ -203,7 +261,11 @@ final class VoiceDispatch: ObservableObject {
     // Resolve against the button-press timestamp once, before recognition or retries can age out focus.
     @MainActor func recordingRoute(at time: Double) async -> [String: String] {
         let now = Date().timeIntervalSince1970
-        guard time > 0, (0...FocusHistory.maxAge).contains(now - time) else { return ["target": "saved"] }
+        let pairing = PairedMac.shared
+        let offlinePage: [String: String]? = pairing.credential.flatMap { key in
+            pairing.savedPageGesture(at: time).map { ["target": "page", "gesture": String($0), "peer": MacService.name(for: key)] }
+        }
+        guard time > 0, (0...FocusHistory.maxAge).contains(now - time) else { return offlinePage ?? ["target": "saved"] }
         let phone = keyboardStore?.data(forKey: "voice.keyboardFocus.v1")
             .flatMap { try? JSONDecoder().decode(FocusHistory.self, from: $0) }?
             .atPress(time, now: now, activeKeyboard: true)
@@ -214,10 +276,11 @@ final class VoiceDispatch: ObservableObject {
         let data: Data? = await withCheckedContinuation { continuation in
             PairedMac.shared.send(bytes, credential: credential) { continuation.resume(returning: $0) }
         }
-        guard PairedMac.shared.credential == credential, let data,
-              let reply = try? JSONDecoder().decode(FocusReply.self, from: data), reply.nonce == probe.nonce,
+        guard PairedMac.shared.credential == credential else { return local }
+        guard let data else { return offlinePage ?? local }
+        guard let reply = try? JSONDecoder().decode(FocusReply.self, from: data), reply.nonce == probe.nonce,
               let mac = reply.focus, reply.pageAnnotation == true || macWins(phone: phone, mac: mac) else { return local }
-        return ["target": "mac", "field": mac.token.uuidString, "peer": MacService.name(for: credential)]
+        return ["target": reply.durableAnnotation == true ? "page" : "mac", "field": mac.token.uuidString, "peer": MacService.name(for: credential)]
     }
 
     @MainActor private func previewRecall(_ display: RecallDisplay, for note: Utterance, generation: String) async -> Bool {
@@ -426,7 +489,7 @@ final class RingSpeech: ObservableObject {
             }
             if agent?.hasPrefix("ask:") == true { continue }
             let route = prefs.dictionary(forKey: routeKey)?["target"] as? String
-            let target: DictationTarget? = route == "mac" ? .mac : (route == "phone" ? .iphone : nil)
+            let target: DictationTarget? = (route == "mac" || route == "page") ? .mac : (route == "phone" ? .iphone : nil)
             do { try Notebook.shared.notebook(for: scope, recording: id).saveRecording(id: id, pressedAt: pressed, target: target) }
             catch {
                 Notebook.shared.issue = "Couldn’t save the recording to Notebook. Reopen Jotring to retry."

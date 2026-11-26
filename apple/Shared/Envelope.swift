@@ -290,6 +290,21 @@ struct FocusHistory: Codable {
     }
 }
 
+// A separate packet keeps delayed comments out of ordinary dictation, even on older receivers.
+struct PageCommentPacket: Codable {
+    var type = "page.comment"
+    let recordingID: String
+    let words: String
+    let pressedAt: Double
+    var token: UUID?
+    var gesture: Double?
+}
+
+struct PageGestureReply: Codable {
+    let accepted: Bool
+    let savingPage: Bool
+}
+
 struct FocusProbe: Codable {
     var annotationIntent: String? = nil
     let nonce: UUID
@@ -297,6 +312,7 @@ struct FocusProbe: Codable {
 }
 struct FocusReply: Codable {
     var pageAnnotation: Bool? = nil
+    var durableAnnotation: Bool? = nil
     let nonce: UUID
     let focus: FocusSpan?
 }
@@ -380,6 +396,10 @@ struct SavedPage {
 
 /// Plain text keeps captured material readable in search, Recall and older notebooks.
 struct SavedCaptureNote {
+    #if os(macOS)
+    // Pixels are written to this account’s local attachments, never into the synced text.
+    var windowPNG: Data?
+    #endif
     let title: String
     let source: String
     let url: URL?

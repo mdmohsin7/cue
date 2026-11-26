@@ -302,7 +302,7 @@ private enum class Screen(val title: String) {
                                 ControlRow("Choose keyboard", Icons.Outlined.SwapHoriz, "Select Jotring for typing and dictation") { ctx.getSystemService(InputMethodManager::class.java).showInputMethodPicker() }
                             }
                         }
-                        Screen.Mac -> MacSettings(ctx)
+                        Screen.Mac -> MacSettings(ctx, remember(revision) { prefs.all.keys.any { it.startsWith("speech.waitingPage.") } })
                     }
                 }
             }
@@ -641,7 +641,7 @@ private enum class Screen(val title: String) {
         })
 }
 
-@Composable private fun MacSettings(ctx: Context) {
+@Composable private fun MacSettings(ctx: Context, waitingForPage: Boolean) {
     val scope = rememberCoroutineScope()
     var message by remember { mutableStateOf("") }
     val file = remember { File(File(ctx.cacheDir, "jotring-pair").apply { mkdirs() }, "code.jpg") }
@@ -703,6 +703,7 @@ private enum class Screen(val title: String) {
                         message = if (result.label == "Connected") "Connected to ${result.name}." else "Mac unavailable. Open Jotring on your Mac and check that both devices are on the same Wi-Fi."
                     }
                 }
+                if (waitingForPage) Text("Saved page comment · Waiting for Mac", modifier = Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
                 ControlRow("Forget Mac", Icons.Outlined.LinkOff, destructive = true, enabled = !forgetting) { forget = true }
             }
         }

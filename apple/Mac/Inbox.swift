@@ -63,6 +63,7 @@ final class Inbox: ObservableObject {
         closeRecallPreview()
         phones[index].disconnectedAt = notice.disconnectedAt
         transfers.removeValue(forKey: notice.phone.id)
+        ringControls.forgetOffers(from: notice.phone.id)
         persistPhones()
     }
 
@@ -318,23 +319,37 @@ final class Inbox: ObservableObject {
                 }
                 if let activity = try? JSONDecoder().decode(RingActivityPreview.self, from: plain), ["ring.activity", "ring.contact", "ring.twoPresses", "ring.followUpAudio"].contains(activity.type) {
                     let ready = self.phones.contains { $0.id == activity.phone.id && $0.disconnectedAt == nil && $0.ringControlsEnabled == true }
-                    self.respond(ready && self.awake && self.ringControls.previewClicks(activity), key: key, to: conn)
+                    let accepted = ready && self.awake && self.ringControls.previewClicks(activity)
+                    if activity.wantsPageReceipt == true && activity.type == "ring.twoPresses" {
+                        self.respond(PageGestureReply(accepted: accepted, savingPage: self.ringControls.isSaving(phone: activity.phone.id, gesture: activity.observed)), key: key, to: conn)
+                    } else { self.respond(accepted, key: key, to: conn) }
                     return
                 }
                 if let clicks = try? JSONDecoder().decode(MacClicks.self, from: plain), clicks.type == "ring.clicks" {
                     let paired = self.phones.contains { $0.id == clicks.phone.id && $0.disconnectedAt == nil }
                     if !paired { self.ringControls.feedback = "Pair this phone with Jotring before using ring controls." }
                     let handled = paired && self.awake && self.ringControls.accept(clicks)
-                    self.respond(handled, key: key, to: conn)
+                    if clicks.wantsPageReceipt == true && clicks.count == 2 {
+                        self.respond(PageGestureReply(accepted: handled, savingPage: self.ringControls.isSaving(phone: clicks.phone.id, gesture: clicks.released)), key: key, to: conn)
+                    } else { self.respond(handled, key: key, to: conn) }
                     return
                 }
                 let hello = try? JSONDecoder().decode(MacHello.self, from: plain)
                 struct Sender: Decodable { var phone: PhoneIdentity? }
                 let sender = try? JSONDecoder().decode(Sender.self, from: plain)
+                if let packet = try? JSONDecoder().decode(PageCommentPacket.self, from: plain), packet.type == "page.comment" {
+                    guard let phone = sender?.phone, self.phones.contains(where: { $0.id == phone.id && $0.disconnectedAt == nil }),
+                          !packet.recordingID.isEmpty, packet.recordingID.count <= 512, !packet.words.isEmpty else { conn.cancel(); return }
+                    let result = self.ringControls.attach(packet, from: phone.id)
+                    let prefix = result == .added ? "annotated:" : result == .unavailable ? "unavailable:" : "retry:"
+                    guard let data = try? Envelope.seal(Data((prefix + packet.recordingID).utf8), key: key) else { conn.cancel(); return }
+                    conn.send(content: data, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in })
+                    return
+                }
                 if let phone = sender?.phone { self.heard(phone, hello: hello) }
                 if let hello {
                     self.respond(MacHelloReply(challenge: hello.challenge, computerName: Host.current().localizedName ?? "Mac",
-                                               notebookVersion: 1, notebookDigest: hello.phone.flatMap { self.digests[$0.id] }),
+                                               savedPageRecovery: true, notebookVersion: 1, notebookDigest: hello.phone.flatMap { self.digests[$0.id] }),
                                  key: key, to: conn)
                     return
                 }
@@ -354,7 +369,7 @@ final class Inbox: ObservableObject {
                     let annotation = sender?.phone.flatMap { phone in
                         probe.annotationIntent.flatMap { self.ringControls.annotationFocus(phone: phone.id, press: probe.pressedAt, intent: $0) }
                     }
-                    let reply = FocusReply(pageAnnotation: annotation == nil ? nil : true, nonce: probe.nonce, focus: annotation ?? self.history.atPress(probe.pressedAt, now: Date().timeIntervalSince1970))
+                    let reply = FocusReply(pageAnnotation: annotation == nil ? nil : true, durableAnnotation: annotation == nil ? nil : true, nonce: probe.nonce, focus: annotation ?? self.history.atPress(probe.pressedAt, now: Date().timeIntervalSince1970))
                     guard let payload = try? JSONEncoder().encode(reply), let data = try? Envelope.seal(payload, key: key) else {conn.cancel(); return}
                     conn.send(content: data, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in })
                     return

@@ -35,12 +35,24 @@ internal object MacLink {
     val lastReceipt: kotlinx.coroutines.flow.StateFlow<Delivery?> = delivered
     private fun appleTime() = System.currentTimeMillis() / 1000.0 - 978307200.0
 
+    @Synchronized private fun rememberPage(ctx: Context, key: String, released: Long, saving: Boolean) {
+        if (Secrets.read(ctx, "mac") != key) return
+        val prefs = ctx.book()
+        val gestures = prefs.getStringSet("mac.pageGestures", emptySet()).orEmpty()
+            .mapNotNull(String::toLongOrNull).filter { System.currentTimeMillis() - it < 30L * 86400000 }
+        val updated = if (saving) gestures + released else gestures - released
+        prefs.edit().putStringSet("mac.pageGestures", updated.distinct().sorted().takeLast(256).map(Long::toString).toSet()).apply()
+    }
+
     fun previewClicks(ctx: Context, observed: Long, hint: coredevices.ring.service.RingClickHint) {
         if (!ctx.book().getBoolean("mac.ringControls", false)) return
         scope.launch {
             val key = Secrets.read(ctx, "mac") ?: return@launch
-            runCatching { exchange(ctx, serviceName(key), key, JSONObject().put("type", hint.wireType)
-                .put("observed", observed / 1000.0)) }
+            runCatching {
+                val reply = exchange(ctx, serviceName(key), key, JSONObject().put("type", hint.wireType)
+                    .put("observed", observed / 1000.0).put("wantsPageReceipt", hint.wireType == "ring.twoPresses"))
+                if (hint.wireType == "ring.twoPresses" && reply.startsWith("{") && JSONObject(reply).optBoolean("savingPage")) rememberPage(ctx, key, observed, true)
+            }
         }
     }
 
@@ -50,8 +62,10 @@ internal object MacLink {
         if (System.currentTimeMillis() - released in -250L..12_000L) {
             scope.launch {
                 runCatching {
-                    exchange(ctx, serviceName(key), key, JSONObject().put("type", "ring.clicks")
-                        .put("count", count).put("released", released / 1000.0))
+                    if (count == 2 && ctx.book().getBoolean("mac.pageRecovery", false)) rememberPage(ctx, key, released, true)
+                    val reply = exchange(ctx, serviceName(key), key, JSONObject().put("type", "ring.clicks")
+                        .put("count", count).put("released", released / 1000.0).put("wantsPageReceipt", count == 2))
+                    if (count == 2 && reply.startsWith("{")) rememberPage(ctx, key, released, JSONObject(reply).optBoolean("savingPage"))
                 }
             }
         }
@@ -64,7 +78,7 @@ internal object MacLink {
             check(ctx.getSharedPreferences("jotring.credentials", Context.MODE_PRIVATE).edit().remove("mac").commit())
             ctx.getSharedPreferences("jotring.device", Context.MODE_PRIVATE).edit().remove("macName").apply()
             val prefs = ctx.book()
-            val edit = prefs.edit().remove("mac.ringControls")
+            val edit = prefs.edit().remove("mac.ringControls").remove("mac.pageGestures").remove("mac.pageRecovery")
             prefs.all.keys.filter { it.startsWith("mac.field.") }.forEach(edit::remove)
             edit.apply()
             delivered.value = null
@@ -93,6 +107,7 @@ internal object MacLink {
         if (state.value.label in listOf("Not paired", "Paired")) state.value = Presence(last, "Checking…")
         try {
             val name = check(ctx)
+            if (state.value.label != "Connected") JotringSpeech.retryPageComments(ctx)
             state.value = Presence(name, "Connected")
             ctx.getSharedPreferences("jotring.device", Context.MODE_PRIVATE).edit().putString("macName", name).apply()
         } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
@@ -173,7 +188,7 @@ internal object MacLink {
         val reply = JSONObject(exchange(ctx, name, invite.getString("secret"), JSONObject().put("claim", nonce)))
         val key = reply.getString("credential")
         require(reply.getString("claim").equals(nonce, true) && Base64.decode(key, Base64.DEFAULT).size == 32 && serviceName(key) == name)
-        if (Secrets.read(ctx, "mac") != key) ctx.book().edit().remove("mac.ringControls").apply()
+        if (Secrets.read(ctx, "mac") != key) ctx.book().edit().remove("mac.ringControls").remove("mac.pageGestures").remove("mac.pageRecovery").apply()
         Secrets.save(ctx, "mac", key)
     }
 
@@ -183,6 +198,7 @@ internal object MacLink {
         val reply = JSONObject(exchange(ctx, serviceName(key), key, JSONObject().put("challenge", nonce).put("sentAt", appleTime())
             .put("ringControlsEnabled", ctx.book().getBoolean("mac.ringControls", false))))
         require(reply.getString("challenge").equals(nonce, true))
+        if (Secrets.read(ctx, "mac") == key) ctx.book().edit().putBoolean("mac.pageRecovery", reply.optBoolean("savedPageRecovery")).apply()
         reply.getString("computerName")
     }
 
@@ -192,14 +208,14 @@ internal object MacLink {
             .put("holdStartedAt", press?.div(1000.0))) }
     }
 
-    private data class FocusProbe(val field: String?)
+    private data class FocusProbe(val field: String?, val durablePage: Boolean = false)
     private fun probeFocus(ctx: Context, key: String, pressed: Long, phone: JotringKeyboard.Focus?, annotationIntent: String? = null): FocusProbe? {
         val nonce = UUID.randomUUID().toString()
         val reply = runCatching { JSONObject(exchange(ctx, serviceName(key), key,
             JSONObject().put("nonce", nonce).put("pressedAt", pressed / 1000.0).put("annotationIntent", annotationIntent))) }.getOrNull()
         if (reply == null || !reply.optString("nonce").equals(nonce, true)) return null
         val focus = reply.optJSONObject("focus") ?: return FocusProbe(null)
-        return FocusProbe(focus.getString("token").takeIf { reply.optBoolean("pageAnnotation") || phone == null || focus.getDouble("activity") * 1000 > phone.activity + 1000 })
+        return FocusProbe(focus.getString("token").takeIf { reply.optBoolean("pageAnnotation") || phone == null || focus.getDouble("activity") * 1000 > phone.activity + 1000 }, reply.optBoolean("durableAnnotation"))
     }
 
     fun previewTarget(ctx: Context, pressed: Long): String? {
@@ -234,14 +250,20 @@ internal object MacLink {
         return true
     }
 
-    data class CaptureRoute(val target: String, val field: String? = null, val peer: String? = null)
+    data class CaptureRoute(val target: String, val field: String? = null, val peer: String? = null, val page: Boolean = false, val gesture: Long? = null)
 
     fun resolveCapture(ctx: Context, pressed: Long): CaptureRoute {
-        if (pressed <= 0 || System.currentTimeMillis() - pressed !in 0L..120000L) return CaptureRoute("notebook")
-        val phone = JotringKeyboard.atPress(pressed)
         val key = Secrets.read(ctx, "mac")
-        val mac = key?.let { probeFocus(ctx, it, pressed, phone, "claim")?.field }
-        if (mac != null) return CaptureRoute("mac", mac, serviceName(key))
+        val gesture = ctx.book().getStringSet("mac.pageGestures", emptySet()).orEmpty().mapNotNull(String::toLongOrNull)
+            .filter { pressed - it in 0L..40000L }.maxOrNull()
+        val pending = if (key != null && gesture != null) CaptureRoute("mac", peer = serviceName(key), page = true, gesture = gesture) else null
+        if (pressed <= 0 || System.currentTimeMillis() - pressed !in 0L..120000L) return pending ?: CaptureRoute("notebook")
+        val phone = JotringKeyboard.atPress(pressed)
+        if (key != null) {
+            val probe = probeFocus(ctx, key, pressed, phone, "claim")
+            if (probe == null && pending != null) return pending
+            if (probe?.field != null) return CaptureRoute("mac", probe.field, serviceName(key), page = probe.durablePage)
+        }
         return phone?.let { CaptureRoute("android", it.token) } ?: CaptureRoute("notebook")
     }
 
@@ -249,7 +271,19 @@ internal object MacLink {
     fun route(ctx: Context, entry: Entry, pressed: Long): Destination {
         if (entry.dictationTarget == null) return Destination.Notebook
         val prefs = ctx.book()
-        val field = prefs.getString("speech.field." + entry.id, null) ?: return Destination.Handled
+        val field = prefs.getString("speech.field." + entry.id, null)
+        if (prefs.getBoolean("speech.page." + entry.id, false)) {
+            val key = Secrets.read(ctx, "mac") ?: return Destination.Handled
+            if (serviceName(key) != prefs.getString("speech.peer." + entry.id, null)) return Destination.Handled
+            val packet = JSONObject().put("type", "page.comment").put("recordingID", entry.id)
+                .put("words", entry.text).put("pressedAt", pressed / 1000.0).put("token", field)
+            if (prefs.contains("speech.gesture." + entry.id)) packet.put("gesture", prefs.getLong("speech.gesture." + entry.id, 0) / 1000.0)
+            return when (runCatching { exchange(ctx, serviceName(key), key, packet) }.getOrNull()) {
+                "annotated:" + entry.id, "unavailable:" + entry.id -> Destination.Handled
+                else -> Destination.Retry
+            }
+        }
+        if (field == null) return Destination.Handled
         if (System.currentTimeMillis() - pressed !in 0L..120000L) return Destination.Handled
         if (entry.dictationTarget == "android") {
             JotringKeyboard.offer(entry, field)

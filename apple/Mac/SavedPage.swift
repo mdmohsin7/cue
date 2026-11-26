@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import ScreenCaptureKit
 
 typealias MacCapture = SavedCaptureNote
 
@@ -16,7 +17,60 @@ extension SavedCaptureNote {
     }
 
     static let chromium = ["com.google.Chrome", "com.microsoft.edgemac", "com.brave.Browser"]
-    static func capture(in app: NSRunningApplication) async throws -> Self {
+    @MainActor static func capture(in app: NSRunningApplication) async throws -> Self {
+        let pid = app.processIdentifier
+        let originalWindow = frontWindowID(pid)
+        var note = try await metadata(in: app)
+        guard note.excerpt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return note }
+        guard CGPreflightScreenCaptureAccess() else {
+            _ = CGRequestScreenCaptureAccess()
+            throw RingActionError("Allow Screen Recording for Jotring in System Settings, then save this window again.")
+        }
+        func isOriginalWindow() -> Bool {
+            originalWindow != nil && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid && frontWindowID(pid) == originalWindow
+        }
+        guard let originalWindow, isOriginalWindow() else { throw RingActionError("Bring the window you want to save to the front and try again.") }
+        if #available(macOS 14.0, *) {
+            let shareable = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+            guard let window = shareable.windows.first(where: { $0.windowID == originalWindow && $0.owningApplication?.processID == pid }),
+                  isOriginalWindow() else { throw RingActionError("That window is no longer available to capture.") }
+            note.windowPNG = try await windowPNG(for: window)
+        } else {
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+            defer { try? FileManager.default.removeItem(at: file) }
+            _ = try await ActionProgram.output(URL(fileURLWithPath: "/usr/sbin/screencapture"),
+                                               ["-x", "-o", "-l" + String(originalWindow), "-t", "png", file.path], timeout: 5)
+            note.windowPNG = try Data(contentsOf: file)
+        }
+        guard isOriginalWindow(), note.windowPNG?.isEmpty == false else { throw RingActionError("Couldn’t capture that window. Bring it to the front and try again.") }
+        return note
+    }
+
+    @available(macOS 14.0, *)
+    static func windowPNG(for window: SCWindow) async throws -> Data {
+        let filter = SCContentFilter(desktopIndependentWindow: window)
+        let config = SCStreamConfiguration()
+        let scale = min(CGFloat(filter.pointPixelScale), 3000 / max(1, max(window.frame.width, window.frame.height)))
+        config.width = max(1, Int(window.frame.width * scale))
+        config.height = max(1, Int(window.frame.height * scale))
+        config.showsCursor = false
+        config.ignoreShadowsSingleWindow = true
+        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+            throw RingActionError("Couldn’t encode the window screenshot.")
+        }
+        return png
+    }
+
+    private static func frontWindowID(_ pid: pid_t) -> CGWindowID? {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+        return windows?.first {
+            ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid &&
+            ($0[kCGWindowLayer as String] as? NSNumber)?.intValue == 0
+        }.flatMap { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value }
+    }
+
+    private static func metadata(in app: NSRunningApplication) async throws -> Self {
         guard let id = app.bundleIdentifier,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else {
             throw RingActionError("Bring the app you want to save from to the front.")
@@ -39,8 +93,7 @@ extension SavedCaptureNote {
             return Self(title: titleAtPress ?? "", source: browsers.contains(id) ? site(url) : name, url: url, excerpt: passage)
         }
         guard id == "com.apple.Safari" || chromium.contains(id) else {
-            guard trusted else { throw RingActionError("Allow Accessibility for Jotring to save selected text and window titles.") }
-            return try clipping(app: name, window: titleAtPress, document: document, selection: passage)
+            return (try? clipping(app: name, window: titleAtPress, document: document, selection: passage)) ?? Self(title: name, source: name)
         }
         let tab = id == "com.apple.Safari" ? "current tab of front window" : "active tab of front window"
         let title = id == "com.apple.Safari" ? "name" : "title"
@@ -61,14 +114,11 @@ extension SavedCaptureNote {
             if !passage.isEmpty {
                 return try clipping(app: name, window: titleAtPress, document: document, selection: passage)
             }
-            if error.localizedDescription.contains("-1743") {
-                throw RingActionError("Allow Jotring to access this browser in System Settings → Privacy & Security → Automation.")
-            }
-            throw RingActionError("The browser didn’t return a page. Check for an Automation prompt and try again.")
+            return Self(title: titleAtPress ?? name, source: name)
         }
         let lines = output.split(separator: "\n", maxSplits: 1)
         guard let raw = lines.first, let url = SavedPage.webURL(String(raw)) else {
-            return try clipping(app: name, window: titleAtPress, document: document, selection: passage)
+            return (try? clipping(app: name, window: titleAtPress, document: document, selection: passage)) ?? Self(title: name, source: name)
         }
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else {
             throw RingActionError("The active app changed. Bring the page to the front and try again.")
@@ -125,11 +175,13 @@ extension SavedCaptureNote {
 
 /// Only the first recording begun during the offer can annotate the page.
 /// A later network delivery is matched by both its frozen route token and button timestamp.
-struct PageAnnotationOffer {
-    let token = UUID()
+struct PageAnnotationOffer: Codable {
+    var token = UUID()
     let noteID: String
     let phone: UUID
     let opened: Double
+    var gesture: Double?
+    var completedRecording: String?
     var closed: Double?
     var press: Double?
     static let window = 12.0
