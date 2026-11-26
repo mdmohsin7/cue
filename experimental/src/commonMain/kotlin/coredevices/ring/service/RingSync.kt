@@ -156,6 +156,7 @@ data class RingButtonRelease(
     val time: Instant,
     val collectionStart: Int? = null,
     val collectionEnd: Int? = null,
+    val isClick: Boolean = false,
 )
 
 class RingSync(
@@ -351,6 +352,7 @@ class RingSync(
                 (isPaired || isFailsafe) && !syncDisabled
             }.collectLatest { syncEnabled ->
                 if (syncEnabled) {
+                    val followUp = FollowUpAudioProgress()
                     var lastIdx: Int = -1
                     var transferRange: IntRange? = null
                     logger.d { "Ring paired or failsafe ring discovered, starting scan/sync job" }
@@ -375,6 +377,31 @@ class RingSync(
                                         is SatelliteStatus.Transferring -> {
                                             logger.d { "Status ${satelliteStatus.transferStatus} $t lastRSSI = ${satelliteStatus.satellite.lastAdvertisement?.rssi} lastRxRSSI = ${satelliteStatus.satellite.state.value?.rxRSSI}" }
                                             val transferStatus = satelliteStatus.transferStatus
+                                            // When the radio baseline is unavailable after reconnect, the first
+                                            // short press in a fresh transfer is also a safe preview.
+                                            if (transferStatus is TransferStatus.TransferTypeDetermined &&
+                                                isPairedRing(satelliteStatus.satellite.id)) {
+                                                val sequence = transferStatus.buttonSequence?.trim()
+                                                val release = transferStatus.buttonReleaseTimestamp?.toEpochMilliseconds()
+                                                if (sequence == "short short" && transferStatus.final && release != null) {
+                                                    followUp.afterDouble(satelliteStatus.satellite.id, transferStatus.collectionIndex, release)
+                                                }
+                                                val start = transferStatus.collectionStartIndex
+                                                if (sequence == "short short" && transferStatus.isAudio && !transferStatus.final && start != null) {
+                                                    followUp.chunk(satelliteStatus.satellite.id, start, transferStatus.collectionIndex, t.toEpochMilliseconds())
+                                                        ?.let { routeMacClickPreview(it, RingClickHint.FollowUpAudio) }
+                                                }
+                                                val hint = when (sequence) {
+                                                    "short" -> RingClickHint.Reading.takeIf { transferStatus.final || transferStatus.collectionStartIndex == null }
+                                                    "short short" -> RingClickHint.TwoPresses.takeIf {
+                                                        transferStatus.final && transferRange?.last == transferStatus.collectionIndex
+                                                    }
+                                                    else -> null
+                                                }
+                                                if (hint != null && release != null && isRecentMacClick(release, t.toEpochMilliseconds())) {
+                                                    routeMacClickPreview(release, hint)
+                                                }
+                                            }
                                             buttonSequenceRecorder.onTransferStatus(transferStatus)
                                             if (transferStatus !is TransferStatus.TransferFailed && isPairedRing(satelliteStatus.satellite.id)) {
                                                 satelliteStatus.satellite.state.value?.firmwareVersion?.let { firmwareVersion ->
@@ -430,13 +457,18 @@ class RingSync(
                                                     is TransferStatus.TransferTypeDetermined -> {
                                                         // Unfinished audio signals transfer activity. Its arrival time
                                                         // does not establish whether the button is still down.
-                                                        if (transferStatus.isAudio && !transferStatus.final &&
-                                                            transferStatus.buttonSequence.isNullOrBlank()) {
+                                                        // While the new hold is open, the firmware may still report
+                                                        // the clicks that preceded it. They are not its release.
+                                                        val unfinishedAudio = transferStatus.isAudio && !transferStatus.final
+                                                        val carriesEarlierClicks = unfinishedAudio && transferStatus.collectionStartIndex != null &&
+                                                            transferStatus.buttonSequence?.parseAsButtonSequence()?.lastOrNull() == ButtonPress.Short
+                                                        if (unfinishedAudio && (transferStatus.buttonSequence.isNullOrBlank() || carriesEarlierClicks)) {
                                                             _ongoingAudio.tryEmit(transferStatus.satellite.id to t)
                                                         }
-                                                        transferStatus.buttonReleaseTimestamp?.let {
+                                                        transferStatus.buttonReleaseTimestamp?.takeUnless { carriesEarlierClicks }?.let {
                                                             _buttonReleases.tryEmit(RingButtonRelease(transferStatus.satellite.id, it,
-                                                                transferStatus.collectionStartIndex, transferStatus.collectionIndex))
+                                                                transferStatus.collectionStartIndex, transferStatus.collectionIndex,
+                                                                isClick = transferStatus.buttonSequence?.parseAsButtonSequence()?.lastOrNull() == ButtonPress.Short))
                                                         }
                                                         trace.markEvent("transfer_type_determined",
                                                             TraceEventData.TransferTypeDetermined(
@@ -684,7 +716,9 @@ class RingSync(
 
                                                     is TransferStatus.TransferComplete -> {
                                                         transferStatus.buttonReleaseTimestamp?.let {
-                                                            _buttonReleases.tryEmit(RingButtonRelease(transferStatus.satellite.id, it))
+                                                            _buttonReleases.tryEmit(RingButtonRelease(transferStatus.satellite.id, it,
+                                                                transferStatus.collectionStartCount.toInt(), transferStatus.collectionIndex,
+                                                                isClick = transferStatus.buttonSequence?.parseAsButtonSequence()?.lastOrNull() == ButtonPress.Short))
                                                         }
                                                         _lastSyncedAt.value = Clock.System.now()
                                                         val range = transferRange

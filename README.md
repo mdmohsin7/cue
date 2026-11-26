@@ -15,7 +15,9 @@ On either phone, tap **Try dictation** after your first transcribed note, or ope
 
 For **Mac dictation**, run Jotring on the Mac and click **+** beside Phones. On the phone, open **Settings → Mac connection → Scan Mac code** and scan the QR code while both devices are on the same local network. On iPhone, **Check connection** shows when the Mac answers. When signed out, **Notes** on the Mac can display entries from a paired iPhone over your local network. Open Jotring on the iPhone to catch up. The Mac receives dictation as text.
 
-To insert dictation into another app, enable **Auto-insert text** on the Mac, grant Accessibility access, then click into a text field and dictate.
+To insert dictation into another app, enable **Auto-insert text** in Jotring’s Mac menu bar menu, grant Accessibility access, then click into a text field and dictate.
+
+To **save for later**, sign in on the Mac and enable **Mac ring controls** on the paired phone. Double-click in any Mac app to save the current page or window to Notes. Jotring includes a web link when available and selected text when the app exposes it through Accessibility. For an app with a custom double-click action, triple-click to highlight **Save for later**, then double-click to confirm. To annotate the capture, start holding the ring within 12 seconds and speak.
 
 For **webhooks**, add an HTTPS endpoint in **Settings → Webhook**. Click once, then hold the ring to send a transcript, or open a note and choose **Send to webhook**. See the [setup guide](SETUP.md) for the request format and gesture settings.
 

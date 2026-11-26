@@ -34,7 +34,7 @@ enum AppleSpeech {
         SFSpeechRecognizer.requestAuthorization { _ in DispatchQueue.main.async { completion() } }
     }
 
-    static func transcribe(_ file: URL) async throws -> String {
+    static func transcribe(_ file: URL, hints: [String]) async throws -> String {
         guard access == .ready else { throw CocoaError(.fileReadNoPermission) }
         guard let recognizer = SFSpeechRecognizer(locale: locale), recognizer.isAvailable else {
             throw CocoaError(.featureUnsupported)
@@ -45,6 +45,7 @@ enum AppleSpeech {
         request.requiresOnDeviceRecognition = true
         request.shouldReportPartialResults = false
         request.taskHint = .dictation
+        request.contextualStrings = hints
 
         let results = AsyncThrowingStream<String, Error> { continuation in
             let timeout = DispatchWorkItem { continuation.finish(throwing: URLError(.timedOut)) }

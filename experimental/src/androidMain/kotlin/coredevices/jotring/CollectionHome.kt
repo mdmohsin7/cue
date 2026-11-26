@@ -12,11 +12,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -31,6 +33,8 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import org.json.JSONObject
 import java.text.DateFormat
 import java.util.Calendar
@@ -50,20 +54,22 @@ import java.util.UUID
         })
 }
 
-@Composable internal fun CollectionHome(tab: HomeTab, revision: Int, target: String?, targetList: String?, dismissTarget: () -> Unit, signIn: () -> Unit, openList: (String) -> Unit) {
+@Composable internal fun CollectionHome(tab: HomeTab, revision: Int, target: String?, targetList: String?, dismissTarget: () -> Unit, openList: (String) -> Unit) {
     val ctx = LocalContext.current
     val account = remember(CloudNotebook.active(ctx)) { CloudAccount.read(ctx) }
     val reminder = tab == HomeTab.Reminders
     if (account == null) {
-        CollectionPlaceholder(if (reminder) "Keep track of reminders" else "Keep your lists together",
-            if (reminder) "Sign in to save reminders and receive alerts on this phone." else "Sign in to create lists and check off items across devices.",
-            reminder) { Button(onClick = signIn) { Text("Connect an account") } }
+        SignInPanel(
+            if (reminder) "Remember it later" else "Keep your lists together",
+            if (reminder) "Sign in to set reminders with your ring and get alerts on this phone."
+            else "Sign in to add items with your ring and check them off across devices."
+        )
     } else key(account.scope, tab) {
         AccountCollection(ctx, account, reminder, revision, target, targetList, dismissTarget, openList)
     }
 }
 
-@Composable private fun CollectionPlaceholder(title: String, detail: String, reminder: Boolean, action: @Composable () -> Unit = {}) {
+@Composable private fun CollectionPlaceholder(title: String, detail: String, reminder: Boolean) {
     Box(Modifier.fillMaxSize().padding(horizontal = 32.dp), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(if (reminder) Icons.Outlined.Notifications else Icons.Outlined.Checklist, null, Modifier.size(32.dp),
@@ -71,7 +77,6 @@ import java.util.UUID
             Text(title, style = MaterialTheme.typography.titleLarge)
             Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-            action()
         }
     }
 }
@@ -164,7 +169,7 @@ import java.util.UUID
                         val top = if (index == 0) 20.dp else 5.dp
                         val bottom = if (index == group.lastIndex) 20.dp else 5.dp
                         val done = item.getBoolean("done")
-                        ListItem(modifier = Modifier.clip(RoundedCornerShape(top, top, bottom, bottom)).clickable { if (reminder) selection = item.getString("id") else toggle(item) },
+                        ListItem(modifier = Modifier.clip(RoundedCornerShape(top, top, bottom, bottom)).clickable { selection = item.getString("id") },
                             colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                             leadingContent = { Checkbox(done, onCheckedChange = { toggle(item) }, enabled = updating == null,
                                 modifier = Modifier.semantics { contentDescription = if (done) "Reopen " + item.getString("title") else "Complete " + item.getString("title") }) },
@@ -196,44 +201,87 @@ import java.util.UUID
                     Text(if (failure == null) "It may have been removed." else "Refresh to check for the latest changes.")
                 } else {
                     Text(item.getString("list"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                    Text(item.getString("title"), style = MaterialTheme.typography.headlineSmall)
-                    if (reminder) Text(DateFormat.getDateTimeInstance().format(Date(item.getLong("due_at"))))
-                    Button(onClick = { toggle(item); dismiss() }, enabled = updating == null) {
-                        Text(if (item.getBoolean("done")) "Reopen item" else "Mark complete")
-                    }
+                    SelectionContainer { Text(item.getString("title"), style = MaterialTheme.typography.headlineSmall) }
+                    Text(if (item.getBoolean("done")) "Completed" else "Open", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TextButton(onClick = ::dismiss, modifier = Modifier.align(Alignment.End)) { Text("Done") }
                 }
             }
         }
     }
 }
 
+@Serializable
+private data class CollectionDraft(
+    val title: String, val list: String, val naming: Boolean = false, val newName: String = "",
+    val due: Long, val requestId: String, val initialDue: Long = due
+)
+
+private val collectionDraftSaver = Saver<CollectionDraft, String>(
+    save = { Json.encodeToString(it) }, restore = { Json.decodeFromString<CollectionDraft>(it) }
+)
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable internal fun CreateItemSheet(ctx: Context, account: CloudAccount, reminder: Boolean, lists: List<String>, currentList: String?, existing: JSONObject?, close: () -> Unit, saved: (String) -> Unit) {
     val work = rememberCoroutineScope()
     val originalJSON = rememberSaveable(existing?.getString("id")) { existing?.toString().orEmpty() }
     val original = remember(originalJSON) { if (originalJSON.isEmpty()) null else JSONObject(originalJSON) }
-    var title by rememberSaveable { mutableStateOf(original?.getString("title").orEmpty()) }
-    var list by rememberSaveable { mutableStateOf(currentList ?: "Inbox") }
-    var naming by rememberSaveable { mutableStateOf(false) }
-    var newName by rememberSaveable { mutableStateOf("") }
-    var menu by remember { mutableStateOf(false) }
-    val destination = if (reminder) original?.getString("list") ?: "Reminders" else if (naming) newName.trim() else list
+    val defaultList = currentList ?: "Inbox"
+    val storageKey = "draft.collection.${account.owner}." + if (reminder) "reminder" else "list.${currentList.orEmpty()}"
     val originalDue = original?.getLong("due_at")
-    var due by rememberSaveable { mutableLongStateOf(originalDue ?: Calendar.getInstance().apply { add(Calendar.HOUR_OF_DAY, 1); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis) }
+    val initialDue = rememberSaveable { originalDue ?: Calendar.getInstance().apply {
+        add(Calendar.HOUR_OF_DAY, 1)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis }
+    var draft by rememberSaveable(storageKey, originalJSON, stateSaver = collectionDraftSaver) {
+        val stored = if (original == null) ctx.book().getString(storageKey, null) else null
+        mutableStateOf(stored?.let { runCatching { Json.decodeFromString<CollectionDraft>(it) }.getOrNull() }
+            ?: CollectionDraft(original?.getString("title").orEmpty(), defaultList, due = initialDue, requestId = UUID.randomUUID().toString()))
+    }
+    fun update(value: CollectionDraft) {
+        if (value == draft) return
+        draft = value.copy(requestId = UUID.randomUUID().toString())
+        if (original == null) {
+            val empty = value.title.isEmpty() && value.list == defaultList && !value.naming &&
+                value.newName.isEmpty() && value.due == value.initialDue
+            val prefs = ctx.book().edit()
+            if (empty) prefs.remove(storageKey) else prefs.putString(storageKey, Json.encodeToString(draft))
+            prefs.apply()
+        }
+    }
+    val (title, list, naming, newName, due, id) = draft
+    val destination = if (reminder) original?.getString("list") ?: "Reminders" else if (naming) newName.trim() else list
+    var menu by remember { mutableStateOf(false) }
     var picker by rememberSaveable { mutableStateOf("") }
-    val id by rememberSaveable(title, destination, due) { mutableStateOf(UUID.randomUUID().toString()) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    var confirmDiscard by rememberSaveable { mutableStateOf(false) }
+    val edited = original != null && (title != original.getString("title") || due != originalDue)
+    fun canClose(): Boolean {
+        if (busy) return false
+        if (edited) confirmDiscard = true
+        return !edited
+    }
     val focus = remember { FocusRequester() }
-    ModalBottomSheet(onDismissRequest = { if (!busy) close() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    val allowClose by rememberUpdatedState(::canClose)
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true,
+        confirmValueChange = { it != SheetValue.Hidden || allowClose() })
+    if (confirmDiscard) AlertDialog(onDismissRequest = { confirmDiscard = false }, title = { Text("Discard your edits?") },
+        confirmButton = { TextButton(onClick = close) { Text("Discard changes") } },
+        dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Keep editing") } })
+    ModalBottomSheet(onDismissRequest = { if (canClose()) close() }, sheetState = sheet) {
         Column(Modifier.fillMaxWidth().imePadding().navigationBarsPadding().verticalScroll(rememberScrollState())
             .padding(horizontal = 18.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(if (existing != null) "Edit reminder" else if (reminder) "New reminder" else "Add item", style = MaterialTheme.typography.titleMedium)
-            TextField(title, { title = it; error = "" }, Modifier.fillMaxWidth().focusRequester(focus),
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (original != null) "Edit reminder" else if (reminder) "New reminder" else "Add item",
+                    Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                IconButton(onClick = { if (canClose()) close() }, enabled = !busy) { Icon(Icons.Outlined.Close, "Close") }
+            }
+            TextField(title, { update(draft.copy(title = it)); error = "" }, Modifier.fillMaxWidth().focusRequester(focus),
                 placeholder = { Text(if (reminder) "Remind me to…" else "What needs to be done?") },
                 singleLine = true, enabled = !busy, isError = title.trim().length > 240)
             LaunchedEffect(Unit) { focus.requestFocus() }
-            if (naming) TextField(newName, { newName = it }, Modifier.fillMaxWidth(), placeholder = { Text("New list name") }, singleLine = true, enabled = !busy)
+            if (naming) TextField(newName, { update(draft.copy(newName = it)) }, Modifier.fillMaxWidth(), placeholder = { Text("New list name") }, singleLine = true, enabled = !busy)
             if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
@@ -247,26 +295,27 @@ import java.util.UUID
                             Icon(Icons.Outlined.ArrowDropDown, null)
                         }
                         DropdownMenu(menu, { menu = false }) {
-                            for (name in (listOf("Inbox") + lists).distinct()) DropdownMenuItem(text = { Text(name) }, onClick = { list = name; naming = false; menu = false })
-                            DropdownMenuItem(text = { Text("New list…") }, onClick = { naming = true; menu = false })
+                            for (name in (listOf("Inbox") + lists).distinct()) DropdownMenuItem(text = { Text(name) }, onClick = { update(draft.copy(list = name, naming = false)); menu = false })
+                            DropdownMenuItem(text = { Text("New list…") }, onClick = { update(draft.copy(naming = true)); menu = false })
                         }
                     }
                 }
-                FilledIconButton(onClick = {
-                    if (reminder && due != originalDue && due <= System.currentTimeMillis()) { error = "Choose a future time."; return@FilledIconButton }
+                Button(onClick = {
+                    if (reminder && due != originalDue && due <= System.currentTimeMillis()) { error = "Choose a future time."; return@Button }
                     busy = true
                     error = ""
                     work.launch {
                         try {
                             if (original != null) ChatStore.editReminder(ctx, account, original, title, due)
                             else ChatStore.createItem(ctx, account, id, title, destination, due.takeIf { reminder })
+                            if (original == null) ctx.book().edit().remove(storageKey).apply()
                             saved(destination)
                         } catch (c: CancellationException) { throw c }
                         catch (e: Exception) { error = e.localizedMessage ?: "Couldn’t save. Try again." }
                         finally { busy = false }
                     }
                 }, enabled = !busy && title.trim().length in 1..240 && destination.length in 1..80) {
-                    Icon(Icons.Outlined.Check, "Save")
+                    Text(if (original != null) "Save" else "Add")
                 }
             }
         }
@@ -274,10 +323,10 @@ import java.util.UUID
     if (picker.isNotEmpty()) DisposableEffect(picker) {
         val at = Calendar.getInstance().apply { timeInMillis = due }
         val dialog = if (picker == "date") DatePickerDialog(ctx, { _, year, month, date ->
-            at.set(year, month, date); due = at.timeInMillis
+            at.set(year, month, date); update(draft.copy(due = at.timeInMillis))
         }, at.get(Calendar.YEAR), at.get(Calendar.MONTH), at.get(Calendar.DAY_OF_MONTH))
         else TimePickerDialog(ctx, { _, hour, minute ->
-            at.set(Calendar.HOUR_OF_DAY, hour); at.set(Calendar.MINUTE, minute); due = at.timeInMillis
+            at.set(Calendar.HOUR_OF_DAY, hour); at.set(Calendar.MINUTE, minute); update(draft.copy(due = at.timeInMillis))
         }, at.get(Calendar.HOUR_OF_DAY), at.get(Calendar.MINUTE), android.text.format.DateFormat.is24HourFormat(ctx))
         dialog.setOnDismissListener { picker = "" }
         dialog.show()

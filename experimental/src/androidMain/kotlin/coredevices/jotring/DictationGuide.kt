@@ -154,29 +154,37 @@ import coredevices.ring.R
     val inserted = entries.any { it.time >= started && it.text.isNotBlank() && text.contains(it.text) && ctx.book().getBoolean("inserted.${it.id}", false) }
     PracticePage("Try the keyboard", if (selected) "Tap the field. Hold your ring, say a sentence, then release."
         else "Select the Jotring keyboard, then tap the field and dictate with your ring.", Icons.Outlined.Keyboard) {
-        TextField(text, { text = it }, Modifier.fillMaxWidth(), minLines = 3,
+        if (!enabled) FilledTonalButton(onClick = keyboard) { Text("Enable Jotring keyboard") }
+        else if (!selected) FilledTonalButton(onClick = { manager.showInputMethodPicker() }) { Text("Choose Jotring keyboard") }
+        if (selected) TextField(text, { text = it }, Modifier.fillMaxWidth(), minLines = 3,
             label = { Text("Practice field") }, placeholder = { Text("Your words go here") },
             shape = MaterialTheme.shapes.large,
             supportingText = if (inserted) ({ Text("Dictated into this field") }) else null)
         if (inserted) Button(onClick = finish) { Text("Finish setup") }
-        else if (!enabled) FilledTonalButton(onClick = keyboard) { Text("Set up the Jotring keyboard") }
-        else if (!selected) FilledTonalButton(onClick = { manager.showInputMethodPicker() }) { Text("Choose Jotring keyboard") }
     }
 }
 
 @Composable internal fun MacPractice(mac: MacLink.Presence, pairing: () -> Unit, finish: () -> Unit) {
     val started = rememberSaveable { System.currentTimeMillis() }
     val receipt by MacLink.lastReceipt.collectAsState()
+    val uri = androidx.compose.ui.platform.LocalUriHandler.current
     val connected = mac.label == "Connected"
     PracticePage(if (connected) "Try it on ${mac.name}" else "Connect your Mac",
-        if (connected) "Enable Auto-insert text and Accessibility on your Mac. Click in a note, then hold the ring and speak."
+        if (connected) "Turn on Auto-insert text in Jotring’s Mac menu bar menu and allow Accessibility. Click in a note, then hold the ring and speak."
         else "Open Jotring on your Mac. Keep both devices on the same Wi-Fi, then scan the pairing code.",
         Icons.Outlined.LaptopMac) {
-        if (!connected) Button(onClick = pairing) { Text("Mac connection") }
+        if (!connected) {
+            Button(onClick = pairing) { Text("Pair your Mac") }
+            TextButton(onClick = { uri.openUri("https://github.com/mdmohsin7/jotring#macos") }) { Text("Mac build instructions") }
+        }
         else receipt?.takeIf { it.pressed >= started }?.let {
             Panel { Text(it.text, Modifier.padding(20.dp), style = MaterialTheme.typography.titleLarge) }
-            Text("Your Mac received these words. Did they appear at the cursor?")
-            Button(onClick = finish) { Text("Yes, finish setup") }
+            when (it.inserted) {
+                true -> Text("Inserted at the cursor on your Mac.")
+                false -> Text("Open Jotring in the Mac menu bar and choose Recent dictations to copy your text.")
+                null -> Text("Your Mac received these words. Did they appear at the cursor?")
+            }
+            if (it.inserted != false) Button(onClick = finish) { Text(if (it.inserted == true) "Finish setup" else "Yes, finish setup") }
         }
     }
 }

@@ -24,9 +24,10 @@ internal data class Entry(
     val text: String = "",
     val kind: Kind = Kind.NOTE,
     val done: Boolean = false,
-    val due: Long = 0
+    val due: Long = 0,
+    val dictationTarget: String? = null
 ) {
-    fun json() = JSONObject().put("time", time).put("text", text).put("kind", kind.name).put("done", done).put("due", due).toString()
+    fun json() = JSONObject().put("time", time).put("text", text).put("kind", kind.name).put("done", done).put("due", due).put("dictationTarget", dictationTarget).toString()
     fun save(ctx: Context) {
         synchronized(CloudNotebook) {
             val edit = ctx.book().edit().putString("note.$id", json())
@@ -50,7 +51,7 @@ internal data class Entry(
         fun load(ctx: Context, id: String): Entry? {
             val value = ctx.book().getString("note.$id", null) ?: return null
             val obj = JSONObject(value)
-            return Entry(id, obj.getLong("time"), obj.getString("text"), Kind.valueOf(obj.getString("kind")), obj.optBoolean("done"), obj.optLong("due"))
+            return Entry(id, obj.getLong("time"), obj.getString("text"), Kind.valueOf(obj.getString("kind")), obj.optBoolean("done"), obj.optLong("due"), obj.optString("dictationTarget").ifEmpty { null })
         }
         fun all(ctx: Context) = ctx.book().all.keys.filter { it.startsWith("note.") }.map { it.removePrefix("note.") }.filter { CloudNotebook.visible(ctx, it) }.mapNotNull { load(ctx, it) }.sortedByDescending { it.time }
     }

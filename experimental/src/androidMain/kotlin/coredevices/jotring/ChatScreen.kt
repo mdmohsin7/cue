@@ -52,17 +52,14 @@ import java.util.UUID
 
 internal enum class HomeTab { Notes, Lists, Reminders }
 
-@Composable internal fun ChatScreen(revision: Int, openItem: (HomeTab, String?, String?) -> Unit, back: () -> Unit, configure: () -> Unit,
+@Composable internal fun ChatScreen(revision: Int, openItem: (HomeTab, String?, String?) -> Unit, back: () -> Unit,
     openNote: (String) -> Unit, recording: @Composable () -> Unit) {
     val ctx = LocalContext.current
     val account = remember(CloudNotebook.active(ctx)) { CloudAccount.read(ctx) }
     if (account == null) {
-        Column {
+        Column(Modifier.fillMaxSize()) {
             ChatHeader("Chat", back)
-            Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text("Sign in to ask about your notes and keep your lists and reminders together.")
-                Button(onClick = configure) { Text("Connect an account") }
-            }
+            SignInPanel("Ask your notes", "Find something you recorded, add to a list, or set a reminder.")
         }
         return
     }
@@ -85,9 +82,24 @@ internal enum class HomeTab { Notes, Lists, Reminders }
     val turns = remember(snapshot) { snapshot.getJSONArray("turns").records().sortedBy { it.getLong("created_at") } }
     val entries = remember(snapshot) { snapshot.getJSONArray("items").records() }
     val work = rememberCoroutineScope()
-    var draft by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
+    val draftKey = "draft.chat.${account.owner}"
+    val prefs = remember(ctx) { ctx.book() }
+    var draft by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        val text = prefs.getString(draftKey, "").orEmpty()
+        mutableStateOf(TextFieldValue(text, TextRange(text.length)))
+    }
     val query = draft.text
-    var id by rememberSaveable { mutableStateOf(UUID.randomUUID().toString()) }
+    var id by rememberSaveable { mutableStateOf(prefs.getString("$draftKey.id", null) ?: UUID.randomUUID().toString()) }
+    fun changeDraft(next: TextFieldValue) {
+        if (next.text != draft.text) {
+            id = UUID.randomUUID().toString()
+            val edit = prefs.edit()
+            if (next.text.isEmpty()) edit.remove(draftKey).remove("$draftKey.id")
+            else edit.putString(draftKey, next.text).putString("$draftKey.id", id)
+            edit.apply()
+        }
+        draft = next
+    }
     var posting by remember { mutableStateOf(false) }
     var followTurn by remember { mutableStateOf<String?>(null) }
     var failedSend by remember { mutableStateOf(false) }
@@ -106,7 +118,7 @@ internal enum class HomeTab { Notes, Lists, Reminders }
         work.launch {
             try {
                 Recall.ask(ctx, account, text, id)
-                draft = TextFieldValue(); id = UUID.randomUUID().toString()
+                changeDraft(TextFieldValue())
             } catch (cancel: CancellationException) { throw cancel }
             catch (e: Exception) { error = e.localizedMessage ?: "Couldn’t send."; failedSend = true }
             finally { posting = false }
@@ -138,8 +150,7 @@ internal enum class HomeTab { Notes, Lists, Reminders }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for ((label, prompt, icon) in starters) {
                         AssistChip(onClick = {
-                            draft = TextFieldValue(prompt, TextRange(prompt.length))
-                            id = UUID.randomUUID().toString()
+                            changeDraft(TextFieldValue(prompt, TextRange(prompt.length)))
                             requestFocus.requestFocus()
                             keyboard?.show()
                         }, label = { Text(label) }, leadingIcon = { Icon(icon, null, Modifier.size(16.dp)) }, shape = CircleShape)
@@ -167,9 +178,7 @@ internal enum class HomeTab { Notes, Lists, Reminders }
                     Spacer(Modifier.height(14.dp))
                     Answer(turn.getString("answer"), turn.optJSONArray("sources")?.records().orEmpty()) {
                         focus.clearFocus()
-                        val single = it.singleOrNull()
-                        val local = single?.let { s -> CloudNotebook.localSourceId(ctx, account, s.getString("id")) }
-                        if (local != null) openNote(local) else sources = it
+                        sources = it
                     }
                     for (change in turn.optJSONArray("item_changes")?.records().orEmpty()) {
                         val item = change.optString("id")
@@ -179,15 +188,21 @@ internal enum class HomeTab { Notes, Lists, Reminders }
                         if (item.isNotBlank()) AssistChip(
                             onClick = { focus.clearFocus(); openItem(tab, if (change.optBoolean("removed") && current == null) null else item,
                                 if (tab == HomeTab.Lists) destination.optString("list") else null) },
-                            label = { Text(change.optString("title").ifBlank { tab.name }, maxLines = 2) },
+                            label = { Column {
+                                Text(destination.optString("title").ifBlank { tab.name }, maxLines = 2)
+                                if (tab == HomeTab.Reminders && !change.optBoolean("removed")) {
+                                    Text(java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
+                                        .format(java.util.Date(destination.getLong("due_at"))), style = MaterialTheme.typography.bodySmall)
+                                }
+                            } },
                             leadingIcon = { Icon(if (tab == HomeTab.Reminders) Icons.Outlined.Notifications else Icons.Outlined.Checklist, null, Modifier.size(16.dp)) }
                         )
                     }
+                    if (index == 0 && turn.optJSONArray("item_changes")?.records().orEmpty().any { change ->
+                        entries.any { it.optString("id") == change.optString("id") && !it.isNull("due_at") && !it.optBoolean("done") }
+                    }) ReminderPermissions(ctx, account, alertsOnly = true)
                 }
             }
-        }
-        if (entries.any { !it.isNull("due_at") && !it.optBoolean("done") } && !ChatReminders.notificationsEnabled(ctx)) {
-            TextButton(onClick = { openItem(HomeTab.Reminders, null, null) }, modifier = Modifier.padding(start = 12.dp)) { Text("Enable reminder notifications") }
         }
         if (error.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically) {
@@ -196,8 +211,8 @@ internal enum class HomeTab { Notes, Lists, Reminders }
             if (failedSend) TextButton(onClick = ::send) { Text("Retry") }
         }
         Composer(if (posting) TextFieldValue() else draft, posting, requestFocus, { next ->
-            if (query != next.text) { id = UUID.randomUUID().toString(); error = ""; failedSend = false }
-            draft = next
+            if (query != next.text) { error = ""; failedSend = false }
+            changeDraft(next)
         }, ::send)
     }
     if (sources.isNotEmpty()) ModalBottomSheet(onDismissRequest = { sources = emptyList() }) {
@@ -209,6 +224,8 @@ internal enum class HomeTab { Notes, Lists, Reminders }
                 Column(modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                     Text(DateFormat.getDateInstance().format(Date(source.getLong("created_at"))), style = MaterialTheme.typography.labelMedium)
                     Text(source.getString("text"), style = MaterialTheme.typography.bodyMedium)
+                    val original = local?.let { Entry.load(ctx, it) }
+                    original?.let { SavedCaptureSections.read(source.getString("id"), it.text) }?.let { OriginalPageLink(it) }
                 }
             }
         }
@@ -284,7 +301,7 @@ internal enum class HomeTab { Notes, Lists, Reminders }
     }
 }
 
-@Composable internal fun ReminderPermissions(ctx: Context, account: CloudAccount) {
+@Composable internal fun ReminderPermissions(ctx: Context, account: CloudAccount, alertsOnly: Boolean = false) {
     var enabled by remember { mutableStateOf(ChatReminders.notificationsEnabled(ctx)) }
     var exact by remember { mutableStateOf(ChatReminders.exact(ctx)) }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
@@ -313,7 +330,7 @@ internal enum class HomeTab { Notes, Lists, Reminders }
             request.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else openSettings()
     }) { Text("Enable reminder notifications") }
-    else if (!exact && Build.VERSION.SDK_INT >= 31) {
+    else if (!alertsOnly && !exact && Build.VERSION.SDK_INT >= 31) {
         Text("Android may deliver reminders a little after their scheduled time.", style = MaterialTheme.typography.bodySmall)
         val settings = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, android.net.Uri.parse("package:${ctx.packageName}"))
         if (settings.resolveActivity(ctx.packageManager) != null) TextButton(onClick = { ctx.startActivity(settings) }) {

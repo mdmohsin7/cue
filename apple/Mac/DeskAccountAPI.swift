@@ -56,6 +56,11 @@ struct ChecklistItem: Codable, Identifiable, Equatable {
 }
 
 struct NoteActions: Decodable {
+    struct Clarification: Decodable {
+        let question, title: String
+        let suggested_due: Int64?
+    }
+    let clarification: Clarification?
     enum State: String, Decodable { case none, pending, done, failed }
     let state: State
     let items: [ChecklistItem]
@@ -191,6 +196,12 @@ final class DeskAccountAPI: NSObject, URLSessionTaskDelegate {
         let (data, _) = try await post(path, base: account.server, token: account.token,
                                        body: JSONEncoder().encode(["id": id]))
         return try JSONDecoder().decode(NoteActions.self, from: data)
+    }
+
+    func updateLinkedReminder(_ id: String, title: String, due: Int64, item: String?, account: AccountSession) async throws {
+        struct Update: Encodable { let id, title: String; let due: Int64; let item: String? }
+        let body = try JSONEncoder().encode(Update(id: id, title: title, due: due, item: item))
+        _ = try await post("v1/notes/reminder", base: account.server, token: account.token, body: body)
     }
 
     func reschedule(_ item: ChecklistItem, to date: Date, account: AccountSession) async throws {

@@ -25,6 +25,7 @@ struct CloudJournal: Codable {
     var pending: [String: CloudNote] = [:]
 
     mutating func record(_ item: Capture, deleted: Bool = false, importing: Bool = false) {
+        guard !item.isDictation else { return }
         guard deleted || !item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || versions[item.id] != nil else { return }
         let created = max(1, Int64(item.created.timeIntervalSince1970 * 1000))
         let stamp = max(created, (versions[item.id] ?? 0) + 1, importing ? created : Int64(Date().timeIntervalSince1970 * 1000))

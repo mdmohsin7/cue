@@ -94,9 +94,17 @@ internal object ChatStore {
         }
     }
 
-    suspend fun noteActions(ctx: Context, account: CloudAccount, id: String, retry: Boolean = false): JSONObject = withContext(Dispatchers.IO) {
+    suspend fun updateLinkedReminder(ctx: Context, account: CloudAccount, id: String, title: String, due: Long, item: String?) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            current(ctx, account)
+            CloudApi.request(account, "/v1/notes/reminder", JSONObject().put("id", id).put("title", title).put("due", due).put("item", item))
+            pull(ctx, account)
+        }
+    }
+
+    suspend fun noteActions(ctx: Context, account: CloudAccount, id: String, retry: Boolean = false, receipt: Boolean = false): JSONObject = withContext(Dispatchers.IO) {
         current(ctx, account)
-        val body = JSONObject().put("id", id)
+        val body = JSONObject().put("id", id).put("receipt", receipt)
         if (retry) CloudApi.request(account, "/v1/notes/actions/retry", body)
         current(ctx, account)
         val result = CloudApi.request(account, "/v1/notes/actions", body)

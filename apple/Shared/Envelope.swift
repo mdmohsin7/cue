@@ -11,6 +11,7 @@ struct Utterance: Codable {
     let time: Double
     // Set only when the phone was selected and the host had no field snapshot.
     var matchKeyboardFocus: Bool? = nil
+    var requestInsertionReceipt: Bool? = nil
 
     func matchesKeyboard(_ token: UUID, history: FocusHistory, now: Double) -> Bool {
         guard time > 0, time <= now, now - time <= FocusHistory.maxAge else { return false }
@@ -25,9 +26,20 @@ enum IndexCaptureActivity: String, Codable {
     var label: String {
         switch self {
         case .idle: return ""
-        case .recording: return "Ring dictation"
+        case .recording: return "Recording on ring"
         case .receiving: return "Receiving recording…"
         case .transcribing: return "Transcribing…"
+        }
+    }
+}
+enum DictationTarget: String, Codable {
+    case iphone, android, mac, notebook
+    var label: String {
+        switch self {
+        case .iphone: return "Dictation · iPhone"
+        case .android: return "Dictation · Android"
+        case .mac: return "Dictation · Mac"
+        case .notebook: return "Capture · Notebook"
         }
     }
 }
@@ -38,6 +50,7 @@ struct CaptureUpdate: Codable {
 
     var holdStartedAt: TimeInterval? = nil
 
+    var dictationTarget: DictationTarget? = nil
     static let keyboardKey = "voice.keyboardCapture.v1"
 
     func current(at now: TimeInterval) -> IndexCaptureActivity {
@@ -56,7 +69,53 @@ struct CaptureUpdate: Codable {
     static let lifetime: TimeInterval = 12
 }
 
+// A tap also advertises the collection bit. Duplicate packets from the same
+// brief press must not start recording UI. Require another observation or an audio chunk.
+struct RingHoldCandidate {
+    private var first: TimeInterval?
+    private var firstCount: Int?
+    private var sameCountSince: TimeInterval?
+    private var last: TimeInterval?
+    private(set) var pendingCount: Int?
+
+    mutating func observe(count: Int, at time: TimeInterval) -> TimeInterval? {
+        let gap = last.map { time - $0 }
+        // A short press advances the counter once. A held recording can produce
+        // several audio collections between two Bluetooth advertisements.
+        let step = pendingCount.map { (count - $0) & 255 } ?? 0
+        if first == nil || gap.map({ !(0...3).contains($0) }) != false || step > 16 {
+            first = time
+            firstCount = count
+            sameCountSince = time
+        } else if pendingCount != count {
+            sameCountSince = time
+        }
+        pendingCount = count
+        last = time
+        guard let first, let firstCount, let sameCountSince else { return nil }
+        if time - sameCountSince >= 0.4 { return sameCountSince }
+        let advance = (count - firstCount) & 255
+        if (0.4...3).contains(time - first), (4...16).contains(advance) { return first }
+        return nil
+    }
+
+    func pressForAudio(at time: TimeInterval) -> TimeInterval? {
+        guard let last, (0...3).contains(time - last) else { return nil }
+        return first
+    }
+
+    mutating func discard(first: Int?, last: Int?, released: TimeInterval) {
+        guard let count = pendingCount, let seen = self.last else { return }
+        if seen <= released {
+            self = Self()
+        } else if let first, let last, ((count - first) & 255) <= ((last - first) & 65535) {
+            self = Self()
+        }
+    }
+}
+
 struct RingButtonEvidence {
+    private var candidate = RingHoldCandidate()
     private var latestEvent = -Double.infinity
     private(set) var holdStartedAt: TimeInterval?
     private var latestCount: Int?
@@ -88,13 +147,16 @@ struct RingButtonEvidence {
         latestEvent = time
         if held {
             if latestCount == nil || !wasLive {
-                holdStartedAt = time
+                guard let press = candidate.observe(count: count, at: time) else { return false }
+                holdStartedAt = press
                 receiving = false
                 awaitingSpeech = false
             }
             latestCount = count
             validUntil = max(validUntil, min(time, now) + 6)
-        } else if latestCount != nil {
+        } else {
+            candidate = RingHoldCandidate()
+            guard latestCount != nil else { return false }
             latestCount = nil
             if wasLive {
                 receiving = true
@@ -106,11 +168,12 @@ struct RingButtonEvidence {
 
     mutating func finish(at time: TimeInterval, first: Int?, last: Int?, now: TimeInterval, expectsSpeech: Bool = false) {
         guard time.isFinite, time <= now + 0.25, time >= lastRelease else { return }
+        candidate.discard(first: first ?? last, last: last, released: time)
         if time > lastRelease {
             closedRange = nil
             lastRelease = time
         }
-        if let first, let last, now - time < 30 {
+        if let first = first ?? last, let last, now - time < 30 {
             // Collection indexes wrap at 16 bits. A range spanning a full
             // advertisement-counter cycle cannot uniquely identify a packet.
             let distance = (last - first) & 0xffff
@@ -131,7 +194,14 @@ struct RingButtonEvidence {
 
     mutating func receiveAudioChunk(at time: TimeInterval, now: TimeInterval) -> Bool {
         let deadline = time + 3
-        guard !awaitingSpeech, validUntil > now, time <= now + 0.25, deadline > now,
+        guard time <= now + 0.25, deadline > now else { return false }
+        if latestCount == nil, !receiving, let press = candidate.pressForAudio(at: time) {
+            holdStartedAt = press
+            latestCount = candidate.pendingCount
+            validUntil = deadline
+            return true
+        }
+        guard !awaitingSpeech, validUntil > now,
               deadline > validUntil else { return false }
         // The ring streams audio while its button is held. Chunks can keep an
         // observed session alive, but only a release can advance its phase.
@@ -221,10 +291,12 @@ struct FocusHistory: Codable {
 }
 
 struct FocusProbe: Codable {
+    var annotationIntent: String? = nil
     let nonce: UUID
     let pressedAt: Double
 }
 struct FocusReply: Codable {
+    var pageAnnotation: Bool? = nil
     let nonce: UUID
     let focus: FocusSpan?
 }
@@ -246,6 +318,8 @@ struct Capture: Codable, Identifiable, Equatable {
     let fromRing: Bool
     var text: String
     var kind: CaptureKind
+    var dictationTarget: DictationTarget?
+    var isDictation: Bool { dictationTarget == .iphone || dictationTarget == .mac }
     var audioOnly: Bool?
     var done = false
     var due: Date?
@@ -258,5 +332,117 @@ struct Capture: Codable, Identifiable, Equatable {
     init(_ note: Utterance) {
         self.init(id: note.id, created: note.time > 0 ? Date(timeIntervalSince1970: note.time) : Date(),
                   fromRing: true, text: note.text)
+    }
+}
+
+/// The page travels as ordinary searchable notebook text, including on older clients.
+struct SavedPage {
+    let title: String
+    let url: URL
+    let excerpt: String
+    let annotation: String
+
+    static func webURL(_ value: String) -> URL? {
+        guard let url = URL(string: value), ["http", "https"].contains(url.scheme?.lowercased()),
+              let host = url.host, !host.isEmpty, url.user == nil, url.password == nil else { return nil }
+        return url
+    }
+
+    init(title: String, url: URL, excerpt: String = "", annotation: String = "") {
+        let line = title.split(whereSeparator: \.isNewline).joined(separator: " ")
+        self.title = line.isEmpty ? url.host ?? "Saved page" : String(line.prefix(350))
+        self.url = url
+        self.excerpt = String(excerpt.trimmingCharacters(in: .whitespacesAndNewlines).prefix(4000))
+        self.annotation = annotation
+    }
+
+    var text: String {
+        var value = title + "\n" + url.absoluteString
+        if !excerpt.isEmpty {
+            value += "\n\n" + excerpt.components(separatedBy: .newlines).map { "> " + $0 }.joined(separator: "\n")
+        }
+        if !annotation.isEmpty { value += "\n\n" + annotation }
+        return value
+    }
+
+    init?(id: String, text: String) {
+        guard id.hasPrefix("web-") else { return nil }
+        let lines = text.components(separatedBy: "\n")
+        guard lines.count >= 2, let url = Self.webURL(lines[1]) else { return nil }
+        var rest = lines.dropFirst(2).drop(while: { $0.isEmpty })
+        let quote = rest.prefix(while: { $0.hasPrefix("> ") })
+        rest = rest.dropFirst(quote.count).drop(while: { $0.isEmpty })
+        self.init(title: lines[0], url: url, excerpt: quote.map { String($0.dropFirst(2)) }.joined(separator: "\n"),
+                  annotation: rest.joined(separator: "\n"))
+    }
+
+}
+
+/// Plain text keeps captured material readable in search, Recall and older notebooks.
+struct SavedCaptureNote {
+    let title: String
+    let source: String
+    let url: URL?
+    let excerpt: String
+    var annotation: String
+    var legacyBody = false
+
+    init(title: String, source: String, url: URL? = nil, excerpt: String = "", annotation: String = "") {
+        self.source = source.split(whereSeparator: \.isNewline).joined(separator: " ")
+        let heading = title.split(whereSeparator: \.isNewline).joined(separator: " ")
+        self.title = heading.isEmpty ? self.source : String(heading.prefix(350))
+        self.url = url
+        self.excerpt = excerpt
+        self.annotation = annotation
+    }
+
+    static func site(_ url: URL) -> String {
+        let host = url.host?.lowercased() ?? "Website"
+        return ["chatgpt.com", "www.chatgpt.com", "chat.openai.com"].contains(host) ? "ChatGPT" : host
+    }
+
+    var text: String {
+        var result = title + "\nFrom " + source
+        if let url { result += "\n" + url.absoluteString }
+        if !excerpt.isEmpty {
+            result += "\n\nSelected text\n" + excerpt.components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n")
+        }
+        if !annotation.isEmpty { result += "\n\nYour note\n" + annotation }
+        return result
+    }
+
+    init?(id: String, text: String) {
+        if let page = SavedPage(id: id, text: text) {
+            self.init(title: page.title, source: Self.site(page.url), url: page.url, excerpt: page.excerpt, annotation: page.annotation)
+            return
+        }
+        if id.hasPrefix("clip-") {
+            let chunks = text.components(separatedBy: "\n\n")
+            let header = chunks[0].components(separatedBy: "\n")
+            guard (1...2).contains(header.count), let title = header.first, !title.isEmpty else { return nil }
+            self.init(title: title, source: header.last ?? title, excerpt: chunks.dropFirst().joined(separator: "\n\n"))
+            legacyBody = true
+            return
+        }
+        guard id.hasPrefix("saved-") else { return nil }
+        var lines = text.components(separatedBy: "\n")[...]
+        guard let title = lines.popFirst(), let from = lines.popFirst(), from.hasPrefix("From ") else { return nil }
+        var url: URL?
+        if let line = lines.first, !line.isEmpty {
+            guard let link = SavedPage.webURL(line) else { return nil }
+            url = link
+            lines = lines.dropFirst()
+        }
+        lines = lines.drop(while: { $0.isEmpty })
+        var excerpt = ""
+        if lines.first == "Selected text" {
+            lines = lines.dropFirst()
+            let quotes = lines.prefix(while: { $0.hasPrefix("> ") })
+            excerpt = quotes.map { String($0.dropFirst(2)) }.joined(separator: "\n")
+            lines = lines.dropFirst(quotes.count).drop(while: { $0.isEmpty })
+        }
+        guard lines.isEmpty || lines.first == "Your note" else { return nil }
+        self.init(title: title, source: String(from.dropFirst(5)), url: url, excerpt: excerpt,
+                  annotation: lines.dropFirst().joined(separator: "\n"))
     }
 }

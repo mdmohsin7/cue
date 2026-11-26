@@ -18,7 +18,10 @@ internal enum class SpeechProvider(val key: String, val label: String, val model
 
     fun transcribe(ctx: Context, file: File, owner: String? = Vocabulary.scope(ctx)): String {
         if (this == Hosted) return hosted(ctx, file, owner).getString("text")
-        return Spelling.apply(Vocabulary.rules(ctx, owner), Whistle.transcribe(ctx, file))
+        val rules = Vocabulary.rules(ctx, owner)
+        val keywords = rules.sortedByDescending { it.updated }.map { it.spelling }
+            .filter { it.isNotBlank() }.distinct().take(20).joinToString("\n")
+        return Spelling.apply(rules, Whistle.transcribe(ctx, file, keywords))
     }
 
     fun hosted(ctx: Context, file: File, owner: String?, notebookId: String? = null, recordedAt: Long = 0): org.json.JSONObject {
@@ -34,6 +37,7 @@ internal enum class SpeechProvider(val key: String, val label: String, val model
             conn.setRequestProperty("Authorization", "Bearer " + account.token)
             conn.setRequestProperty("X-Jotring-Destination", if (notebookId == null) "text" else "notebook")
             if (notebookId != null) {
+                conn.setRequestProperty("Prefer", "respond-async")
                 conn.setRequestProperty("X-Jotring-Recording", notebookId)
                 conn.setRequestProperty("X-Jotring-Recorded-At", recordedAt.toString())
                 conn.setRequestProperty("X-Jotring-Timezone", java.util.TimeZone.getDefault().id)

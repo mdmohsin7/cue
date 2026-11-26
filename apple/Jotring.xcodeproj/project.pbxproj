@@ -20,6 +20,12 @@
 		A41D00000000000000000122 /* Vocabulary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A41D00000000000000000123 /* Vocabulary.swift */; };
 		DA0011010000000000000001 /* IndexStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0011010000000000000002 /* IndexStyle.swift */; };
 		DA0011020000000000000001 /* ring.png in Resources */ = {isa = PBXBuildFile; fileRef = DA0011020000000000000002 /* ring.png */; };
+		D800D06A56E121C7E3384D59 /* RingControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B1792065AAE84A23FED1EDC /* RingControls.swift */; };
+		BCE2B1A7C32DF64F71915707 /* RingAction.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F981CCCDD83B238A61B1FB6 /* RingAction.swift */; };
+		79C1F928E4531849EAB3CB5C /* RingControlsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DABABDA0D6137C033C94F348 /* RingControlsView.swift */; };
+		5E245E3ADB2E70C3CBF72839 /* AgentApprovalServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACAB0C2BCB22F3DAA401B998 /* AgentApprovalServer.swift */; };
+		3C9536484FC51DF07672CF7C /* SavedPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = EEEE06CB431B25BC1D9F0F1C /* SavedPage.swift */; };
+		AA6FA03CF5D56DE2A46E1542 /* jotring_permission.py in Resources */ = {isa = PBXBuildFile; fileRef = 015BBC88510B9EA97BA77DDC /* jotring_permission.py */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -38,6 +44,12 @@
 		C9CDFBD305388A6FBECD7CB1 /* Inbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Inbox.swift; sourceTree = "<group>"; };
 		E660C7AF71A97E3B8FF6EC9B /* JotringApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JotringApp.swift; sourceTree = "<group>"; };
 		DA0011020000000000000002 /* ring.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = ring.png; path = "../iosApp/iosApp/Assets.xcassets/IndexSketch.imageset/ring.png"; sourceTree = SOURCE_ROOT; };
+		5B1792065AAE84A23FED1EDC /* RingControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RingControls.swift; sourceTree = "<group>"; };
+		1F981CCCDD83B238A61B1FB6 /* RingAction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RingAction.swift; sourceTree = "<group>"; };
+		DABABDA0D6137C033C94F348 /* RingControlsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RingControlsView.swift; sourceTree = "<group>"; };
+		ACAB0C2BCB22F3DAA401B998 /* AgentApprovalServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentApprovalServer.swift; sourceTree = "<group>"; };
+		EEEE06CB431B25BC1D9F0F1C /* SavedPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedPage.swift; sourceTree = "<group>"; };
+		015BBC88510B9EA97BA77DDC /* jotring_permission.py */ = {isa = PBXFileReference; lastKnownFileType = text.script.python; path = Hooks/jotring_permission.py; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -57,6 +69,12 @@
 			isa = PBXGroup;
 			children = (
 				DA0011030000000000000002 /* Assets.xcassets */,
+				5B1792065AAE84A23FED1EDC /* RingControls.swift */,
+				1F981CCCDD83B238A61B1FB6 /* RingAction.swift */,
+				DABABDA0D6137C033C94F348 /* RingControlsView.swift */,
+				ACAB0C2BCB22F3DAA401B998 /* AgentApprovalServer.swift */,
+				EEEE06CB431B25BC1D9F0F1C /* SavedPage.swift */,
+				015BBC88510B9EA97BA77DDC /* jotring_permission.py */,
 				00AC281C621F3A0E544F208F /* DeskAccount.swift */,
 				5C69B01C791E0F4AC91F3763 /* DeskAccountAPI.swift */,
 				34A14B63FA53468E6C6FD1D3 /* DeskCloudView.swift */,
@@ -138,7 +156,7 @@
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
-        DA0011020000000000000003 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (DA0011020000000000000001 /* ring.png in Resources */, DA0011030000000000000001 /* Assets.xcassets in Resources */,); runOnlyForDeploymentPostprocessing = 0; };
+        DA0011020000000000000003 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (AA6FA03CF5D56DE2A46E1542 /* jotring_permission.py in Resources */, DA0011020000000000000001 /* ring.png in Resources */, DA0011030000000000000001 /* Assets.xcassets in Resources */,); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -151,6 +169,11 @@
 				A41D00000000000000000112 /* BrowserLogin.swift in Sources */,
 				A41D00000000000000000122 /* Vocabulary.swift in Sources */,
 				DA0011010000000000000001 /* IndexStyle.swift in Sources */,
+				D800D06A56E121C7E3384D59 /* RingControls.swift in Sources */,
+				BCE2B1A7C32DF64F71915707 /* RingAction.swift in Sources */,
+				79C1F928E4531849EAB3CB5C /* RingControlsView.swift in Sources */,
+				5E245E3ADB2E70C3CBF72839 /* AgentApprovalServer.swift in Sources */,
+				3C9536484FC51DF07672CF7C /* SavedPage.swift in Sources */,
 				5FC3E62D4DFC4B27B92E9270 /* DeskAccount.swift in Sources */,
 				69C1273A233EA040AF7C7E7C /* DeskAccountAPI.swift in Sources */,
 				9E155EFBC4D3BBB4AA193922 /* DeskCloudView.swift in Sources */,

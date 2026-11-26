@@ -12,7 +12,12 @@ final class VoiceDispatch: ObservableObject {
     private var sendingToAgent = Set<String>()
     private var observer: NSObjectProtocol?
     @Published var status = ""
-    @Published private(set) var lastMacReceipt: Utterance?
+    struct MacReceipt {
+        let text: String
+        let time: Double
+        let inserted: Bool?
+    }
+    @Published private(set) var lastMacReceipt: MacReceipt?
     private lazy var keyboardStore: UserDefaults? = {
         let group = "group." + (Bundle.main.bundleIdentifier ?? "") + ".dictation"
         guard FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) != nil else { return nil }
@@ -71,7 +76,14 @@ final class VoiceDispatch: ObservableObject {
         }
         for (slot, _, route) in rows where route == "saved" {
             let record = prefs.dictionary(forKey: slot)
-            if record?["hosted"] as? Bool == true && record?["archived"] as? Bool == true { prefs.removeObject(forKey: slot) }
+            guard record?["archived"] as? Bool == true else { continue }
+            if record?["notebookCapture"] as? Bool == true, record?["analyzeCapture"] as? Bool == true, let scope = record?["scope"] as? String,
+               CloudSession.read()?.scope == scope, let text = record?["text"] as? String,
+               let id = record?["id"] as? String, let time = record?["time"] as? Double {
+                do { try Notebook.shared.notebook(for: scope).queueCapture(Utterance(id: id, text: text, time: time), scope: scope) }
+                catch { continue }
+            }
+            prefs.removeObject(forKey: slot)
         }
         for (slot, note, route) in rows where route == "agent" {
             guard sendingToAgent.insert(slot).inserted else { continue }
@@ -88,7 +100,6 @@ final class VoiceDispatch: ObservableObject {
                         background = UIApplication.shared.beginBackgroundTask(withName: "Jotring ring chat") { endBackground() }
                         defer { endBackground() }
                         do {
-                            if note.text.localizedCaseInsensitiveContains("remind"), UIApplication.shared.applicationState == .active { _ = await ChatAlerts.shared.requestPermission() }
                             let answer = try await cloud.ask(note.text, id: id)
                             guard cloud.session?.generation == session.generation else { throw CancellationError() }
                             cloud.presentRingAnswer(answer, showChat: false)
@@ -138,10 +149,14 @@ final class VoiceDispatch: ObservableObject {
             status = field == nil ? "Saved for review" : "Sent to iPhone keyboard"
             DispatchQueue.main.async { self.drain() }
         }
-        if route == "phone" { saveForPhone(nil); return }
+        if route == "phone" { saveForPhone((prefs.dictionary(forKey: slot)?["field"] as? String).flatMap(UUID.init(uuidString:))); return }
         let age = Date().timeIntervalSince1970 - note.time
         if age < 0 || age > FocusHistory.maxAge { saveForPhone(nil, notebookConfirmed: age >= 0); return }
-        guard let credential = PairedMac.shared.credential else { saveForPhone(phone?.token, checkKeyboard: true, notebookConfirmed: true); return }
+        guard let credential = PairedMac.shared.credential else {
+            if route == "mac" { saveForPhone(nil) }
+            else { saveForPhone(phone?.token, checkKeyboard: true, notebookConfirmed: true) }
+            return
+        }
         func exchange(_ data: Data, completion: @escaping (Data?) -> Void) {
             inFlight = true
             PairedMac.shared.send(data, credential: credential) { reply in
@@ -151,24 +166,32 @@ final class VoiceDispatch: ObservableObject {
             }
         }
         func deliver(_ field: UUID?) {
+            note.requestInsertionReceipt = true
             note.field = field
             guard let data = try? JSONEncoder().encode(note) else { saveForPhone(nil); return }
             exchange(data) { reply in
-                if reply == Data(("received:" + note.id).utf8) {
-                    self.prefs.removeObject(forKey: slot); self.lastMacReceipt = note; self.status = "Received by Mac"; self.drain()
+                let inserted = reply == Data(("inserted:" + note.id).utf8)
+                let saved = reply == Data(("saved:" + note.id).utf8)
+                let annotated = reply == Data(("annotated:" + note.id).utf8)
+                if annotated || inserted || saved || reply == Data(("received:" + note.id).utf8) {
+                    self.prefs.removeObject(forKey: slot)
+                    self.lastMacReceipt = MacReceipt(text: note.text, time: note.time, inserted: inserted ? true : (saved ? false : nil))
+                    self.status = annotated ? "Added to saved page" : inserted ? "Inserted on Mac" : (saved ? "Saved in Recent dictations on Mac" : "Received by Mac")
+                    self.drain()
                 } else if reply == Data(("deferred:" + note.id).utf8) { saveForPhone(nil) }
                 else { self.unconfirmed.insert(slot); self.status = "Mac delivery unconfirmed. Retry when connected."; self.drain() }
             }
         }
         if route == "mac" {
+            if let peer = prefs.dictionary(forKey: slot)?["peer"] as? String, peer != MacService.name(for: credential) { saveForPhone(nil); return }
             deliver((prefs.dictionary(forKey: slot)?["field"] as? String).flatMap(UUID.init(uuidString:)))
             return
         }
-        let probe = FocusProbe(nonce: UUID(), pressedAt: note.time)
+        let probe = FocusProbe(annotationIntent: "claim", nonce: UUID(), pressedAt: note.time)
         guard let data = try? JSONEncoder().encode(probe) else { saveForPhone(phone?.token, checkKeyboard: true); return }
         exchange(data) { data in
             let reply = data.flatMap { try? JSONDecoder().decode(FocusReply.self, from: $0) }
-            guard reply?.nonce == probe.nonce, let mac = reply?.focus, macWins(phone: phone, mac: mac) else {
+            guard reply?.nonce == probe.nonce, let mac = reply?.focus, reply?.pageAnnotation == true || macWins(phone: phone, mac: mac) else {
                 saveForPhone(phone?.token, checkKeyboard: true, notebookConfirmed: data == nil || (reply?.nonce == probe.nonce && reply?.focus == nil)); return
             }
             var row = self.prefs.dictionary(forKey: slot) ?? [:]
@@ -177,23 +200,24 @@ final class VoiceDispatch: ObservableObject {
             deliver(mac.token)
         }
     }
-    @MainActor func hostedNotebook(at time: Double) async -> Bool {
+    // Resolve against the button-press timestamp once, before recognition or retries can age out focus.
+    @MainActor func recordingRoute(at time: Double) async -> [String: String] {
         let now = Date().timeIntervalSince1970
-        if time <= 0 || time > now { return false }
-        if now - time > FocusHistory.maxAge { return true }
+        guard time > 0, (0...FocusHistory.maxAge).contains(now - time) else { return ["target": "saved"] }
         let phone = keyboardStore?.data(forKey: "voice.keyboardFocus.v1")
             .flatMap { try? JSONDecoder().decode(FocusHistory.self, from: $0) }?
             .atPress(time, now: now, activeKeyboard: true)
-        if phone != nil { return false }
-        guard let credential = PairedMac.shared.credential else { return true }
-        let probe = FocusProbe(nonce: UUID(), pressedAt: time)
-        guard let bytes = try? JSONEncoder().encode(probe) else { return false }
+        let local = phone.map { ["target": "phone", "field": $0.token.uuidString] } ?? ["target": "saved"]
+        guard let credential = PairedMac.shared.credential else { return local }
+        let probe = FocusProbe(annotationIntent: "claim", nonce: UUID(), pressedAt: time)
+        guard let bytes = try? JSONEncoder().encode(probe) else { return local }
         let data: Data? = await withCheckedContinuation { continuation in
             PairedMac.shared.send(bytes, credential: credential) { continuation.resume(returning: $0) }
         }
-        guard let data else { return true }
-        guard let reply = try? JSONDecoder().decode(FocusReply.self, from: data), reply.nonce == probe.nonce else { return false }
-        return reply.focus == nil
+        guard PairedMac.shared.credential == credential, let data,
+              let reply = try? JSONDecoder().decode(FocusReply.self, from: data), reply.nonce == probe.nonce,
+              let mac = reply.focus, reply.pageAnnotation == true || macWins(phone: phone, mac: mac) else { return local }
+        return ["target": "mac", "field": mac.token.uuidString, "peer": MacService.name(for: credential)]
     }
 
     @MainActor private func previewRecall(_ display: RecallDisplay, for note: Utterance, generation: String) async -> Bool {
@@ -253,10 +277,11 @@ private extension TranscriptionProvider {
         }
     }
 
-    @MainActor func transcribeLocally(_ wav: URL) async throws -> String {
+    @MainActor func transcribeLocally(_ wav: URL, vocabulary: [Spelling]) async throws -> String {
+        let hints = vocabulary.sorted { $0.updated > $1.updated }.map(\.spelling).filter { !$0.isEmpty }.prefix(20)
         switch self {
-        case .appleSpeech: return try await AppleSpeech.transcribe(wav)
-        case .onDevice: return try await LocalWhistle.shared.transcribe(wav)
+        case .appleSpeech: return try await AppleSpeech.transcribe(wav, hints: Array(hints))
+        case .onDevice: return try await LocalWhistle.shared.transcribe(wav, keywords: hints.joined(separator: "\n"))
         default: throw URLError(.unsupportedURL)
         }
     }
@@ -267,6 +292,7 @@ private extension TranscriptionProvider {
 final class RingSpeech: ObservableObject {
     static let shared = RingSpeech()
     private let prefs = UserDefaults.standard
+    private var resolvingRoutes = Set<String>()
     private(set) var transcribingID: String?
     @Published private(set) var isTranscribing = false
     private var uploadTime: UIBackgroundTaskIdentifier = .invalid
@@ -312,6 +338,7 @@ final class RingSpeech: ObservableObject {
         request.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
         request.setValue(notebook ? "notebook" : "text", forHTTPHeaderField: "X-Jotring-Destination")
         if notebook {
+            request.setValue("respond-async", forHTTPHeaderField: "Prefer")
             request.setValue(id, forHTTPHeaderField: "X-Jotring-Recording")
             request.setValue(String(Int64(time * 1000)), forHTTPHeaderField: "X-Jotring-Recorded-At")
             request.setValue(TimeZone.current.identifier, forHTTPHeaderField: "X-Jotring-Timezone")
@@ -324,9 +351,25 @@ final class RingSpeech: ObservableObject {
             let detail = try? JSONDecoder().decode(Failure.self, from: data)
             throw CloudIssue.http(status, detail?.error ?? "Hosted transcription returned HTTP \(status).")
         }
-        struct Reply: Decodable { let text: String; let receipt: CaptureReceipt? }
+        struct Reply: Decodable { let text: String; let receipt: CaptureReceipt?; let analysis_queued: Bool? }
         let reply = try JSONDecoder().decode(Reply.self, from: data)
-        if let receipt = reply.receipt {
+        if reply.analysis_queued == true {
+            Task { @MainActor in
+                let cloud = JotringAccount.shared
+                for seconds in [1, 2, 4, 8, 16, 30] {
+                    try await Task.sleep(nanoseconds: UInt64(seconds) * 1_000_000_000)
+                    guard cloud.session?.generation == account.generation else { return }
+                    guard let actions = try? await cloud.noteActions(id: id, includeReceipt: true) else { continue }
+                    guard cloud.session?.generation == account.generation else { return }
+                    if let receipt = actions.receipt {
+                        cloud.presentRingAnswer(RecallDisplay(turnID: receipt.id, question: receipt.question,
+                            result: RecallAnswer(answer: receipt.answer, sources: [], mode: "model")), showChat: false)
+                        try await cloud.reloadChat()
+                    }
+                    if actions.state != .pending { return }
+                }
+            }
+        } else if let receipt = reply.receipt {
             let cloud = JotringAccount.shared
             cloud.presentRingAnswer(RecallDisplay(turnID: receipt.id, question: receipt.question,
                 result: RecallAnswer(answer: receipt.answer, sources: [], mode: "model")), showChat: false)
@@ -344,7 +387,7 @@ final class RingSpeech: ObservableObject {
         let wav = URL(fileURLWithPath: path)
         let rules = Vocabulary.rules(Notebook.shared.cloudScope)
         if service == .hosted { return try await hosted(wav, scope: Notebook.shared.cloudScope) }
-        return Spelling.apply(rules, to: try await service.transcribeLocally(wav))
+        return Spelling.apply(rules, to: try await service.transcribeLocally(wav, vocabulary: rules))
     }
 
     private func retryLater() {
@@ -365,8 +408,26 @@ final class RingSpeech: ObservableObject {
             let ownerKey = "voice.recordingScope." + id
             if prefs.object(forKey: ownerKey) == nil { prefs.set(Notebook.shared.cloudScope ?? "", forKey: ownerKey) }
             let scope = prefs.string(forKey: ownerKey).flatMap { $0.isEmpty ? nil : $0 }
-            if prefs.string(forKey: "voice.agent." + id)?.hasPrefix("ask:") == true { continue }
-            do { try Notebook.shared.notebook(for: scope, recording: id).saveRecording(id: id, pressedAt: prefs.double(forKey: slot)) }
+            let agent = prefs.string(forKey: "voice.agent." + id)
+            let routeKey = "voice.captureRoute." + id
+            let pressed = prefs.double(forKey: slot)
+            if prefs.dictionary(forKey: routeKey) == nil {
+                guard resolvingRoutes.insert(id).inserted else { continue }
+                Task { @MainActor in
+                    let route: [String: String]
+                    if agent != nil { route = ["target": "agent"] }
+                    else if prefs.object(forKey: "voice.hostedNotebook." + id) as? Bool == true { route = ["target": "saved"] }
+                    else { route = await VoiceDispatch.shared.recordingRoute(at: pressed) }
+                    if prefs.object(forKey: slot) != nil { prefs.set(route, forKey: routeKey) }
+                    resolvingRoutes.remove(id)
+                    drain()
+                }
+                continue
+            }
+            if agent?.hasPrefix("ask:") == true { continue }
+            let route = prefs.dictionary(forKey: routeKey)?["target"] as? String
+            let target: DictationTarget? = route == "mac" ? .mac : (route == "phone" ? .iphone : nil)
+            do { try Notebook.shared.notebook(for: scope, recording: id).saveRecording(id: id, pressedAt: pressed, target: target) }
             catch {
                 Notebook.shared.issue = "Couldn’t save the recording to Notebook. Reopen Jotring to retry."
                 return
@@ -376,13 +437,14 @@ final class RingSpeech: ObservableObject {
         let service = provider
         isConfigured = service.configured
         guard isConfigured else { return }
-        guard let slot = pending.min(by: { prefs.double(forKey: $0) < prefs.double(forKey: $1) }) else { return }
+        guard let slot = pending.filter({ prefs.dictionary(forKey: "voice.captureRoute." + String($0.dropFirst("voice.audio.".count))) != nil }).min(by: { prefs.double(forKey: $0) < prefs.double(forKey: $1) }) else { return }
         let id = String(slot.dropFirst("voice.audio.".count))
         let outcome = "voice.audioOutcome." + id
         let ownerKey = "voice.recordingScope." + id
         let scope = prefs.string(forKey: ownerKey).flatMap { $0.isEmpty ? nil : $0 }
         if prefs.object(forKey: outcome) != nil || prefs.object(forKey: "voice.out." + id) != nil || (try? Notebook.shared.notebook(for: scope, recording: id).finishedRecording(id)) == true {
             prefs.removeObject(forKey: ownerKey)
+            prefs.removeObject(forKey: "voice.captureRoute." + id)
             prefs.removeObject(forKey: slot)
             DispatchQueue.main.async { self.drain() }
             return
@@ -396,6 +458,7 @@ final class RingSpeech: ObservableObject {
         Task { @MainActor in
             do {
                 guard let path = try await IndexNoteAudio().recordingPath(id: id) else {
+                    prefs.removeObject(forKey: "voice.captureRoute." + id)
                     prefs.set("missingFile", forKey: outcome)
                     prefs.removeObject(forKey: slot)
                     finishPreparation()
@@ -407,20 +470,14 @@ final class RingSpeech: ObservableObject {
                     var notebook = false
                     let text: String
                     if service == .hosted {
-                        let routeKey = "voice.hostedNotebook." + id
-                        if let pinned = prefs.object(forKey: routeKey) as? Bool { notebook = pinned }
-                        else {
-                            if prefs.string(forKey: "voice.agent." + id) == nil {
-                                notebook = await VoiceDispatch.shared.hostedNotebook(at: prefs.double(forKey: slot))
-                            }
-                            prefs.set(notebook, forKey: routeKey)
-                        }
+                        notebook = prefs.dictionary(forKey: "voice.captureRoute." + id)?["target"] as? String == "saved"
                         text = try await hosted(wav, scope: scope, notebook: notebook, id: id, time: prefs.double(forKey: slot))
-                    } else { text = try await service.transcribeLocally(wav) }
+                    } else { text = try await service.transcribeLocally(wav, vocabulary: Vocabulary.rules(scope)) }
                     guard provider == service else { finishPreparation(); return }
                     saveTranscript(text, id: id, slot: slot, hosted: service == .hosted, notebook: notebook)
                 } catch TranscriptionFailure.noSpeech {
                     guard provider == service else { finishPreparation(); return }
+                    prefs.removeObject(forKey: "voice.captureRoute." + id)
                     prefs.set("noSpeech", forKey: outcome)
                     prefs.removeObject(forKey: slot)
                     keyboardIssue(TranscriptionFailure.noSpeech.message)
@@ -440,7 +497,8 @@ final class RingSpeech: ObservableObject {
         let time = prefs.double(forKey: slot)
         let agent = prefs.string(forKey: "voice.agent." + id)
         var row: [String: Any] = ["id": id, "text": text, "time": time, "target": agent == nil ? "auto" : "agent"]
-        if notebook { row["target"] = "saved" }
+        if let route = prefs.dictionary(forKey: "voice.captureRoute." + id) { row.merge(route) { _, new in new } }
+        row["notebookCapture"] = row["target"] as? String == "saved"
         row["analyzeCapture"] = !hosted && prefs.bool(forKey: "voice.analyzeLocalCaptures")
         row["hosted"] = hosted
         row["agent"] = agent
@@ -449,6 +507,7 @@ final class RingSpeech: ObservableObject {
         row["text"] = hosted ? text : Spelling.apply(Vocabulary.rules(scope), to: text)
         row["scope"] = scope
         prefs.set(row, forKey: "voice.out." + id)
+        prefs.removeObject(forKey: "voice.captureRoute." + id)
         prefs.removeObject(forKey: "voice.hostedNotebook." + id)
         prefs.removeObject(forKey: "voice.agent." + id)
         prefs.removeObject(forKey: key)
@@ -470,6 +529,8 @@ final class RingSpeech: ObservableObject {
 }
 
 struct VoicePanel: View {
+    @State private var pendingDelivery = !DeliveryQueueSettings.rows.isEmpty
+    @State private var queueOpen = false
     let reopenSetup: () -> Void
     @State private var showingRing = false
     @State private var showingDictationGuide = false
@@ -482,6 +543,7 @@ struct VoicePanel: View {
                 NavigationLink(destination: TranscriptionSettings()) {
                     row("waveform", "Transcription", speech.isConfigured ? speech.provider.name : "Set up")
                 }
+                NavigationLink(destination: DictationHistoryView()) { row("clock.arrow.circlepath", "Recent dictations") }
                 NavigationLink(destination: KeyboardSettings()) {
                     row("keyboard", "iPhone keyboard")
                 }
@@ -502,8 +564,10 @@ struct VoicePanel: View {
             Section {
                 NavigationLink(destination: SpokenRepliesSettings()) { row("headphones", "Spoken replies") }
                 NavigationLink(destination: AlertSettings()) { row("bell", "Notifications") }
-                NavigationLink(destination: DeliveryQueueSettings()) {
-                    row("tray", "Delivery queue", dispatch.canRetry ? "Needs attention" : nil)
+                if pendingDelivery || dispatch.canRetry || queueOpen {
+                    NavigationLink(destination: DeliveryQueueSettings(), isActive: $queueOpen) {
+                        row("tray", "Delivery queue", dispatch.canRetry ? "Needs attention" : nil)
+                    }
                 }
             } header: { Text("Delivery").textCase(nil).font(.subheadline.weight(.medium)) }
             .listRowBackground(IndexStyle.surface)
@@ -512,6 +576,11 @@ struct VoicePanel: View {
                 Button("Ring setup guide", action: reopenSetup)
             }.listRowBackground(IndexStyle.surface)
         }.indexFormSurface().tint(IndexStyle.accent)
+        .onAppear { pendingDelivery = !DeliveryQueueSettings.rows.isEmpty }
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+            let pending = !DeliveryQueueSettings.rows.isEmpty
+            if pendingDelivery != pending { pendingDelivery = pending }
+        }
         .sheet(isPresented: $showingRing) { RingDetailsScreen() }
         .sheet(isPresented: $showingDictationGuide) {
             DictationSetupGuide { showingDictationGuide = false }
@@ -558,6 +627,7 @@ struct TranscriptionSettings: View {
                 choice(.onDevice)
                 if speech.provider.isLocal && cloud.session != nil {
                     Toggle("Find reminders on my server", isOn: $analyzeLocalCaptures)
+                        .tint(IndexStyle.toggleOn)
                 }
             } header: {
                 Text("On this iPhone").textCase(nil).font(.subheadline.weight(.medium))
@@ -593,20 +663,53 @@ struct TranscriptionSettings: View {
 }
 
 struct KeyboardSettings: View {
+    @State private var practicing = false
     @AppStorage("voice.keyPreviews", store: UserDefaults(suiteName: "group." + (Bundle.main.bundleIdentifier ?? "") + ".dictation"))
     private var previews = true
 
     var body: some View {
         Form {
-            Section { Toggle("Character previews", isOn: $previews) } footer: {
+            Section {
+                Toggle("Character previews", isOn: $previews)
+                    .tint(IndexStyle.toggleOn)
+            } footer: {
                 Text("Show the letter above your finger as you type.")
             }
-            Section("Keyboard setup") {
-                Text("In iPhone Settings, open General → Keyboard → Keyboards and add Jotring.")
-                Text("Enable Allow Full Access so the keyboard can receive transcripts from the ring.")
-                Text("In a text field, hold the globe and choose Jotring.")
+            Section {
+                NavigationLink(isActive: $practicing) {
+                    PhoneDictationPractice { practicing = false }
+                } label: { Label("Set up and try dictation", systemImage: "keyboard") }
             }
         }.indexFormSurface().navigationTitle("iPhone keyboard")
+    }
+}
+
+private struct DictationHistoryView: View {
+    @ObservedObject private var notebook = Notebook.shared
+    @State private var selected: Capture?
+
+    var body: some View {
+        List {
+            if notebook.dictations.isEmpty {
+                Text("Words you dictate into an iPhone or Mac text field appear here.")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(notebook.dictations) { item in
+                Button { selected = item } label: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(item.text.isEmpty ? "Audio recording" : item.text).lineLimit(3)
+                        Text("\(item.dictationTarget == .mac ? "Mac" : "iPhone") · \(item.created.formatted(date: .abbreviated, time: .shortened))")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                .contextMenu {
+                    if !item.text.isEmpty {
+                        Button { UIPasteboard.general.string = item.text } label: { Label("Copy text", systemImage: "doc.on.doc") }
+                    }
+                }
+            }
+        }.indexFormSurface().navigationTitle("Recent dictations")
+        .sheet(item: $selected) { NotebookEditor($0, notebook: notebook, isNew: false) }
     }
 }
 
@@ -615,7 +718,7 @@ private struct DeliveryQueueSettings: View {
     @State private var discarded: String?
     @State private var pending: [(id: String, text: String)] = []
 
-    private var rows: [(id: String, text: String)] {
+    fileprivate static var rows: [(id: String, text: String)] {
         UserDefaults.standard.dictionaryRepresentation().compactMap { key, value in
             guard key.hasPrefix("voice.out."), let row = value as? [String: Any], let text = row["text"] as? String else { return nil }
             return (key, text)
@@ -642,15 +745,15 @@ private struct DeliveryQueueSettings: View {
                 }
             }
         }.indexFormSurface().navigationTitle("Delivery queue")
-        .onAppear { pending = rows }
+        .onAppear { pending = Self.rows }
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
-            let updated = rows
+            let updated = Self.rows
             if !pending.elementsEqual(updated, by: { $0.id == $1.id && $0.text == $1.text }) { pending = updated }
         }
         .confirmationDialog("Discard this pending delivery?", isPresented: Binding(
             get: { discarded != nil }, set: { if !$0 { discarded = nil } })) {
             Button("Discard", role: .destructive) {
-                if let discarded { UserDefaults.standard.removeObject(forKey: discarded); pending = rows; dispatch.drain() }
+                if let discarded { UserDefaults.standard.removeObject(forKey: discarded); pending = Self.rows; dispatch.drain() }
             }
         }
     }

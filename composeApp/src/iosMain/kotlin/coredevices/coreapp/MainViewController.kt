@@ -190,12 +190,16 @@ class IndexCaptureMonitor : KoinComponent {
     private var receiver: ((Boolean, Double, Int) -> Unit)? = null
     private var packetListener: HaversineSatelliteManagerListenerProtocol? = null
 
+    private val clickPreview = coredevices.ring.service.RingClickPreview()
     private fun reportPacket(packet: HaversineAdvertisement) {
         if (!packet.id().UUIDString.equals(ringId, ignoreCase = true)) return
         val held = packet.inCollectionState()
         val time = packet.date().timeIntervalSince1970
         val count = packet.truncatedCollectionCount().toInt()
-        scope.launch(Dispatchers.Main.immediate) { receiver?.invoke(held, time, count) }
+        scope.launch(Dispatchers.Main.immediate) {
+            clickPreview.packet(held, count, (time * 1000).toLong(), kotlin.time.Clock.System.now().toEpochMilliseconds())
+            receiver?.invoke(held, time, count)
+        }
     }
     private var keyboardVisible: (() -> Boolean)? = null
 
@@ -231,7 +235,7 @@ class IndexCaptureMonitor : KoinComponent {
         environment.setPermissionsDelegate(observer)
     }
 
-    fun observe(id: String, keyboardActive: () -> Boolean, changed: (Boolean, Double, Int) -> Unit, released: (Double, Int?, Int?) -> Unit, audioProgress: (Double) -> Unit) {
+    fun observe(id: String, keyboardActive: () -> Boolean, changed: (Boolean, Double, Int) -> Unit, released: (Double, Int?, Int?, Boolean) -> Unit, audioProgress: (Double) -> Unit) {
         keyboardVisible = keyboardActive
         ringId = id
         receiver = changed
@@ -253,7 +257,7 @@ class IndexCaptureMonitor : KoinComponent {
         }
         scope.launch {
             sync.buttonReleases.collect { event ->
-                if (matches(event.ringId)) released(event.time.toEpochMilliseconds() / 1000.0, event.collectionStart, event.collectionEnd)
+                if (matches(event.ringId)) released(event.time.toEpochMilliseconds() / 1000.0, event.collectionStart, event.collectionEnd, event.isClick)
             }
         }
     }

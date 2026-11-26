@@ -16,12 +16,59 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import java.text.DateFormat
 import java.util.Date
 import java.util.UUID
+
+internal data class SavedCaptureSections(
+    val title: String, val source: String, val uri: java.net.URI?, val quote: String,
+    val annotation: String, val legacyBody: Boolean = false
+) {
+    companion object {
+        private fun safeLink(raw: String?): java.net.URI? = raw?.let { runCatching { java.net.URI(it) }.getOrNull() }
+            ?.takeIf { it.scheme?.lowercase() in setOf("https", "http") && !it.host.isNullOrBlank() && it.userInfo == null }
+
+        fun read(id: String?, text: String): SavedCaptureSections? {
+            if (id == null) return null
+            val lines = text.lines()
+            val title = lines.first()
+            if (id.startsWith("clip-")) {
+                val header = lines.takeWhile { it.isNotEmpty() }
+                if (header.size !in 1..2) return null
+                return SavedCaptureSections(title, header.last(), null, lines.drop(header.size + 1).joinToString("\n"), "", true)
+            }
+            val structured = id.startsWith("saved-")
+            if (!structured && !id.startsWith("web-")) return null
+            val from = lines.getOrNull(1) ?: return null
+            if (structured && !from.startsWith("From ")) return null
+            val linkLine = if (structured) 2 else 1
+            val raw = lines.getOrNull(linkLine)
+            val uri = safeLink(raw)
+            if (uri == null && (!structured || !raw.isNullOrEmpty())) return null
+            val source = if (structured) from.removePrefix("From ") else when (val host = uri!!.host.lowercase()) {
+                "chatgpt.com", "www.chatgpt.com", "chat.openai.com" -> "ChatGPT"
+                else -> host
+            }
+            var body = lines.drop(linkLine + if (uri == null) 0 else 1).dropWhile { it.isEmpty() }
+            if (structured && body.firstOrNull() == "Selected text") body = body.drop(1)
+            val quote = body.takeWhile { it.startsWith("> ") }
+            body = body.drop(quote.size).dropWhile { it.isEmpty() }
+            if (structured && body.isNotEmpty()) {
+                if (body.first() != "Your note") return null
+                body = body.drop(1)
+            }
+            return SavedCaptureSections(title, source, uri, quote.joinToString("\n") { it.removePrefix("> ") }, body.joinToString("\n"))
+        }
+    }
+}
+
+@Composable internal fun OriginalPageLink(page: SavedCaptureSections) {
+    val uri = page.uri ?: return
+    val handler = androidx.compose.ui.platform.LocalUriHandler.current
+    TextButton(onClick = { handler.openUri(uri.toString()) }) { Text("Open original") }
+}
 
 @Composable internal fun rememberSaveableNewEntry(): Entry {
     val id = rememberSaveable { UUID.randomUUID().toString() }
@@ -35,7 +82,12 @@ import java.util.UUID
     var editing by rememberSaveable { mutableStateOf(fresh) }
     var baseline by rememberSaveable(entry.id) { mutableStateOf(entry.text) }
     var chosen by remember { mutableStateOf<Spelling?>(null) }
-    var draft by rememberSaveable { mutableStateOf(entry.text) }
+    val draftKey = "editor.new." + (CloudNotebook.active(ctx) ?: "local")
+    var draft by rememberSaveable(entry.id) { mutableStateOf(if (fresh) ctx.book().getString(draftKey, "").orEmpty() else entry.text) }
+    var confirmDiscard by remember { mutableStateOf(false) }
+    fun leaveEditor() {
+        if (editing && !fresh && draft != entry.text) confirmDiscard = true else close()
+    }
     var menu by remember { mutableStateOf(false) }
     var choosingProvider by rememberSaveable { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
@@ -64,7 +116,12 @@ import java.util.UUID
             finally { working = false }
         }
     }
-    ModalBottomSheet(onDismissRequest = { if (choosingProvider) choosingProvider = false else close() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ModalBottomSheet(onDismissRequest = { if (choosingProvider) choosingProvider = false else leaveEditor() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true,
+            confirmValueChange = { value ->
+                val protectEdits = value == SheetValue.Hidden && editing && !fresh && draft != entry.text
+                if (protectEdits) confirmDiscard = true
+                !protectEdits
+            }),
         containerColor = colors.surfaceContainerLow) {
         if (choosingProvider) {
             NotebookScreen("Transcription", back = { choosingProvider = false }) { SpeechSettings(ctx) }
@@ -72,12 +129,13 @@ import java.util.UUID
             .padding(start = 22.dp, end = 22.dp, bottom = if (fresh) 6.dp else 22.dp), verticalArrangement = Arrangement.spacedBy(if (fresh) 4.dp else 12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = {
-                    if (editing && !fresh) { draft = entry.text; editing = false; issue = "" } else close()
-                }) { Icon(Icons.Outlined.Close, if (editing) "Cancel" else "Close note") }
+                    if (editing && !fresh && draft == entry.text) editing = false else leaveEditor()
+                }) { Icon(Icons.Outlined.Close, if (fresh) "Close draft" else if (editing) "Cancel" else "Close note") }
                 if (fresh) Text("New note", style = MaterialTheme.typography.titleLarge)
                 Spacer(Modifier.weight(1f))
                 if (editing) Button(enabled = draft.isNotBlank(), onClick = {
                     entry.copy(text = draft.trim()).save(ctx)
+                    if (fresh) ctx.book().edit().remove(draftKey).apply()
                     chosen?.takeIf { it == Spelling.suggestion(baseline, draft) }?.let { Vocabulary.remember(ctx, Vocabulary.scope(ctx), it) }
                     close()
                 }) { Text("Save") }
@@ -115,7 +173,7 @@ import java.util.UUID
                                 if (clip != null && provider.configured(ctx)) DropdownMenuItem(text = { Text("Transcribe again") },
                                     enabled = !working, onClick = { menu = false; transcribe() })
                             }
-                            DropdownMenuItem(text = { Text("Delete note", color = colors.error) }, onClick = { menu = false; deleting = true })
+                            DropdownMenuItem(text = { Text(if (entry.dictationTarget != null) "Delete dictation" else "Delete note", color = colors.error) }, onClick = { menu = false; deleting = true })
                         }
                     }
                 }
@@ -123,10 +181,10 @@ import java.util.UUID
             if (!fresh) Text(DateFormat.getDateTimeInstance(DateFormat.LONG, DateFormat.SHORT).format(Date(entry.time)),
                 color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             if (editing) {
-                BasicTextField(draft, { draft = it }, Modifier.fillMaxWidth()
-                    .heightIn(min = if (fresh) 60.dp else 132.dp, max = if (fresh) 180.dp else Dp.Infinity)
+                BasicTextField(draft, { draft = it; if (fresh) ctx.book().edit().putString(draftKey, it).apply() }, Modifier.fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .focusRequester(focus),
-                    textStyle = MaterialTheme.typography.titleLarge.copy(color = colors.onSurface), cursorBrush = SolidColor(colors.primary),
+                    maxLines = 8, textStyle = MaterialTheme.typography.titleLarge.copy(color = colors.onSurface), cursorBrush = SolidColor(colors.primary),
                     decorationBox = { inner -> Box { if (draft.isEmpty()) Text("Write a note…", color = colors.onSurfaceVariant,
                         style = MaterialTheme.typography.titleLarge); inner() } })
                 if (!fresh) Spelling.suggestion(baseline, draft)?.let { candidate ->
@@ -137,19 +195,36 @@ import java.util.UUID
                 }
                 LaunchedEffect(Unit) { focus.requestFocus() }
             } else {
-                if (entry.text.isNotBlank()) SelectionContainer { Text(entry.text, style = MaterialTheme.typography.titleLarge) }
+                val page = SavedCaptureSections.read(ctx.book().getString("cloud.id." + entry.id, entry.id), entry.text)
+                if (page != null) {
+                    Text("From " + page.source, style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+                    SelectionContainer { Text(page.title, style = MaterialTheme.typography.titleLarge) }
+                    if (page.quote.isNotEmpty()) {
+                        Text(if (page.legacyBody) "Saved text" else "Selected text", style = MaterialTheme.typography.labelMedium)
+                        SelectionContainer { Text(page.quote, color = colors.onSurfaceVariant) }
+                    }
+                    if (page.annotation.isNotEmpty()) {
+                        Text("Your note", style = MaterialTheme.typography.labelMedium)
+                        SelectionContainer { Text(page.annotation) }
+                    }
+                    OriginalPageLink(page)
+                } else if (entry.text.isNotBlank()) SelectionContainer { Text(entry.text, style = MaterialTheme.typography.titleLarge) }
                 NoteActions(ctx, entry.id, openList)
                 if (clip != null) {
-                    PlayRecording(entry.id, playback)
                     if (entry.text.isBlank()) OutlinedButton(enabled = !working, onClick = ::transcribe) {
                         Text(if (!provider.configured(ctx)) "Set up transcription" else if (clip in listOf("silent", "failed")) "Retry transcription" else "Transcribe")
                     }
                 }
             }
+            if (clip != null) PlayRecording(entry.id, playback)
             if (working) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             if (issue.isNotEmpty() || delivery.isNotEmpty()) Text(issue.ifEmpty { delivery }, style = MaterialTheme.typography.bodySmall)
         }
     }
+    if (confirmDiscard) AlertDialog(onDismissRequest = { confirmDiscard = false },
+        title = { Text("Discard your edits?") },
+        confirmButton = { TextButton(onClick = close) { Text("Discard changes") } },
+        dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Keep editing") } })
     summary?.let { text ->
         AlertDialog(onDismissRequest = { summary = null }, title = { Text("Summary") },
             text = { SelectionContainer { Text(text, Modifier.verticalScroll(rememberScrollState())) } },

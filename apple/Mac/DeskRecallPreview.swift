@@ -41,7 +41,7 @@ final class DeskRecallPreview {
         panel = nil
     }
 
-    func show(query: String, answer: String, sources: [RecallSource], pickField: Bool, canConfirm: Bool, insert: @escaping () -> Bool) -> UUID? {
+    func show(query: String, answer: String, sources: [RecallSource], sourceURL: @escaping (String) -> URL? = { _ in nil }, pickField: Bool, canConfirm: Bool, insert: @escaping () -> Bool) -> UUID? {
         close()
         let offer = RingInsertOffer()
         offer.available = canConfirm && !sources.isEmpty && !pickField
@@ -58,7 +58,7 @@ final class DeskRecallPreview {
         window.becomesKeyOnlyIfNeeded = true
         window.level = .floating
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-        window.contentView = NSHostingView(rootView: RecallPanelContent(query: query, answer: answer, sources: sources, pickField: pickField, offer: offer,
+        window.contentView = NSHostingView(rootView: RecallPanelContent(query: query, answer: answer, sources: sources, sourceURL: sourceURL, pickField: pickField, offer: offer,
             insert: insert, dismiss: { [weak self] in self?.close() }))
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         if let frame = screen?.visibleFrame {
@@ -74,6 +74,7 @@ private struct RecallPanelContent: View {
     let query: String
     let answer: String
     let sources: [RecallSource]
+    let sourceURL: (String) -> URL?
     let pickField: Bool
     @ObservedObject var offer: RingInsertOffer
     let insert: () -> Bool
@@ -86,7 +87,7 @@ private struct RecallPanelContent: View {
             HStack {
                 Label("Recall", systemImage: "text.magnifyingglass").font(.headline)
                 Spacer()
-                Button(action: dismiss) { Image(systemName: "xmark") }.buttonStyle(.plain).accessibilityLabel("Dismiss")
+                Button(action: dismiss) { Image(systemName: "xmark").frame(width: 24, height: 24) }.buttonStyle(DeskRowStyle()).accessibilityLabel("Dismiss")
             }
             Text(query).font(.callout).foregroundStyle(.secondary).lineLimit(2)
             ScrollView {
@@ -94,7 +95,10 @@ private struct RecallPanelContent: View {
                     Text(answer)
                     if !sources.isEmpty {
                         DisclosureGroup("Source notes (\(sources.count))", isExpanded: $showSources) {
-                            ForEach(sources) { Text($0.text).font(.caption).padding(.vertical, 3) }
+                            ForEach(sources) { source in
+                                Text(source.text).font(.caption).padding(.vertical, 3)
+                                if let url = sourceURL(source.id) { Link("Open original", destination: url) }
+                            }
                         }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
@@ -111,10 +115,10 @@ private struct RecallPanelContent: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             HStack {
-                Button("Copy") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(answer, forType: .string); dismiss() }
+                Button("Copy") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(answer, forType: .string); dismiss() }.deskPointer()
                 Spacer()
                 if !sources.isEmpty {
-                    Button("Insert") { if insert() { dismiss() } else { error = true } }.buttonStyle(.borderedProminent)
+                    Button("Insert") { if insert() { dismiss() } else { error = true } }.buttonStyle(.borderedProminent).deskPointer()
                 }
             }
         }.padding(18)

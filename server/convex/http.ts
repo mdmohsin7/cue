@@ -128,17 +128,26 @@ for (const [path, retry] of [
   ["/v1/notes/actions", false],
   ["/v1/notes/actions/retry", true],
 ] as const) {
-  nativePost(path, async (ctx, owner, { id }) => {
+  nativePost(path, async (ctx, owner, { id, receipt }) => {
     if (typeof id !== "string" || !id.trim() || id.length > 192)
       return json({ error: "Invalid note id" }, 400);
     return json(
       retry
         ? await ctx.runMutation(internal.capture.retry, { owner, id })
-        : await ctx.runMutation(internal.capture.snapshot, { owner, id }),
+        : await ctx.runMutation(internal.capture.snapshot, { owner, id, receipt: receipt === true }),
     );
   });
 }
 
+nativePost("/v1/notes/reminder", async (ctx, owner, { id, title, due, item }) => {
+  if (typeof id !== "string" || !id || id.length > 192 || typeof title !== "string" || !title.trim() ||
+      title.length > 240 || !timestamp(due) || (item !== undefined && (typeof item !== "string" || !item)))
+    return json({error:"Invalid reminder"}, 400);
+  const result = await ctx.runMutation(internal.capture.updateReminder, {owner, id, title, due, item});
+  if (result === "past") return json({error:"Choose a future time."}, 400);
+  if (result === "capacity") return json({error:"Complete an open item before adding another reminder."}, 409);
+  return result ? json({error:"This reminder has changed. Refresh the note."}, 409) : json({ok:true});
+});
 nativePost("/v1/recall", async (ctx, owner, { query }) => {
   if (typeof query !== "string" || !query.trim() || query.length > 2000)
     return json({ error: "Query must be 1–2000 characters" }, 400);

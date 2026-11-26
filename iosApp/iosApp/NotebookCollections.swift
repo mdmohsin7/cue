@@ -14,7 +14,7 @@ struct NotebookCollections<Header: View>: View {
     @ViewBuilder let header: () -> Header
     @State private var signingIn = false
     @State private var alerts = false
-    @State private var editingReminder: ChatItem?
+    @State private var openedItem: ChatItem?
 
     private var reminders: Bool { section == .reminders }
     private var items: [ChatItem] { account.chat.items.filter { $0.isReminder == reminders } }
@@ -65,14 +65,26 @@ struct NotebookCollections<Header: View>: View {
             }
         }
 
-        .sheet(item: $editingReminder) { item in
-            NewCollectionItem(reminder: true, initialList: item.list, names: [], existing: item) { _ in
-                editingReminder = nil
+        .sheet(item: $openedItem) { item in
+            if item.isReminder {
+                NewCollectionItem(reminder: true, initialList: item.list, names: [], existing: item) { _ in openedItem = nil }
+            } else {
+                NavigationView {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            Text(item.title).font(.title3).textSelection(.enabled)
+                            Label(item.done ? "Completed" : "Open", systemImage: item.done ? "checkmark.circle.fill" : "circle")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
+                    }
+                    .navigationTitle(item.list).navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { openedItem = nil } } }
+                }.navigationViewStyle(.stack).modifier(QuickEntryHeight(height: 210))
             }
         }
         .sheet(isPresented: $signingIn) { NavigationView { JotringAccountView().toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { signingIn = false } } } }.navigationViewStyle(.stack) }
         .sheet(isPresented: $alerts) { NavigationView { AlertSettings().toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { alerts = false } } } }.navigationViewStyle(.stack) }
-        .onChange(of: signedIn) { if $0 { signingIn = false } else { openList = nil; highlightedID = nil; issue = nil; adding = false; editingReminder = nil } }
+        .onChange(of: signedIn) { if $0 { signingIn = false } else { openList = nil; highlightedID = nil; issue = nil; adding = false; openedItem = nil } }
     }
 
     private func collectionPage(list: String?) -> some View {
@@ -123,7 +135,7 @@ struct NotebookCollections<Header: View>: View {
                                                 }
                                                 Spacer()
                                                 Text(remaining.count.formatted()).font(.body.monospacedDigit()).foregroundStyle(.secondary)
-                                                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                                                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(IndexStyle.muted)
                                             }.padding(.horizontal, 16).padding(.vertical, 15).contentShape(Rectangle())
                                         }.accessibilityHint("Open list")
                                         if name != names.last { Divider().padding(.leading, 56) }
@@ -187,26 +199,23 @@ struct NotebookCollections<Header: View>: View {
                     return a.title.localizedStandardCompare(b.title) == .orderedAscending
                 }) { item in
                     HStack(spacing: 4) {
-                        if item.isReminder {
-                            Button { toggle(item) } label: {
-                                Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
-                                    .frame(width: 44, height: 44)
-                            }.accessibilityLabel((item.done ? "Reopen " : "Complete ") + item.title)
-                        }
+                        Button { toggle(item) } label: {
+                            Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
+                                .frame(width: 44, height: 44)
+                        }.accessibilityLabel((item.done ? "Reopen " : "Complete ") + item.title)
                         Button {
-                            if item.isReminder { editingReminder = item } else { toggle(item) }
+                            openedItem = item
                         } label: {
                             HStack(spacing: 12) {
-                                if !item.isReminder { Image(systemName: item.done ? "checkmark.circle.fill" : "circle") }
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(item.title).strikethrough(item.done).multilineTextAlignment(.leading)
                                     if let due = item.due { Text(due.formatted(date: heading == "Today" || heading == "Tomorrow" ? .omitted : .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary) }
                                 }
                                 Spacer()
                             }.padding(.vertical, 8).frame(minHeight: 44).contentShape(Rectangle())
-                        }.accessibilityHint(item.isReminder ? "Edit reminder" : (item.done ? "Mark incomplete" : "Mark complete"))
+                        }.accessibilityHint(item.isReminder ? "Edit reminder" : "Open item")
                     }.disabled(busy.contains(item.id)).id(item.id)
-                        .background(highlightedID == item.id ? IndexStyle.surface : Color.clear, in: RoundedRectangle(cornerRadius: 10))
+                        .highlightedRow(highlightedID == item.id)
                 }
             }
         }
@@ -266,6 +275,25 @@ struct NewCollectionItem: View {
     @State private var requestID = UUID()
     @State private var saving = false
     @State private var issue: String?
+    private struct Draft: Codable, Equatable {
+        var title: String
+        var list: String
+        var naming: Bool
+        var newName: String
+        var due: Date
+        var originalDate: Date
+        var requestID: UUID
+    }
+    private let draftKey: String
+    @State private var originalDate: Date
+    @State private var confirmDiscard = false
+    private var draft: Draft {
+        Draft(title: title, list: list, naming: naming, newName: newName, due: due, originalDate: originalDate, requestID: requestID)
+    }
+    private var dirty: Bool {
+        title != (existing?.title ?? "") || (reminder && due != originalDate) || naming || !newName.isEmpty || list != (initialList ?? "Inbox")
+    }
+
     private enum Field { case title, name }
     @FocusState private var focused: Field?
 
@@ -273,9 +301,17 @@ struct NewCollectionItem: View {
         self.reminder = reminder; self.names = names; self.saved = saved
         self.initialList = initialList
         self.existing = existing
-        _title = State(initialValue: existing?.title ?? "")
-        _due = State(initialValue: existing?.due ?? Date().addingTimeInterval(3600))
-        _list = State(initialValue: initialList ?? "Inbox")
+        let scope = JotringAccount.shared.session?.scope ?? "local"
+        draftKey = "jotring.itemDraft." + scope + (reminder ? ".reminder" : ".list." + (initialList ?? ""))
+        let stored = existing == nil ? UserDefaults.standard.data(forKey: draftKey).flatMap { try? JSONDecoder().decode(Draft.self, from: $0) } : nil
+        let startingDate = existing?.due ?? stored?.originalDate ?? Date().addingTimeInterval(3600)
+        _originalDate = State(initialValue: startingDate)
+        _title = State(initialValue: stored?.title ?? existing?.title ?? "")
+        _due = State(initialValue: stored?.due ?? startingDate)
+        _list = State(initialValue: stored?.list ?? initialList ?? "Inbox")
+        _naming = State(initialValue: stored?.naming ?? false)
+        _newName = State(initialValue: stored?.newName ?? "")
+        _requestID = State(initialValue: stored?.requestID ?? UUID())
     }
     private var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var trimmedList: String { reminder ? "Reminders" : (naming ? newName : list).trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -292,7 +328,9 @@ struct NewCollectionItem: View {
                 HStack {
                     Text(existing != nil ? "Edit reminder" : reminder ? "New reminder" : "Add item").font(.headline)
                     Spacer()
-                    Button("Cancel") { dismiss() }.font(.subheadline).foregroundStyle(.secondary)
+                    Button(dirty && existing == nil ? "Close" : "Cancel") {
+                        if dirty && existing != nil { confirmDiscard = true } else { dismiss() }
+                    }.font(.subheadline).foregroundStyle(.secondary)
                         .frame(minHeight: 44).disabled(saving)
                 }
                 TextField(reminder ? "Remind me to…" : "What needs to be done?", text: $title)
@@ -319,7 +357,16 @@ struct NewCollectionItem: View {
         }
         .background(IndexStyle.surface.ignoresSafeArea())
         .modifier(QuickEntryHeight(height: 160 + (naming ? 52 : 0) + (tooLong != nil || issue != nil ? 60 : 0)))
-        .interactiveDismissDisabled(saving)
+        .interactiveDismissDisabled(saving || (existing != nil && dirty))
+        .confirmationDialog("Discard your changes?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+            Button("Discard changes", role: .destructive) { dismiss() }
+            Button("Keep editing", role: .cancel) {}
+        }
+        .onChange(of: draft) { value in
+            guard existing == nil, !saving else { return }
+            if !dirty { UserDefaults.standard.removeObject(forKey: draftKey) }
+            else if let data = try? JSONEncoder().encode(value) { UserDefaults.standard.set(data, forKey: draftKey) }
+        }
         .onAppear { focused = .title }
         .onChange(of: title) { _ in requestID = UUID() }
         .onChange(of: trimmedList) { _ in requestID = UUID() }
@@ -350,11 +397,11 @@ struct NewCollectionItem: View {
             }
             Spacer(minLength: 2)
             Button(action: create) {
-                if saving { ProgressView() }
-                else { Image(systemName: "arrow.up").font(.headline.bold())
-                        .frame(width: 36, height: 36).foregroundStyle(IndexStyle.surface)
-                        .background(valid ? IndexStyle.ink : Color.secondary, in: Circle()) }
-            }.frame(minWidth: 44, minHeight: 44).accessibilityLabel("Save").disabled(!valid || saving)
+                if saving { ProgressView().tint(IndexStyle.surface) }
+                else { Text(existing == nil ? "Add" : "Save").font(.body.weight(.semibold)) }
+            }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                .tint(IndexStyle.ink).foregroundStyle(IndexStyle.surface)
+                .frame(minWidth: 44, minHeight: 44).disabled(!valid || saving)
         }.disabled(saving)
     }
 
@@ -370,7 +417,10 @@ struct NewCollectionItem: View {
                     saved(existing)
                     return
                 }
-                saved(try await JotringAccount.shared.createItem(id: requestID.uuidString, title: trimmedTitle, list: trimmedList, due: reminder ? due : nil)) }
+                let created = try await JotringAccount.shared.createItem(id: requestID.uuidString, title: trimmedTitle, list: trimmedList, due: reminder ? due : nil)
+                UserDefaults.standard.removeObject(forKey: draftKey)
+                saved(created)
+            }
             catch { issue = error.localizedDescription }
         }
     }

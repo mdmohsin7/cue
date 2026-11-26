@@ -5,6 +5,7 @@ import {
   type QueryCtx,
 } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
+import { localTime } from "../recall/calendar";
 import { internal } from "./_generated/api";
 
 const byWireID = (ctx: QueryCtx, owner: string, id: string) =>
@@ -12,7 +13,7 @@ const byWireID = (ctx: QueryCtx, owner: string, id: string) =>
     .query("notes")
     .withIndex("by_owner_id", (q) => q.eq("owner", owner).eq("id", id))
     .unique();
-async function view(ctx: QueryCtx, note: Doc<"notes"> | null) {
+async function view(ctx: QueryCtx, note: Doc<"notes"> | null, includeReceipt = false) {
   if (
     !note ||
     note.deleted ||
@@ -40,6 +41,8 @@ async function view(ctx: QueryCtx, note: Doc<"notes"> | null) {
   const rows = await Promise.all(ids.map((id) => ctx.db.get(id)));
   return {
     state,
+    ...(includeReceipt && { receipt: { id: turn.id, question: turn.question, answer: turn.answer } }),
+    ...(turn.pending && turn.reminderDraft && { clarification: { question: turn.answer, ...turn.reminderDraft } }),
     items: rows.flatMap((row) =>
       row && row.owner === note.owner
         ? [
@@ -55,9 +58,41 @@ async function view(ctx: QueryCtx, note: Doc<"notes"> | null) {
     ),
   };
 }
+// Only mutate reminders linked to this user's note, in the same transaction as its receipt.
+export const updateReminder = internalMutation({
+  args: { owner: v.string(), id: v.string(), due: v.number(), item: v.optional(v.string()), title: v.string() },
+  handler: async (ctx, { owner, id, due, item, title }): Promise<string | null> => {
+    const note = await byWireID(ctx, owner, id);
+    if (!note || note.deleted || !note.captureTurn) return "missing";
+    const turn = await ctx.db.get(note.captureTurn);
+    if (!turn || turn.owner !== owner) return "missing";
+    if (item) {
+      const link = turn.item_changes?.find(c => c.id === item && c.due_at !== null && !c.removed);
+      if (!link) return "missing";
+      const row = await ctx.db.get(link.id);
+      if (!row) return null;
+      if (row.owner !== owner || row.due_at !== due || row.title !== title || row.done) return "changed";
+      const previous = await ctx.db.query("chatBooks").withIndex("by_owner", q => q.eq("owner", owner)).unique();
+      await ctx.db.delete(row._id);
+      if (previous) await ctx.db.patch(previous._id, { revision: previous.revision + 1 });
+      return null;
+    }
+    if (!turn.pending || turn.reminderDraft?.title !== title) {
+      return turn.item_changes?.some(c => c.title === title && c.due_at === due) ? null : "changed";
+    }
+    const result = await ctx.runMutation(internal.chatStore.createItem, {
+      owner, id: "capture-time-" + note._id, title, list: "Reminders", due_at: due,
+    });
+    if (!result.item) return result.error ?? "changed";
+    await ctx.db.patch(turn._id, { pending: undefined, reminderDraft: undefined,
+      answer: "Reminder set for " + localTime(due, note.captureZone ?? "UTC") + " · " + title,
+      item_changes: [...(turn.item_changes ?? []), { ...result.item, removed: false }] });
+    return null;
+  },
+});
 export const snapshot = internalMutation({
-  args: { owner: v.string(), id: v.string() },
-  handler: async (ctx, { owner, id }) => {
+  args: { owner: v.string(), id: v.string(), receipt: v.optional(v.boolean()) },
+  handler: async (ctx, { owner, id, receipt }) => {
     const note = await byWireID(ctx, owner, id);
     // Some old deployments exhausted their last retry while the row still read
     // pending. Admit one tracked job the first time that note is opened.
@@ -77,7 +112,7 @@ export const snapshot = internalMutation({
       );
       await ctx.db.patch(note._id, { captureRun: run, captureJob: job });
     }
-    return view(ctx, note);
+    return view(ctx, note, receipt);
   },
 });
 export async function cancelPending(

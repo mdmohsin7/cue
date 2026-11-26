@@ -1,5 +1,8 @@
 package coredevices.jotring
 
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import java.util.Calendar
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.foundation.clickable
@@ -55,7 +58,7 @@ import java.util.Date
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     fun accept(next: JSONObject) {
         response = next
-        val encoded = next.takeIf { it.getString("state") in listOf("pending", "failed") || it.getJSONArray("items").length() > 0 }?.toString()
+        val encoded = next.takeIf { it.getString("state") in listOf("pending", "failed") || it.has("clarification") || it.getJSONArray("items").length() > 0 }?.toString()
         if (encoded != prefs.getString(cache, null)) prefs.edit().putString(cache, encoded).apply()
     }
     LaunchedEffect(reload, busy, lifecycle, awaitingUpload, unsynced) {
@@ -74,6 +77,7 @@ import java.util.Date
                 error = null
                 val interval = when {
                     next.getString("state") == "pending" -> 3_000L
+                    next.has("clarification") -> 15_000L
                     next.getJSONArray("items").length() > 0 -> 30_000L
                     else -> break
                 }
@@ -95,11 +99,40 @@ import java.util.Date
             finally { busy = false }
         }
     }
+    fun updateReminder(title: String, due: Long, item: String? = null) {
+        if (busy) return
+        busy = true
+        mutationError = null
+        scope.launch {
+            try {
+                ChatStore.updateLinkedReminder(ctx, account, remote, title, due, item)
+                accept(ChatStore.noteActions(ctx, account, remote))
+            } catch (c: CancellationException) { throw c }
+            catch (e: Exception) { mutationError = e.localizedMessage ?: "Couldn’t update the reminder." }
+            finally { busy = false; reload++ }
+        }
+    }
+    val draft = response?.optJSONObject("clarification")
     val items = response?.optJSONArray("items")?.records().orEmpty()
     val state = response?.optString("state")
     val pending = state == "pending" || awaitingUpload && (state == null || state == "none")
-    if (items.isNotEmpty() || pending || state == "failed" || error != null || mutationError != null) {
+    if (draft != null || items.isNotEmpty() || pending || state == "failed" || error != null || mutationError != null) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (draft != null) {
+                Text(draft.getString("question"), style = MaterialTheme.typography.titleSmall)
+                Text(draft.getString("title"), style = MaterialTheme.typography.bodyMedium)
+                TextButton(onClick = {
+                    val cal = Calendar.getInstance().apply { timeInMillis = maxOf(System.currentTimeMillis() + 3600000L, draft.optLong("suggested_due")) }
+                    DatePickerDialog(ctx, { _, year, month, day ->
+                        cal.set(year, month, day)
+                        TimePickerDialog(ctx, { _, hour, minute ->
+                            cal.set(Calendar.HOUR_OF_DAY, hour); cal.set(Calendar.MINUTE, minute)
+                            cal.set(Calendar.SECOND, 0); cal.set(Calendar.MILLISECOND, 0)
+                            updateReminder(draft.getString("title"), cal.timeInMillis)
+                        }, cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), android.text.format.DateFormat.is24HourFormat(ctx)).show()
+                    }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).show()
+                }, enabled = !busy) { Text("Choose date and time") }
+            }
             if (items.isNotEmpty()) Text("Linked actions", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             for (item in items) key(item.getString("id")) {
                 val due = !item.isNull("due_at")
@@ -115,6 +148,9 @@ import java.util.Date
                             Text(if (due) DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(item.getLong("due_at")))
                                  else item.getString("list"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        if (due && !done) TextButton(onClick = {
+                            updateReminder(title, item.getLong("due_at"), item.getString("id"))
+                        }, enabled = !busy) { Text("Undo") }
                         Icon(if (due) Icons.Outlined.Schedule else Icons.Outlined.ChevronRight,
                             if (due) "Edit reminder" else "Open list", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }

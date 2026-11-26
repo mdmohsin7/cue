@@ -14,6 +14,8 @@ extension EnvironmentValues {
 
 struct CaptureIndicator: View {
     let activity: IndexCaptureActivity
+    @ObservedObject private var hold = RingHold.shared
+    private var label: String { activity == .recording ? hold.dictationTarget?.label ?? activity.label : activity.label }
     var body: some View {
         HStack(spacing: 8) {
             if activity == .transcribing {
@@ -23,8 +25,8 @@ struct CaptureIndicator: View {
             } else {
                 Circle().fill(IndexStyle.accent).frame(width: 9, height: 9)
             }
-            Text(activity.label).font(.subheadline.weight(.semibold)).foregroundStyle(IndexStyle.ink)
-        }.accessibilityElement(children: .ignore).accessibilityLabel(activity.label)
+            Text(label).font(.subheadline.weight(.semibold)).foregroundStyle(IndexStyle.ink)
+        }.accessibilityElement(children: .ignore).accessibilityLabel(label)
     }
 }
 
@@ -46,7 +48,7 @@ private struct RingPortrait: View {
                 .frame(height: 138).shadow(color: .black.opacity(0.10), radius: 6, y: 5)
                 .accessibilityHidden(true)
             HStack(spacing: 7) {
-                Circle().fill(paired ? Color.green : .secondary).frame(width: 6, height: 6)
+                Circle().fill(paired ? IndexStyle.connected : .secondary).frame(width: 6, height: 6)
                 Text(paired ? "Paired with this iPhone" : "Not paired")
                     .font(.subheadline).foregroundStyle(.secondary)
             }
@@ -148,6 +150,8 @@ struct RingConsole: View {
     let repair: () -> Void
     let forget: () -> Void
     @State private var gestureTitle = "…"
+    @AppStorage("mac.ringControls") private var macRingControls = false
+    @ObservedObject private var mac = PairedMac.shared
     @State private var confirmingForget = false
 
     var body: some View {
@@ -165,6 +169,22 @@ struct RingConsole: View {
                             Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(IndexStyle.muted)
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain)
+                    if mac.credential != nil {
+                        Divider()
+                        Toggle(isOn: $macRingControls) {
+                            gestureRow("Mac ring controls", "Send double and triple clicks to your paired Mac", "desktopcomputer")
+                        }
+                        .tint(IndexStyle.toggleOn)
+                        .onChange(of: macRingControls) { _ in mac.check() }
+                        if macRingControls && !mac.clickStatus.isEmpty {
+                            Text(mac.clickStatus).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Divider()
+                        NavigationLink(destination: Form { PairMacSection() }.indexFormSurface().navigationTitle("Mac connection")) {
+                            gestureRow("Set up Mac ring controls", "Pair a Mac to send it double and triple clicks", "desktopcomputer")
+                        }.buttonStyle(.plain)
+                    }
                 }
                 .ringGroup()
                 .task { gestureTitle = (try? await IndexAgent().gestureTitle()) ?? "Unavailable" }

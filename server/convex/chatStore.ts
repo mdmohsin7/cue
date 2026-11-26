@@ -8,7 +8,7 @@ import {
 import type { Doc } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import {cancelPending} from "./capture";
-import { chatMode, itemChange, source } from "./schema";
+import { chatMode, itemChange, source, reminderDraft } from "./schema";
 
 function item(row: Doc<"chatItems">) {
   return {
@@ -82,6 +82,8 @@ export const snapshot = internalQuery({
       turns,
       items,
       pending: rows.at(-1)?.pending ?? "",
+      pendingDay: rows.at(-1)?.reminderDraft?.suggested_due,
+      pendingCapture: rows.at(-1)?.reminderDraft ? rows.at(-1)?._id : undefined,
     };
   },
 });
@@ -93,6 +95,16 @@ export const lookup = internalQuery({
       .withIndex("by_owner_id", (q) => q.eq("owner", owner).eq("id", id))
       .unique();
     return row ? { question: row.question, ...result(row) } : null;
+  },
+});
+export const datedPage = internalQuery({
+  args: { owner: v.string(), start: v.number(), end: v.number(), cursor: v.union(v.string(), v.null()) },
+  handler: async (ctx, { owner, start, end, cursor }) => {
+    const result = await ctx.db.query("notes").withIndex("by_owner_live_created", q =>
+      q.eq("owner", owner).eq("deleted", false).gte("created_at", start).lt("created_at", end))
+      .order("desc").paginate({ cursor, numItems: 24 });
+    return { cursor: result.continueCursor, done: result.isDone,
+      notes: result.page.map(({ id, text, created_at }) => ({ id, text, created_at })) };
   },
 });
 export const recent = internalQuery({
@@ -146,10 +158,12 @@ export const commit = internalMutation({
     mode: chatMode,
     operations: v.array(op),
     pending: v.optional(v.string()),
+    reminderDraft: v.optional(reminderDraft),
+    resolves: v.optional(v.id("chatTurns")),
   },
   handler: async (
     ctx,
-    { owner, id, question, expected, operations, ...reply },
+    { owner, id, question, expected, operations, resolves, ...reply },
   ) => {
     const old = await ctx.db
       .query("chatTurns")
@@ -228,6 +242,12 @@ export const commit = internalMutation({
         }
       }
     }
+    if (resolves && item_changes.some(change => change.due_at !== null && !change.removed)) {
+      const parent = await ctx.db.get(resolves);
+      if (!parent || parent.owner !== owner || !parent.pending || !parent.reminderDraft) throw Error("Reminder changed");
+      await ctx.db.patch(resolves, { pending: undefined, reminderDraft: undefined,
+        item_changes: [...(parent.item_changes ?? []), ...item_changes.filter(change => change.due_at !== null && !change.removed)] });
+    }
     const sequence = await revision(ctx, owner, previous);
     await ctx.db.insert("chatTurns", {
       owner,
@@ -259,6 +279,7 @@ export const finishCapture = internalMutation({
     operations: v.array(op),
     answer: v.string(),
     clarify: v.boolean(),
+    draft: v.optional(reminderDraft),
   },
   handler: async (
     ctx,
@@ -298,7 +319,7 @@ export const finishCapture = internalMutation({
         ...base,
         answer,
         operations: input.operations,
-        ...(input.clarify && { pending: note.text }),
+        ...(input.clarify && { pending: note.text, reminderDraft: input.draft }),
       });
       if (!saved.reply) {
         if (saved.error !== "capacity" && saved.error !== "past")

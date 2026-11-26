@@ -15,6 +15,7 @@ export const itemChange = v.object({
   id: v.id("chatItems"), list: v.string(), title: v.string(),
   due_at: v.union(v.number(), v.null()), done: v.boolean(), removed: v.boolean(),
 });
+export const reminderDraft = v.object({ title: v.string(), suggested_due: v.optional(v.number()) });
 export const chatMode = v.union(v.literal("model"), v.literal("extractive"), v.literal("no_match"));
 export const DIMENSIONS = 384;
 // Convex vector filters accept equality or disjunction. Combining both values
@@ -27,7 +28,7 @@ export default defineSchema({
   chatBooks: defineTable({owner:v.string(), revision:v.number()}).index("by_owner", ["owner"]),
   chatTurns: defineTable({
     owner:v.string(), id:v.string(), question:v.string(), answer:v.string(), sources:v.array(source),
-    item_changes:v.optional(v.array(itemChange)), mode:chatMode, created_at:v.number(), sequence:v.number(), pending:v.optional(v.string()),
+    item_changes:v.optional(v.array(itemChange)), mode:chatMode, created_at:v.number(), sequence:v.number(), pending:v.optional(v.string()), reminderDraft:v.optional(reminderDraft),
   }).index("by_owner_id", ["owner","id"]).index("by_owner_sequence", ["owner","sequence"]),
   itemCreations: defineTable({
     owner:v.string(), requestId:v.string(), itemId:v.id("chatItems"),

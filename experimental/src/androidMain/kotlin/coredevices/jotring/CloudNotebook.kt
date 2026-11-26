@@ -57,7 +57,7 @@ internal object CloudNotebook {
         val edit = prefs.edit()
         for (entry in Entry.all(ctx)) {
             if (prefs.contains("cloud.owner.${entry.id}") || isQuestion(prefs, entry.id)) continue
-            if (entry.text.isBlank()) edit.putString("cloud.owner.${entry.id}", owner)
+            if (entry.text.isBlank() || entry.dictationTarget != null) edit.putString("cloud.owner.${entry.id}", owner)
             else addDirty(prefs, edit, owner, entry.id, entry.time)
         }
         check(edit.commit())
@@ -82,6 +82,7 @@ internal object CloudNotebook {
     // Called inside the same synchronized block and preferences transaction as the local mutation.
     fun mark(ctx: Context, edit: SharedPreferences.Editor, entry: Entry, deleted: Boolean = false) {
         val prefs = ctx.book()
+        if (entry.dictationTarget != null) return
         if (isQuestion(prefs, entry.id)) {
             bindQuestion(ctx, edit, entry.id)
             return
@@ -106,7 +107,7 @@ internal object CloudNotebook {
         val prefs = ctx.book()
         val owner = active(ctx) ?: return
         val saved = Entry.load(ctx, entry.id) ?: return
-        if (saved.text != entry.text || prefs.getString("cloud.owner.${entry.id}", null) != owner ||
+        if (saved.dictationTarget != null || saved.text != entry.text || prefs.getString("cloud.owner.${entry.id}", null) != owner ||
             prefs.getLong("cloud.signedAt", Long.MAX_VALUE) > pressed) return
         val edit = prefs.edit()
         val updated = maxOf(saved.time, System.currentTimeMillis(), prefs.getLong("cloud.updated.${entry.id}", 0) + 1)

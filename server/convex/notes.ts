@@ -28,11 +28,12 @@ export const sync = internalMutation({
     owner: v.string(),
     cursor: v.number(),
     changes: v.array(noteValidator),
+    background: v.optional(v.boolean()),
     captures: v.optional(
       v.array(v.object({ id: v.string(), zone: v.string() })),
     ),
   },
-  handler: async (ctx, { owner, cursor, changes, captures }) => {
+  handler: async (ctx, { owner, cursor, changes, captures, background }) => {
     const book = await ctx.db
       .query("notebooks")
       .withIndex("by_owner", (q) => q.eq("owner", owner))
@@ -84,6 +85,14 @@ export const sync = internalMutation({
             stored.captureState === "failed") &&
             (n.text !== stored.text || n.created_at !== stored.created_at)));
       if (invalidated) await cancelPending(ctx, stored.captureJob);
+      if (stored?.captureTurn && changed && (n.deleted || n.text !== stored.text)) {
+        const turn = await ctx.db.get(stored.captureTurn);
+        if (turn?.owner === owner && turn.reminderDraft) {
+          await ctx.db.patch(turn._id, { pending: undefined, reminderDraft: undefined });
+          const book = await ctx.db.query("chatBooks").withIndex("by_owner", q => q.eq("owner", owner)).unique();
+          if (book) await ctx.db.patch(book._id, { revision: book.revision + 1 });
+        }
+      }
       const captureState = startCapture
         ? ("pending" as const)
         : invalidated
@@ -110,7 +119,7 @@ export const sync = internalMutation({
       if (startCapture) {
         // The scheduler takes over if the phone disconnects before the inline action.
         metadata.captureJob = await ctx.scheduler.runAfter(
-          45000,
+          background ? 0 : 45000,
           internal.chat.processCapture,
           { id: docId, attempt: 0, run: 1 },
         );

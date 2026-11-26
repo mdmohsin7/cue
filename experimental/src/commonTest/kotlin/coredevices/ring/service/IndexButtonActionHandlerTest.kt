@@ -11,6 +11,39 @@ import kotlin.test.assertNull
 
 class IndexButtonActionHandlerTest {
     @Test
+    fun onlyFreshReleasedCounterAdvancesPreviewAGesture() {
+        val previews = mutableListOf<Pair<Long, RingClickHint>>()
+        val ring = RingClickPreview { at, hint -> previews.add(at to hint) }
+        fun packet(count: Int, time: Long, held: Boolean = false, now: Long = time) =
+            ring.packet(held, count, time, now)
+        packet(255, 1000)
+        packet(1, 1500)
+        packet(1, 1500)
+        packet(2, 1400)
+        packet(2, 1800, held = true)
+        packet(2, 1801, held = true)
+        packet(3, 2000)
+        packet(5, 2100, now = 6000)
+        packet(19, 7000)
+        packet(20, 100000)
+        packet(21, 100100)
+        assertEquals(listOf(1500L to RingClickHint.Reading, 1800L to RingClickHint.Contact, 100100L to RingClickHint.Reading), previews)
+    }
+
+    @Test
+    fun onlyTheRecordingFollowingTheSameDoubleClickReportsAudio() {
+        val progress = FollowUpAudioProgress()
+        progress.afterDouble("ring", 936, 7000)
+        assertNull(progress.chunk("other", 937, 937, 10787))
+        assertNull(progress.chunk("ring", 938, 938, 10787))
+        assertEquals(7000L, progress.chunk("ring", 937, 937, 10787))
+        assertNull(progress.chunk("ring", 937, 938, 11382))
+        assertEquals(7000L, progress.chunk("ring", 937, 945, 15394))
+        progress.afterDouble("ring", 65535, 21000)
+        assertNull(progress.chunk("ring", 0, 0, 40000))
+    }
+
+    @Test
     fun recallOnlyConsumesANewClickOnce() = kotlinx.coroutines.test.runTest {
         val before = kotlin.time.Clock.System.now().toEpochMilliseconds() - 1_000
         var count = 0

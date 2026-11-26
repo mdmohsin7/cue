@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 
 private enum ChatStyle {
     static let canvas = IndexStyle.adaptive(0xFBFAF7, 0x191A18)
@@ -51,7 +52,11 @@ struct JotringChatView: View {
                 Text("Chat with your notebook").font(.title2.weight(.semibold))
                 Text("Ask about something you saved, keep a list, or set a reminder.")
                     .foregroundStyle(.secondary).multilineTextAlignment(.center)
-                NavigationLink("Sign in") { JotringAccountView() }.buttonStyle(.borderedProminent)
+                NavigationLink {
+                    JotringAccountView()
+                } label: {
+                    Text("Sign in").foregroundStyle(IndexStyle.surface)
+                }.buttonStyle(.borderedProminent).tint(IndexStyle.ink)
             }.padding(32).frame(maxWidth: .infinity, maxHeight: .infinity).background(ChatStyle.canvas)
         }
     }
@@ -60,7 +65,13 @@ struct JotringChatView: View {
 private struct Conversation: View {
     let session: CloudSession
     @ObservedObject private var account = JotringAccount.shared
-    @State private var draft = ""
+    @AppStorage private var draft: String
+    @State private var keepLatestDuringKeyboard = false
+
+    init(session: CloudSession) {
+        self.session = session
+        _draft = AppStorage(wrappedValue: "", "jotring.chat.draft." + session.scope)
+    }
     @State private var sent: String?
     @State private var sending = false
     @State private var sendingID: String?
@@ -68,7 +79,6 @@ private struct Conversation: View {
     @State private var nearBottom = true
     @State private var didPosition = false
     @State private var expandedSources = Set<String>()
-    @State private var sourceNote: Capture?
     @State private var sourceExcerpt: RecallSource?
     @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var typing: Bool
@@ -99,20 +109,23 @@ private struct Conversation: View {
                     .accessibilityElement(children: .ignore).accessibilityLabel("Chat").accessibilityAddTraits(.isHeader)
             }
         }
-        .sheet(item: $sourceNote) { note in NotebookEditor(note, notebook: Notebook.shared, isNew: false) }
         .sheet(item: $sourceExcerpt) { source in
             NavigationView {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         Text(Date(timeIntervalSince1970: Double(source.created_at) / 1000).formatted(date: .long, time: .omitted)).font(.footnote).foregroundStyle(.secondary)
                         Text(source.text).textSelection(.enabled)
+                        if let note = Notebook.shared.entries.first(where: { $0.id == source.id }) {
+                            if let url = SavedCaptureNote(id: note.id, text: note.text)?.url { Link("Open original", destination: url) }
+                            NavigationLink("Open full note") { NotebookEditor(note, notebook: Notebook.shared, isNew: false) }
+                        }
                     }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
                 }.navigationTitle("Source excerpt").navigationBarTitleDisplayMode(.inline)
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { sourceExcerpt = nil } } }
             }.navigationViewStyle(.stack)
         }
         .task {
-            if let pending = UserDefaults.standard.dictionary(forKey: retryKey) as? [String:String] { draft = pending["query"] ?? "" }
+            if draft.isEmpty, let pending = UserDefaults.standard.dictionary(forKey: retryKey) as? [String:String] { draft = pending["query"] ?? "" }
             await refresh()
             if let saved = UserDefaults.standard.dictionary(forKey: retryKey) as? [String:String],
                account.chat.turns.contains(where: { $0.id == saved["id"] }) {
@@ -145,15 +158,23 @@ private struct Conversation: View {
                                     Text(turn.answer).textSelection(.enabled).font(.body).lineSpacing(4)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                     ForEach(turn.item_changes ?? []) { change in
+                                        let current = account.chat.items.first { $0.id == change.id }
+
                                         Button { typing = false; account.openChange(change) } label: {
                                             HStack(spacing: 7) {
                                                 Image(systemName: change.section == .reminders ? "bell" : "checklist")
-                                                Text(change.removed ? (change.section == .reminders ? "View reminders" : "View lists") : change.title)
+                                                Text(change.removed ? (change.section == .reminders ? "View reminders" : "View lists") : (current?.title ?? change.title))
                                                     .lineLimit(2).multilineTextAlignment(.leading)
+                                                if !change.removed, let due = current?.due {
+                                                    Text(due, format: .dateTime.month().day().hour().minute()).font(.caption)
+                                                }
                                                 Image(systemName: "arrow.up.right").imageScale(.small)
                                             }.font(.subheadline.weight(.medium)).padding(.vertical, 6)
                                         }.buttonStyle(.plain).accessibilityHint("Open in " + change.section.rawValue)
                                     }
+                                    if turn.id == turns.last?.id && (turn.item_changes ?? []).contains(where: { change in
+                                        account.chat.items.contains { $0.id == change.id && !$0.done && $0.isReminder }
+                                    }) { ReminderAlertAction() }
                                     if !turn.sources.isEmpty { sources(turn) }
                                 }.id(turn.id).padding(.bottom, 28)
                             }
@@ -170,6 +191,19 @@ private struct Conversation: View {
                 }
                 .coordinateSpace(name: "chatThread")
                 .onPreferenceChange(ThreadEnd.self) { edge in nearBottom = edge > 0 && edge <= viewport.size.height + 75 }
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+                    keepLatestDuringKeyboard = nearBottom
+                }
+                .onChange(of: viewport.size.height) { _ in
+                    if keepLatestDuringKeyboard { scroll.scrollTo("bottom", anchor: .bottom) }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+                    if keepLatestDuringKeyboard { scroll.scrollTo("bottom", anchor: .bottom) }
+                    keepLatestDuringKeyboard = false
+                }
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+                    keepLatestDuringKeyboard = false
+                }
                 .refreshable { await refresh() }
                 .onAppear { position(scroll) }
                 .onChange(of: account.selectedTurn) { id in if id != nil { position(scroll) } }
@@ -226,8 +260,7 @@ private struct Conversation: View {
             if expanded {
                 ForEach(turn.sources) { source in
                     Button {
-                        if let note = Notebook.shared.entries.first(where: { $0.id == source.id }) { sourceNote = note }
-                        else { sourceExcerpt = source }
+                        sourceExcerpt = source
                     } label: {
                         HStack(spacing: 10) {
                             Image(systemName: "doc.text").font(.footnote)
@@ -282,10 +315,9 @@ private struct Conversation: View {
     private func send(prompt: String, id: String, ringRetry: Bool) {
         guard !sending else { return }
         if !ringRetry { UserDefaults.standard.set(["id":id, "query":prompt], forKey: retryKey) }
-        draft = ""; typing = false; sendingID = id; sent = prompt; sending = true; message = ""
+        if !ringRetry { draft = "" }; typing = false; sendingID = id; sent = prompt; sending = true; message = ""
         Task { @MainActor in
             defer { sending = false; sent = nil; sendingID = nil }
-            if prompt.localizedCaseInsensitiveContains("remind") { _ = await ChatAlerts.shared.requestPermission() }
             do {
                 let reply = try await account.ask(prompt, id: id)
                 if ringRetry { account.clearRingIssue(); account.presentRingAnswer(reply, showChat: false) }
@@ -293,5 +325,31 @@ private struct Conversation: View {
             }
             catch { if !ringRetry && draft.isEmpty { draft = prompt }; message = error.localizedDescription }
         }
+    }
+}
+
+
+private struct ReminderAlertAction: View {
+    @Environment(\.scenePhase) private var phase
+    @State private var authorization: UNAuthorizationStatus?
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if authorization == .notDetermined || authorization == .denied {
+                Button("Enable reminder alerts") {
+                    Task {
+                        if authorization == .denied, let url = URL(string: UIApplication.openSettingsURLString) {
+                            await UIApplication.shared.open(url)
+                        } else {
+                            _ = await ChatAlerts.shared.requestPermission()
+                            await refresh()
+                            try? await JotringAccount.shared.reloadChat()
+                        }
+                    }
+                }
+            }
+        }.task(id: phase) { if phase == .active { await refresh() } }
+    }
+    private func refresh() async {
+        authorization = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
     }
 }

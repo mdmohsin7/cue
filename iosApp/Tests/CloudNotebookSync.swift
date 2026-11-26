@@ -81,6 +81,24 @@ enum CloudNotebookSyncCheck {
         try book.openCloud(scope: b, importing: true)
         precondition(book.entries.contains { $0.id == "unfinished" && $0.text == "Late text" })
         precondition(book.entries.contains(personal))
+        for target in [DictationTarget.iphone, .mac] {
+            let id = "dictated-" + target.rawValue
+            let words = Utterance(id: id, text: "Same words as a note", time: 42)
+            try book.saveRecording(id: id, pressedAt: 42, target: target)
+            try book.capture(words)
+            try book.capture(words)
+            try book.queueCapture(words, scope: b)
+            precondition(!book.notes.contains { $0.id == id })
+            precondition(book.dictations.filter { $0.id == id }.count == 1)
+            precondition(book.cloudJournal?.pending[id] == nil && book.cloudJournal?.versions[id] == nil)
+        }
+        try book.openLocal()
+        precondition(book.dictations.isEmpty)
+        try book.openCloud(scope: b, importing: false)
+        let history = try require(book.dictations.first)
+        precondition(history.text == "Same words as a note")
+        try book.delete(history)
+        precondition(!book.dictations.contains(history) && book.cloudJournal?.pending[history.id] == nil)
         print("Passed iOS automatic notebook adoption, account isolation, offline queue, delayed capture, edit and tombstone checks.")
     }
 

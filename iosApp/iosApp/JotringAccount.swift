@@ -203,10 +203,19 @@ import UIKit
         return display
     }
 
-    func noteActions(id: String) async throws -> NoteActions {
+    func noteActions(id: String, includeReceipt: Bool = false) async throws -> NoteActions {
         guard let active = session else { throw CloudIssue.noAccount }
-        let data = try await authenticated("v1/notes/actions", JSONEncoder().encode(["id": id]), account: active)
+        struct Request: Encodable { let id: String; let receipt: Bool }
+        let data = try await authenticated("v1/notes/actions", JSONEncoder().encode(Request(id: id, receipt: includeReceipt)), account: active)
         return try JSONDecoder().decode(NoteActions.self, from: data)
+    }
+
+    func updateLinkedReminder(id: String, title: String, due: Int64, item: String? = nil) async throws {
+        guard let active = session else { throw CloudIssue.noAccount }
+        struct Update: Encodable { let id, title: String; let due: Int64; let item: String? }
+        let body = try JSONEncoder().encode(Update(id: id, title: title, due: due, item: item))
+        _ = try await authenticated("v1/notes/reminder", body, account: active)
+        try await reloadChat()
     }
 
     func retryNoteActions(id: String) async throws {

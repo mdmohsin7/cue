@@ -27,11 +27,37 @@ fileprivate final class ReminderDelegate: NSObject, NSApplicationDelegate, UNUse
     }
 }
 
-@main struct JotringApp: App {
+#if !JOTRING_MAC_CHECK
+@main
+#endif
+struct JotringApp: App {
     @Environment(\.openWindow) private var openWindow
     @NSApplicationDelegateAdaptor(ReminderDelegate.self) private var reminderDelegate
-    @StateObject private var inbox = Inbox()
-    @StateObject private var account = DeskAccount()
+    @StateObject private var inbox: Inbox
+    @StateObject private var account: DeskAccount
+
+    @MainActor init() {
+        let account = DeskAccount()
+        let inbox = Inbox()
+        inbox.ringControls.savePage = { capture in
+            guard account.session != nil else { throw RingActionError("Sign in to your Jotring notebook to save for later.") }
+            let id = "saved-" + UUID().uuidString
+            guard account.save(id: id, text: capture.text) else { throw RingActionError(account.message ?? "Could not save to Notes.") }
+            return id
+        }
+        inbox.ringControls.annotatePage = { id, words in
+            guard let note = account.mirror.notes[id], !note.deleted,
+                  var capture = SavedCaptureNote(id: id, text: note.text), id.hasPrefix("saved-") else { return false }
+            capture.annotation = [capture.annotation, words].filter { !$0.isEmpty }.joined(separator: "\n\n")
+            return account.save(id: id, text: capture.text)
+        }
+        inbox.pageSource = { id in
+            guard let note = account.mirror.notes[id], !note.deleted else { return nil }
+            return SavedCaptureNote(id: id, text: note.text)?.url
+        }
+        _account = StateObject(wrappedValue: account)
+        _inbox = StateObject(wrappedValue: inbox)
+    }
 
     var body: some Scene {
         WindowGroup("Jotring", id: "notebook") {
@@ -47,11 +73,17 @@ fileprivate final class ReminderDelegate: NSObject, NSApplicationDelegate, UNUse
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                     Task { await account.sync() }
                 }
-                .onChange(of: account.session) { _ in inbox.closeRecallPreview() }
+                .onChange(of: account.session) { _ in inbox.closeRecallPreview(); inbox.ringControls.clearPageOffers() }
         }
-        .defaultSize(width: 800, height: 570)
+        .defaultSize(width: 960, height: 660)
         .windowResizability(.contentMinSize)
         .windowStyle(.hiddenTitleBar)
+
+        Window("Recent dictations", id: "dictation-history") {
+            DeskDictationHistory(inbox: inbox, account: account)
+                .frame(minWidth: 380, minHeight: 220)
+        }
+        .defaultSize(width: 480, height: 360)
 
         MenuBarExtra {
             DeskMenu(inbox: inbox)
@@ -60,7 +92,7 @@ fileprivate final class ReminderDelegate: NSObject, NSApplicationDelegate, UNUse
                 if inbox.capture == .idle {
                     Image(nsImage: Self.menuIcon).accessibilityLabel("Jotring")
                 } else {
-                    Label(inbox.capture.label, systemImage: inbox.capture == .recording ? "record.circle" : "waveform")
+                    Label(inbox.captureLabel, systemImage: inbox.capture == .recording ? "record.circle" : "waveform")
                         .labelStyle(.titleAndIcon)
                 }
             }.onReceive(NotificationCenter.default.publisher(for: ReminderDelegate.opened)) { _ in
@@ -101,7 +133,19 @@ private struct DeskMenu: View {
             NSApp.activate(ignoringOtherApps: true)
             openWindow(id: "notebook")
         }
-        if inbox.capture != .idle { Text(inbox.capture.label) }
+        if inbox.capture != .idle { Text(inbox.captureLabel) }
+        if !inbox.latest.isEmpty {
+            Button("Copy latest dictation") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(inbox.latest, forType: .string)
+            }
+        }
+        Button("Recent dictations…") {
+            NSApp.activate(ignoringOtherApps: true)
+            openWindow(id: "dictation-history")
+        }
+        Toggle("Auto-insert text", isOn: $inbox.automatic)
+        if inbox.automatic && !inbox.accessibilityGranted { MacAccessibilityButton() }
         Divider()
         Button("Quit Jotring") { NSApp.terminate(nil) }
     }
@@ -116,14 +160,117 @@ private struct DeskEntry: Identifiable {
 }
 
 enum DeskPage: Hashable {
-    case notes, dictation, account, recall, lists, reminders
+    case notes, account, recall, lists, reminders, ringControls
 }
 
-private enum DeskStyle {
-    static let page = IndexStyle.adaptive(0xFEFDFC, 0x202022)
-    static let sidebar = IndexStyle.adaptive(0xF1F0EE, 0x28282B)
-    static let selection = IndexStyle.adaptive(0xE0DFDC, 0x404043)
+enum DeskStyle {
+    static let page = IndexStyle.paper
+    static let surface = IndexStyle.surface
+    static let sidebar = IndexStyle.ink.opacity(0.035)
+    static let selection = IndexStyle.ink.opacity(0.075)
+    static let title = Font.system(size: 30, weight: .semibold)
     static let inset: CGFloat = 28
+    // Honor an explicit request for a draggable scrollbar. Otherwise keep reading surfaces clear.
+    static var readingIndicators: ScrollIndicatorVisibility {
+        UserDefaults.standard.string(forKey: "AppleShowScrollBars") == "Always" ? .visible : .never
+    }
+    static let column: CGFloat = 760
+}
+
+struct DeskTitle: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Text(text).font(DeskStyle.title).tracking(-1.1).accessibilityAddTraits(.isHeader)
+    }
+}
+
+// Let the window own the cursor lifetime, including when a popover or row disappears.
+private struct DeskPointer: ViewModifier {
+    @Environment(\.isEnabled) private var enabled
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(macOS 15, *) {
+            content.pointerStyle(enabled ? .link : nil)
+        } else {
+            content.background {
+                if enabled { DeskCursorArea().accessibilityHidden(true) }
+            }
+        }
+    }
+}
+
+private struct DeskCursorArea: NSViewRepresentable {
+    final class Area: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func resetCursorRects() {
+            super.resetCursorRects()
+            if !visibleRect.isEmpty { addCursorRect(visibleRect, cursor: .pointingHand) }
+        }
+    }
+
+    func makeNSView(context: Context) -> Area { Area() }
+    func updateNSView(_ view: Area, context: Context) {}
+}
+
+extension View {
+    func deskPointer() -> some View { modifier(DeskPointer()) }
+}
+
+private struct DeskHover<S: Shape>: ViewModifier {
+    let shape: S
+    let pressed: Bool
+    @State private var hovered = false
+    @Environment(\.isEnabled) private var enabled
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                shape.fill(Color.primary.opacity(enabled ? (pressed ? 0.14 : hovered ? 0.075 : 0) : 0))
+                    .allowsHitTesting(false)
+            }
+            .contentShape(shape)
+            .onHover { hovered = $0 }
+            .deskPointer()
+    }
+}
+
+struct DeskRowStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(enabled ? 1 : 0.5)
+            .modifier(DeskHover(shape: RoundedRectangle(cornerRadius: 7), pressed: configuration.isPressed))
+    }
+}
+
+struct DeskActionButton: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    var prominent = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.system(size: 13, weight: .semibold))
+            .padding(.horizontal, 12).frame(minHeight: 32)
+            .foregroundStyle(prominent ? DeskStyle.page : Color.primary)
+            .background(prominent ? IndexStyle.accent : DeskStyle.surface, in: Capsule())
+            .opacity(enabled ? 1 : 0.45)
+            .modifier(DeskHover(shape: Capsule(), pressed: configuration.isPressed))
+    }
+}
+
+struct MacAccessibilityButton: View {
+    @State private var requested = false
+    var body: some View {
+        Button(requested ? "Open Accessibility Settings…" : "Allow Accessibility…") {
+            if requested {
+                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                    NSWorkspace.shared.open(url)
+                }
+            } else {
+                requested = true
+                _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+            }
+        }
+    }
 }
 
 struct DeskNotebook: View {
@@ -133,6 +280,7 @@ struct DeskNotebook: View {
     @State private var selectedItem: String?
     @State private var chatDraft = ""
     @AppStorage("JotringAccountWelcomeComplete") private var welcomeComplete = false
+    @AppStorage("JotringMacAccessSetupPending") private var accessSetupPending = false
     @State private var reading: DeskEntry.ID?
     @State private var devicesOpen = false
     @State private var pairing = false
@@ -153,7 +301,24 @@ struct DeskNotebook: View {
     var body: some View {
         Group {
             if welcomeComplete || account.session != nil || !inbox.phones.isEmpty || !inbox.notebooks.isEmpty {
-                notebook
+                if accessSetupPending {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text("Use your ring in other apps").font(.title.bold())
+                        Text("Allow Accessibility so Jotring can type dictation at your cursor and send keyboard shortcuts to the app you’re using.")
+                        if inbox.accessibilityGranted {
+                            Label("Accessibility is enabled", systemImage: "checkmark.circle.fill").foregroundStyle(.secondary)
+                            Button("Continue") { accessSetupPending = false }.buttonStyle(.borderedProminent).deskPointer()
+                        } else {
+                            HStack {
+                                MacAccessibilityButton().buttonStyle(.borderedProminent).deskPointer()
+                                Button("Skip for now") { accessSetupPending = false }.deskPointer()
+                            }
+                        }
+                    }.frame(maxWidth: 370, alignment: .leading).padding(32)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity).background(DeskStyle.page)
+                } else {
+                    notebook
+                }
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
@@ -162,10 +327,11 @@ struct DeskNotebook: View {
                         DeskSignIn(account: account)
                         if let message = account.message { Text(message).font(.callout).foregroundStyle(.secondary) }
                         Button("Continue without an account") { welcomeComplete = true }
-                            .buttonStyle(.link).disabled(account.authenticating)
+                            .buttonStyle(.link).deskPointer().disabled(account.authenticating)
                     }.frame(maxWidth: 360, alignment: .leading).padding(32)
                         .frame(maxWidth: .infinity)
                 }.frame(minWidth: 560, minHeight: 368).background(DeskStyle.page)
+                .onAppear { accessSetupPending = true }
             }
         }.onReceive(NotificationCenter.default.publisher(for: ReminderDelegate.opened)) { _ in
             openReminder()
@@ -180,10 +346,10 @@ struct DeskNotebook: View {
     private var notebook: some View {
         let all = entries
         return HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
-                    Image(nsImage: NSApplication.shared.applicationIconImage).resizable().frame(width: 26, height: 26)
-                    Text("Jotring").font(.system(size: 17, weight: .semibold)).tracking(-0.5)
+                    Image(nsImage: NSApplication.shared.applicationIconImage).resizable().frame(width: 32, height: 32)
+                    Text("Jotring").font(.system(size: 20, weight: .bold, design: .rounded)).tracking(-0.7)
                 }.padding(.leading, 7).padding(.bottom, 24)
                 Text("Library").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     .padding(.leading, 11).padding(.bottom, 5)
@@ -192,8 +358,9 @@ struct DeskNotebook: View {
                 navigation("Lists", "checklist", .lists)
                 navigation("Reminders", "bell", .reminders)
                 navigation("Chat", "bubble.left.and.bubble.right", .recall)
-                Divider().padding(.horizontal, 9).padding(.vertical, 12)
-                navigation("Dictation", "waveform", .dictation)
+                Text("Ring").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    .padding(.leading, 11).padding(.top, 19).padding(.bottom, 4)
+                navigation("Ring controls", "switch.2", .ringControls)
                 Spacer(minLength: 10)
                 HStack(spacing: 0) {
                     Button { devicesOpen.toggle() } label: {
@@ -202,23 +369,24 @@ struct DeskNotebook: View {
                             Text("Phones")
                             TimelineView(.periodic(from: .now, by: 5)) { tick in
                                 let online = !inbox.connectedPhones(at: tick.date).isEmpty
-                                Circle().fill(online ? Color.green : Color.secondary.opacity(0.55)).frame(width: 6, height: 6)
+                                Image(systemName: online ? "circle.fill" : "circle")
+                                    .font(.system(size: 7, weight: .semibold))
+                                    .foregroundStyle(online ? IndexStyle.connected : IndexStyle.muted)
                                     .accessibilityLabel(online ? "Connected" : "Offline")
                             }
                         }.padding(.horizontal, 8).frame(height: 30)
-                    }.buttonStyle(.plain).accessibilityLabel("Phones")
+                    }.buttonStyle(DeskRowStyle()).accessibilityLabel("Phones")
                         .help("Connected phones")
                         .popover(isPresented: $devicesOpen) { DeviceList(inbox: inbox) }
                     Spacer()
                     Button { pairing = true } label: { Image(systemName: "plus").frame(width: 26, height: 26) }
-                        .buttonStyle(.plain).accessibilityLabel("Pair phone").help("Pair phone")
+                        .buttonStyle(DeskRowStyle()).accessibilityLabel("Pair phone").help("Pair phone")
                 }.foregroundStyle(.secondary)
-            }.padding(.horizontal, 10).padding(.top, 42).padding(.bottom, 10)
-                .frame(width: 165).background(DeskStyle.sidebar)
-            Divider()
+            }.padding(.horizontal, 10).padding(.top, 42).padding(.bottom, 14)
+                .frame(width: 178).background(DeskStyle.sidebar)
             VStack(spacing: 0) {
                 switch page {
-                case .dictation: dictation
+                case .ringControls: RingControlsView(controls: inbox.ringControls, inbox: inbox) { pairing = true }
                 case .account, .recall, .lists, .reminders:
                     DeskCloudView(account: account, inbox: inbox, page: page, selectedItem: selectedItem, searchingNotes: $searchOpen, query: $chatDraft) { item in
                         selectedItem = item.id
@@ -234,22 +402,26 @@ struct DeskNotebook: View {
                     }
                 }
                 if inbox.capture != .idle || !inbox.status.isEmpty {
-                    Label(inbox.capture == .idle ? inbox.status : inbox.capture.label,
+                    Label(inbox.capture == .idle ? inbox.status : inbox.captureLabel,
                           systemImage: inbox.capture == .idle ? "info.circle" : "waveform")
                         .font(.caption).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, DeskStyle.inset).padding(.vertical, 7)
                 }
-            }.frame(maxWidth: .infinity, maxHeight: .infinity).background(DeskStyle.page)
-        }.ignoresSafeArea(.container, edges: .top)
-        .frame(minWidth: 560, minHeight: 368)
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(DeskStyle.page).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(IndexStyle.rule.opacity(0.65), lineWidth: 1).allowsHitTesting(false) }
+                .padding(8)
+        }.background(IndexStyle.paper).ignoresSafeArea(.container, edges: .top)
+        .frame(minWidth: 620, minHeight: 440)
         .background(Button("Find entry") { beginSearch() }.keyboardShortcut("f").hidden())
         .sheet(isPresented: $pairing, onDismiss: inbox.closePairingCode) {
             VStack(alignment: .leading, spacing: 20) {
                 HStack {
                     Text("Pair a phone").font(.title2.weight(.semibold))
                     Spacer()
-                    Button("Done") { pairing = false }.keyboardShortcut(.cancelAction)
+                    Button("Done") { pairing = false }.deskPointer().keyboardShortcut(.cancelAction)
                 }
                 PairControls(inbox: inbox)
             }.padding(DeskStyle.inset).frame(width: 448).background(DeskStyle.page).onAppear { inbox.showPairingCode() }
@@ -274,12 +446,15 @@ struct DeskNotebook: View {
         } label: {
             HStack(spacing: 9) {
                 Image(systemName: icon).font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(selected ? IndexStyle.accent : .secondary).frame(width: 17)
-                Text(title).font(.system(size: 13, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? IndexStyle.accent : IndexStyle.muted).frame(width: 17)
+                Text(title).font(.system(size: 14, weight: selected ? .semibold : .regular)).lineLimit(1).fixedSize(horizontal: true, vertical: false)
                 Spacer()
-            }.padding(.horizontal, 10).frame(height: 31).contentShape(Rectangle())
+            }.padding(.horizontal, 10).frame(height: 34).contentShape(Rectangle())
                 .background(selected ? DeskStyle.selection : .clear, in: RoundedRectangle(cornerRadius: 7))
-        }.buttonStyle(.plain).accessibilityLabel(destination == .dictation ? "Latest dictation" : title).accessibilityAddTraits(selected ? .isSelected : [])
+                .overlay(alignment: .leading) {
+                    if selected { Capsule().fill(IndexStyle.accent).frame(width: 3, height: 16) }
+                }
+        }.buttonStyle(DeskRowStyle()).accessibilityLabel(title).accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func beginSearch() {
@@ -301,24 +476,24 @@ struct DeskNotebook: View {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField("Find an entry", text: $search).textFieldStyle(.plain).focused($searching)
                         .font(.system(size: 17)).onExitCommand { endSearch() }
-                    Button { endSearch() } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Clear search")
+                    Button { endSearch() } label: { Image(systemName: "xmark.circle.fill").frame(width: 24, height: 24) }
+                        .buttonStyle(DeskRowStyle()).foregroundStyle(.secondary).accessibilityLabel("Clear search")
                 } else {
-                    Text("Notes").font(.system(size: 23, weight: .semibold)).tracking(-0.6)
+                    DeskTitle("Notes")
                     Text(visible.count.formatted()).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                         .accessibilityLabel("\(visible.count) entries")
                     Spacer()
                     Button { beginSearch() } label: { Image(systemName: "magnifyingglass").frame(width: 28, height: 28) }
-                        .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Find an entry").help("Find an entry (⌘F)")
+                        .buttonStyle(DeskRowStyle()).foregroundStyle(.secondary).accessibilityLabel("Find an entry").help("Find an entry (⌘F)")
                 }
-            }.frame(height: 33).padding(.horizontal, DeskStyle.inset).padding(.top, 22).padding(.bottom, 8)
+            }.frame(minHeight: 42).padding(.horizontal, DeskStyle.inset).padding(.top, 22).padding(.bottom, 8)
             if visible.isEmpty {
                 VStack(spacing: 8) {
                     Text(all.isEmpty ? "Your notebook is empty" : "No matching entries").font(.headline)
                     if all.isEmpty {
                         Text("Open Jotring on your paired iPhone to sync entries.").foregroundStyle(.secondary)
                     } else {
-                        Button("Show all entries") { page = .notes; endSearch() }
+                        Button("Show all entries") { page = .notes; endSearch() }.deskPointer()
                     }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -326,7 +501,7 @@ struct DeskNotebook: View {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(groups.keys.sorted(by: >), id: \.self) { day in
                             HStack(spacing: 10) {
-                                Text(dayLabel(day)).font(.system(size: 13, weight: .semibold))
+                                Text(deskDayLabel(day)).font(.system(size: 13, weight: .semibold))
                                 Rectangle().fill(.primary.opacity(0.09)).frame(height: 1).accessibilityHidden(true)
                                 if Calendar.current.isDateInToday(day) || Calendar.current.isDateInYesterday(day) {
                                     Text(day.formatted(.dateTime.month(.abbreviated).day()))
@@ -338,26 +513,16 @@ struct DeskNotebook: View {
                             }
                         }
                     }.padding(.horizontal, DeskStyle.inset).padding(.bottom, 24)
-                }.scrollIndicators(.never)
+                }.scrollIndicators(DeskStyle.readingIndicators)
             }
         }
-    }
-
-    private func dayLabel(_ day: Date) -> String {
-        let calendar = Calendar.current
-        if calendar.isDateInToday(day) { return "Today" }
-        if calendar.isDateInYesterday(day) { return "Yesterday" }
-        if calendar.isDate(day, equalTo: Date(), toGranularity: .year) {
-            return day.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())
-        }
-        return day.formatted(date: .abbreviated, time: .omitted)
     }
 
     private func reader(_ item: DeskEntry) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             Button { reading = nil } label: { Label("Back", systemImage: "chevron.left") }
-                .buttonStyle(.plain).foregroundStyle(.secondary).keyboardShortcut(.cancelAction)
-            Text("Note").font(.title2.weight(.semibold))
+                .buttonStyle(DeskRowStyle()).foregroundStyle(.secondary).keyboardShortcut(.cancelAction)
+            DeskTitle("Note")
             Text([item.capture.created.formatted(), inbox.phones.first { $0.id == item.phone }?.phone.name]
                 .compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
             readingText(item.title)
@@ -365,36 +530,17 @@ struct DeskNotebook: View {
         }.padding(DeskStyle.inset)
     }
 
-    private var dictation: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Latest dictation").font(.title2.weight(.semibold))
-            if let date = inbox.latestDate {
-                Text(date.formatted()).font(.caption).foregroundStyle(.secondary)
-            }
-            readingText(inbox.latest.isEmpty ? "Click a text field on your Mac and dictate with your ring." : inbox.latest)
-            HStack {
-                Toggle("Auto-insert text", isOn: $inbox.automatic)
-                Spacer()
-                CopyButton(text: inbox.latest)
-            }
-            if inbox.automatic && !inbox.accessibilityGranted {
-                Button("Allow Accessibility…") { _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) }
-            }
-        }.padding(DeskStyle.inset)
-    }
-
     private func readingText(_ text: String) -> some View {
         ScrollView {
             Text(text).font(.system(size: 17)).lineSpacing(5).textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
-        }.scrollIndicators(.never).frame(maxWidth: .infinity, maxHeight: .infinity)
+        }.scrollIndicators(DeskStyle.readingIndicators).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
 private struct EntryRow: View {
     let item: DeskEntry
     let open: () -> Void
-    @State private var hovering = false
 
     var body: some View {
         Button(action: open) {
@@ -404,19 +550,18 @@ private struct EntryRow: View {
                 Text(item.capture.created.formatted(date: .omitted, time: .shortened))
                     .font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
             }.padding(.vertical, 10).padding(.horizontal, 6).contentShape(Rectangle())
-                .background(.primary.opacity(hovering ? 0.055 : 0), in: RoundedRectangle(cornerRadius: 6))
-        }.buttonStyle(.plain).onHover { hovering = $0 }
+        }.buttonStyle(DeskRowStyle())
     }
 }
 
-private struct CopyButton: View {
+struct CopyButton: View {
     let text: String
     @State private var copied = false
     var body: some View {
         Button {
             NSPasteboard.general.clearContents()
             copied = NSPasteboard.general.setString(text, forType: .string)
-        } label: { Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc") }
+        } label: { Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc") }.deskPointer()
             .disabled(text.isEmpty)
             .task(id: copied) {
                 guard copied else { return }
@@ -453,7 +598,7 @@ private struct DeviceList: View {
                                         .frame(width: 20)
                                     Text(device.phone.name)
                                     Spacer()
-                                    Text("Connected").font(.caption).foregroundStyle(.green)
+                                    Text("Connected").font(.caption).foregroundStyle(IndexStyle.connected)
                                 }
                             }
                         }
@@ -477,7 +622,7 @@ private struct PairControls: View {
                 }
             }
         } else {
-            Button("Pair phone…") { inbox.showPairingCode() }
+            Button("Pair phone…") { inbox.showPairingCode() }.deskPointer()
             if inbox.token.isEmpty { Text(inbox.status) }
         }
     }
@@ -490,5 +635,79 @@ private struct PairControls: View {
         guard let output = filter.outputImage,
               let cg = CIContext().createCGImage(output, from: output.extent) else { return nil }
         return NSImage(cgImage: cg, size: output.extent.size)
+    }
+}
+
+func deskDayLabel(_ day: Date) -> String {
+    let calendar = Calendar.current
+    if calendar.isDateInToday(day) { return "Today" }
+    if calendar.isDateInYesterday(day) { return "Yesterday" }
+    if calendar.isDate(day, equalTo: Date(), toGranularity: .year) {
+        return day.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())
+    }
+    return day.formatted(date: .abbreviated, time: .omitted)
+}
+
+private struct DeskDictationHistory: View {
+    @ObservedObject var inbox: Inbox
+    @ObservedObject var account: DeskAccount
+
+    @State private var correcting: Inbox.Dictation?
+    @State private var corrected = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if inbox.dictations.isEmpty {
+                Text("Dictations sent to this Mac appear here.")
+                    .foregroundStyle(.secondary)
+                Spacer()
+            } else {
+                List(inbox.dictations) { item in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            if item.date != .distantPast {
+                                Text(item.date, format: .dateTime.month().day().hour().minute())
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            CopyButton(text: item.text)
+                            Menu {
+                                if account.session != nil {
+                                    Button("Remember a spelling…") { corrected = item.text; correcting = item }
+                                    let noteID = "dictation-" + item.id
+                                    let alreadyAdded = account.notes.contains { $0.id == noteID || $0.id == item.id }
+                                    Button(alreadyAdded ? "Already in Notes" : "Add to Notes") {
+                                        guard !alreadyAdded else { return }
+                                        _ = account.save(id: noteID, text: item.text)
+                                    }.disabled(alreadyAdded)
+                                }
+                                Button("Remove from history", role: .destructive) { inbox.removeDictation(item.id) }
+                            } label: { Image(systemName: "ellipsis.circle") }
+                            .menuStyle(.borderlessButton).deskPointer().fixedSize().accessibilityLabel("Dictation actions")
+                        }
+                        Text(item.text).textSelection(.enabled)
+                    }.padding(.vertical, 6)
+                }.listStyle(.plain).scrollContentBackground(.hidden)
+            }
+        }.padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .sheet(item: $correcting) { item in
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Remember a spelling").font(.headline)
+                Text("Correct a name or term in this dictation.").foregroundStyle(.secondary)
+                TextEditor(text: $corrected).frame(minHeight: 72)
+                let rule = Spelling.suggestion(before: item.text, after: corrected)
+                if let rule { Text("“" + rule.heard + "” → “" + rule.spelling + "”").font(.callout) }
+                HStack {
+                    Spacer()
+                    Button("Cancel") { correcting = nil }.deskPointer().keyboardShortcut(.cancelAction)
+                    Button("Remember") {
+                        if let rule { account.remember(rule) }
+                        correcting = nil
+                    }.deskPointer().disabled(rule == nil || account.session == nil).keyboardShortcut(.defaultAction)
+                }
+            }.padding(20).frame(width: 380)
+        }
+        .onChange(of: account.session?.user) { _ in correcting = nil }
     }
 }

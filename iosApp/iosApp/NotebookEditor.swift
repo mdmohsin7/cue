@@ -55,6 +55,13 @@ private struct EntryTextView: UIViewControllerRepresentable {
         return controller
     }
 
+    @available(iOS 16.0, *)
+    func sizeThatFits(_ proposal: ProposedViewSize, uiViewController: Controller, context: Context) -> CGSize? {
+        guard let width = proposal.width, width > 0 else { return nil }
+        let preferred = uiViewController.editor.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        return CGSize(width: width, height: max(44, min(240, ceil(preferred))))
+    }
+
     func updateUIViewController(_ controller: Controller, context: Context) {
         controller.onChange = { text = $0 }
         if controller.editor.text != text, controller.editor.markedTextRange == nil {
@@ -67,17 +74,30 @@ private final class NoteAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDe
     @Published private(set) var playing = false
     @Published var issue: String?
     private var player: AVAudioPlayer?
-    var elapsed: TimeInterval { player?.currentTime ?? 0 }
+    @Published private var offset: TimeInterval = 0
+    var elapsed: TimeInterval { player?.currentTime ?? offset }
+
+    func seek(to time: TimeInterval) {
+        offset = time
+        player?.currentTime = time
+    }
 
     func toggle(_ url: URL) {
-        if playing { stop(); return }
+        if playing {
+            player?.pause()
+            offset = player?.currentTime ?? 0
+            playing = false
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            return
+        }
         do {
-            let next = try AVAudioPlayer(contentsOf: url)
+            let next = try player ?? AVAudioPlayer(contentsOf: url)
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .spokenAudio)
             try session.setActive(true)
             player = next
             next.delegate = self
+            next.currentTime = offset
             guard next.play() else { throw CocoaError(.fileReadUnknown) }
             issue = nil
             playing = true
@@ -88,6 +108,7 @@ private final class NoteAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDe
     }
 
     func stop() {
+        offset = 0
         guard let player else { return }
         player.delegate = nil
         player.stop()
@@ -107,6 +128,43 @@ private final class NoteAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDe
     }
 }
 
+private struct RecordingScrubber: UIViewRepresentable {
+    var elapsed: TimeInterval
+    var duration: TimeInterval
+    var seek: (TimeInterval) -> Void
+
+    func makeUIView(context: Context) -> UISlider {
+        let slider = UISlider()
+        let size = CGSize(width: 14, height: 14)
+        let thumb = UIGraphicsImageRenderer(size: size).image { _ in
+            UIColor.white.setFill()
+            UIBezierPath(ovalIn: CGRect(origin: .zero, size: size)).fill()
+        }.withRenderingMode(.alwaysTemplate)
+        slider.setThumbImage(thumb, for: .normal)
+        slider.tintColor = .label
+        slider.maximumTrackTintColor = .tertiaryLabel
+        slider.accessibilityLabel = "Recording position"
+        slider.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        slider.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .valueChanged)
+        return slider
+    }
+
+    final class Coordinator: NSObject {
+        var seek: (TimeInterval) -> Void
+        init(seek: @escaping (TimeInterval) -> Void) { self.seek = seek }
+        @objc func changed(_ slider: UISlider) { seek(TimeInterval(slider.value)) }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(seek: seek) }
+
+    func updateUIView(_ slider: UISlider, context: Context) {
+        context.coordinator.seek = seek
+        slider.maximumValue = Float(max(duration, 0.01))
+        slider.isEnabled = duration > 0
+        if !slider.isTracking { slider.value = Float(min(duration, elapsed)) }
+    }
+}
+
 private struct NoteRecording: View {
     let id: String
     @State private var url: URL?
@@ -117,22 +175,27 @@ private struct NoteRecording: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let url {
-                Button { player.toggle(url) } label: {
-                    HStack(spacing: 14) {
-                        Image(systemName: player.playing ? "stop.fill" : "play.fill").foregroundStyle(IndexStyle.accent)
-                        TimelineView(.periodic(from: .now, by: player.playing ? 0.5 : 3600)) { _ in
-                            HStack(spacing: 12) {
-                                ProgressView(value: min(duration, player.elapsed), total: max(duration, 1))
-                                    .tint(IndexStyle.accent)
-                                let seconds = Int(player.playing ? player.elapsed : duration)
-                                Text(String(format: "%d:%02d", seconds / 60, seconds % 60))
-                                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                            }
-                        }
-                    }.padding(.horizontal, 18).frame(minHeight: 56)
-                    .background(IndexStyle.paper, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
-                }.buttonStyle(.plain)
-                .accessibilityLabel(player.playing ? "Stop recording playback" : "Play recording")
+                TimelineView(.periodic(from: .now, by: player.playing ? 0.25 : 3600)) { _ in
+                    HStack(spacing: 10) {
+                        Button { player.toggle(url) } label: {
+                            Image(systemName: player.playing ? "pause.fill" : "play.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                                .offset(x: player.playing ? 0 : 1)
+                                .frame(width: 34, height: 34)
+                                .background(IndexStyle.surface, in: Circle())
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityLabel(player.playing ? "Pause recording" : "Play recording")
+                        RecordingScrubber(elapsed: player.elapsed, duration: duration, seek: player.seek)
+                            .frame(maxWidth: .infinity).frame(height: 44)
+                        let remaining = max(0, Int((duration - player.elapsed).rounded()))
+                        Text(String(format: "%d:%02d", remaining / 60, remaining % 60))
+                            .font(.footnote.monospacedDigit()).foregroundStyle(.secondary).fixedSize()
+                            .accessibilityLabel("Time remaining")
+                    }
+                    .padding(.leading, 6).padding(.trailing, 14).frame(minHeight: 54)
+                    .background(IndexStyle.paper, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
             }
             if url == nil && player.issue == nil {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 56)
@@ -187,6 +250,7 @@ struct QuickEntryHeight: ViewModifier {
 
 private struct NoteSheetPresentation: ViewModifier {
     let editing: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
     let contentHeight: CGFloat
     let isNew: Bool
 
@@ -194,10 +258,10 @@ private struct NoteSheetPresentation: ViewModifier {
         if isNew {
             content.modifier(QuickEntryHeight(height: 192))
         } else if #available(iOS 16.0, *) {
-            // The scroll content is measured without the navigation bar and grabber.
-            let readingHeight = max(160, ceil(contentHeight) + 64)
+            // A keyboard-presented sheet already reserves its lower safe area.
+            let fittedHeight = max(160, ceil(contentHeight) + (editing ? 30 : 64))
             content
-                .presentationDetents(editing ? [.large] : [.height(readingHeight), .large])
+                .presentationDetents(typeSize.isAccessibilitySize ? [.large] : (editing ? [.height(fittedHeight)] : [.height(fittedHeight), .large]))
                 .presentationDragIndicator(.visible)
         } else {
             content
@@ -228,60 +292,74 @@ struct NotebookEditor: View {
     @State private var editBaseline = ""
     @State private var rememberSpelling: Spelling?
     let isNew: Bool
+    private let draftKey: String
+    @State private var confirmDiscard = false
+    private var hasEdits: Bool {
+        editing && !isNew && entry.text != notebook.entries.first(where: { $0.id == entry.id })?.text
+    }
+    private func cancelEditing() {
+        recognition?.cancel()
+        if let saved = notebook.entries.first(where: { $0.id == entry.id }) { entry = saved }
+        editing = false
+        issue = nil
+    }
 
     init(_ entry: Capture, notebook: Notebook, isNew: Bool) {
         self.notebook = notebook
         self.isNew = isNew
         _editing = State(initialValue: isNew)
-        _entry = State(initialValue: entry)
+        draftKey = "editor.new." + (notebook.cloudScope ?? "local")
+        var initial = entry
+        if isNew, let saved = UserDefaults.standard.string(forKey: draftKey) { initial.text = saved }
+        _entry = State(initialValue: initial)
         _noSpeech = State(initialValue: UserDefaults.standard.string(forKey: "voice.audioOutcome." + entry.id) == "noSpeech")
     }
 
     private var audioOnlyView: Bool { entry.fromRing && entry.text.isEmpty && !editing }
 
-    private var recordingDetail: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Voice note").font(.largeTitle.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                Text(entry.created.formatted(date: .long, time: .shortened))
-                    .font(.subheadline).foregroundStyle(.secondary)
-            }
-            NoteRecording(id: entry.id)
-            VStack(alignment: .leading, spacing: 8) {
-                if recognition != nil {
-                    ProgressView("Transcribing…").font(.subheadline).frame(minHeight: 44)
-                } else {
-                    if noSpeech {
-                        Text("No clear speech detected.").font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    Button {
-                        if speech.isConfigured { transcribe() }
-                        else { choosingProvider = true }
-                    } label: {
-                        Label(speech.isConfigured ? (noSpeech ? "Retry transcription" : "Transcribe") : "Set up transcription",
-                              systemImage: noSpeech && speech.isConfigured ? "arrow.clockwise" : "text.bubble")
-                            .font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 16).frame(minHeight: 44)
-                            .overlay(Capsule().strokeBorder(IndexStyle.rule))
-                    }.buttonStyle(.plain)
+    @ViewBuilder private var transcriptionAction: some View {
+        if recognition != nil {
+            ProgressView("Transcribing…").font(.subheadline).frame(minHeight: 44)
+        } else {
+            HStack(spacing: 12) {
+                if noSpeech {
+                    Text("No clear speech detected.").font(.subheadline).foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
                 }
+                Button {
+                    if speech.isConfigured { transcribe() } else { choosingProvider = true }
+                } label: {
+                    Text(speech.isConfigured ? (noSpeech ? "Retry" : "Transcribe") : "Set up transcription")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minWidth: 44, minHeight: 44, alignment: noSpeech ? .trailing : .leading)
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                .accessibilityLabel(speech.isConfigured && noSpeech ? "Retry transcription" : (speech.isConfigured ? "Transcribe" : "Set up transcription"))
             }
         }
+    }
+
+    private func startEditing() {
+        editBaseline = entry.text
+        rememberSpelling = nil
+        editing = true
     }
 
     var body: some View {
         NavigationView {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    if audioOnlyView {
-                        recordingDetail
-                    } else if editing && !isNew {
+                VStack(alignment: .leading, spacing: audioOnlyView ? 8 : 16) {
+                    if audioOnlyView || (editing && !isNew) {
                         Text(entry.created.formatted(date: .long, time: .shortened))
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
                     if editing {
                         ZStack(alignment: .topLeading) {
-                            EntryTextView(text: $entry.text, focusOnOpen: true).frame(height: isNew ? 106 : 175)
+                            if #available(iOS 16.0, *), !isNew {
+                                EntryTextView(text: $entry.text, focusOnOpen: true).fixedSize(horizontal: false, vertical: true)
+                            } else {
+                                EntryTextView(text: $entry.text, focusOnOpen: true).frame(height: isNew ? 106 : 128)
+                            }
                             if entry.text.isEmpty {
                                 Text("Write a note…").font(.title3).foregroundStyle(.secondary)
                                     .padding(.top, 8).padding(.leading, 5)
@@ -291,6 +369,7 @@ struct NotebookEditor: View {
                         if !isNew, let candidate = Spelling.suggestion(before: editBaseline, after: entry.text) {
                             Toggle("Remember “"+candidate.heard+"” as “"+candidate.spelling+"”", isOn: Binding(
                                 get: { rememberSpelling == candidate }, set: { rememberSpelling = $0 ? candidate : nil }))
+                                .tint(IndexStyle.toggleOn)
                                 .font(.subheadline)
                         }
                     } else if !entry.text.isEmpty {
@@ -299,12 +378,15 @@ struct NotebookEditor: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text(entry.created.formatted(date: .long, time: .shortened))
                                     .font(.subheadline).foregroundStyle(.secondary)
-                                Text(entry.text).font(.title2).lineSpacing(3)
+                                if let capture = SavedCaptureNote(id: entry.id, text: entry.text) {
+                                    SavedCaptureDetail(note: capture)
+                                } else {
+                                    Text(entry.text).font(.title2).lineSpacing(3)
                                     .fixedSize(horizontal: false, vertical: true)
                                     .textSelection(.enabled)
+                                }
                             }
                         }
-                        if entry.fromRing { NoteRecording(id: entry.id) }
                         if summarizing { ProgressView("Summarizing…") }
                         if let summary {
                             VStack(alignment: .leading, spacing: 8) {
@@ -315,6 +397,8 @@ struct NotebookEditor: View {
                                 .background(IndexStyle.paper, in: RoundedRectangle(cornerRadius: 16))
                         }
                     }
+                    if entry.fromRing { NoteRecording(id: entry.id) }
+                    if audioOnlyView { transcriptionAction }
                     if recognition != nil && !audioOnlyView {
                         ProgressView("Transcribing…").font(.subheadline)
                     }
@@ -329,16 +413,13 @@ struct NotebookEditor: View {
                 })
             }
             .background(IndexStyle.surface.ignoresSafeArea())
-            .navigationTitle(isNew ? "New note" : "")
+            .navigationTitle(isNew ? "New note" : (entry.isDictation ? "Dictation" : (audioOnlyView ? "Voice note" : "")))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(editing ? "Cancel" : "Done") {
+                    Button(editing && !isNew ? "Cancel" : (isNew ? "Close" : "Done")) {
                         if editing && !isNew {
-                            recognition?.cancel()
-                            if let saved = notebook.entries.first(where: { $0.id == entry.id }) { entry = saved }
-                            editing = false
-                            issue = nil
+                            if hasEdits { confirmDiscard = true } else { cancelEditing() }
                         } else { dismiss() }
                     }
                 }
@@ -346,8 +427,9 @@ struct NotebookEditor: View {
                     if editing {
                         Button("Save", action: save).disabled(entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     } else {
-                        Button("Edit") { editBaseline = entry.text; rememberSpelling = nil; editing = true }
+                        if !audioOnlyView { Button("Edit", action: startEditing) }
                         Menu {
+                            if audioOnlyView { Button(action: startEditing) { Label("Add text", systemImage: "pencil") } }
                             if !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                                 if account.session != nil {
                                     Button {
@@ -372,7 +454,7 @@ struct NotebookEditor: View {
                             }
                             Divider()
                             Button(role: .destructive) { confirmDelete = true } label: {
-                                Label("Delete note", systemImage: "trash")
+                                Label(entry.isDictation ? "Delete dictation" : "Delete note", systemImage: "trash")
                             }
                         } label: { Image(systemName: "ellipsis.circle") }
                         .accessibilityLabel("More actions")
@@ -396,7 +478,7 @@ struct NotebookEditor: View {
                 }
             }
         }.navigationViewStyle(.stack).tint(IndexStyle.accent)
-        .onPreferenceChange(NoteSheetHeight.self) { if !editing && $0 > 0 { contentHeight = $0 } }
+        .onPreferenceChange(NoteSheetHeight.self) { if $0 > 0 { contentHeight = $0 } }
         .modifier(NoteSheetPresentation(editing: editing, contentHeight: contentHeight, isNew: isNew))
         .task(id: entry.id) {
             guard !isNew else { return }
@@ -405,6 +487,14 @@ struct NotebookEditor: View {
         }
         .onReceive(dispatch.$status) { _ in
             if !isNew { deliveryStatus = IndexAgent().status(id: entry.id) }
+        }
+        .interactiveDismissDisabled(hasEdits)
+        .confirmationDialog("Discard your edits?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+            Button("Discard changes", role: .destructive, action: cancelEditing)
+            Button("Keep editing", role: .cancel) {}
+        }
+        .onChange(of: entry.text) { text in
+            if isNew { UserDefaults.standard.set(text, forKey: draftKey) }
         }
         .onDisappear { recognition?.cancel() }
         .onReceive(notebook.$entries) { items in
@@ -465,7 +555,7 @@ struct NotebookEditor: View {
             Vocabulary.remember(rule, scope: notebook.cloudScope)
             Task { await JotringAccount.shared.refresh() }
         }
-        if isNew { dismiss() }
+        if isNew { UserDefaults.standard.removeObject(forKey: draftKey); dismiss() }
         else { entry = value; editing = false; issue = nil }
     }
 }

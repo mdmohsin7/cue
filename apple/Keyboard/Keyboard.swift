@@ -22,6 +22,7 @@ private final class RingCaptureStrip: UIView {
         accessibilityTraits = .staticText
         layer.cornerRadius = 14
         layer.cornerCurve = .continuous
+        clipsToBounds = true
         title.font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: .systemFont(ofSize: 15, weight: .semibold))
         title.textColor = .label
         title.adjustsFontForContentSizeCategory = true
@@ -51,21 +52,16 @@ private final class RingCaptureStrip: UIView {
 
     required init?(coder: NSCoder) { fatalError("Programmatic keyboard") }
 
-    func show(_ next: IndexCaptureActivity) {
-        guard next != activity else { return }
+    func show(_ next: IndexCaptureActivity, target: DictationTarget? = nil) {
+        let label = next == .recording ? target?.label ?? next.label : next.label
+        guard next != activity || title.text != label else { return }
         activity = next
         isHidden = next == .idle
-        title.text = next.label
-        accessibilityLabel = next.label
+        title.text = label
+        accessibilityLabel = label
         let recording = next == .recording
         backgroundColor = recording ? UIColor.systemRed.withAlphaComponent(0.12) : .tertiarySystemFill
         for mark in marks { mark.backgroundColor = recording ? .systemRed : .secondaryLabel }
-        if next != .idle && window != nil && !UIAccessibility.isReduceMotionEnabled {
-            let fade = CATransition()
-            fade.type = .fade
-            fade.duration = 0.16
-            title.layer.add(fade, forKey: "caption")
-        }
         updateMarks()
     }
 
@@ -97,6 +93,7 @@ private final class RingCaptureStrip: UIView {
 final class Keyboard: UIInputViewController, CBCentralManagerDelegate {
     private var scanner: CBCentralManager?
     private var pairedRing: UUID?
+    private var directCandidate = RingHoldCandidate()
     private var directDown = false
     private var directUntil = 0.0
     private var directRelease = 0.0
@@ -121,16 +118,19 @@ final class Keyboard: UIInputViewController, CBCentralManagerDelegate {
         let held = bytes[7] & 0x20 != 0
         if held {
             if hostReceiving {
+                directCandidate = RingHoldCandidate()
                 sawDirectIdle = false
                 return
             }
             guard sawDirectIdle || directDown else { return }
+            guard directDown || directCandidate.observe(count: Int(bytes[6]), at: now) != nil else { return }
             sawDirectIdle = false
             directUntil = now + 6
             guard !directDown else { return }
             directDown = true
             directRelease = 0
         } else {
+            directCandidate = RingHoldCandidate()
             sawDirectIdle = true
             guard directDown else { return }
             directDown = false
@@ -146,6 +146,7 @@ final class Keyboard: UIInputViewController, CBCentralManagerDelegate {
     private let stack = UIStackView()
     private let captureChannel = KeyboardCaptureChannel(appID: String((Bundle.main.bundleIdentifier ?? "").dropLast(".keyboard".count)))
     private var captureToken: Int32 = -1
+    private var recordingTarget: DictationTarget?
     private var pushedCapture: CaptureUpdate?
     private var timer: Timer?
     private var keys: [String] = []
@@ -408,6 +409,7 @@ final class Keyboard: UIInputViewController, CBCentralManagerDelegate {
         directUntil = 0
         directDown = false
         directRelease = 0
+        directCandidate = RingHoldCandidate()
         sawDirectIdle = true
         hostReceiving = false
         pushedCapture = nil
@@ -513,6 +515,7 @@ final class Keyboard: UIInputViewController, CBCentralManagerDelegate {
     }
 
     private func render(_ state: ToolbarState) {
+        if state == .recording { captureStrip.show(.recording, target: recordingTarget) }
         guard state != displayedState else { return }
         #if DEBUG
         if displayedState == .recording {
@@ -526,7 +529,7 @@ final class Keyboard: UIInputViewController, CBCentralManagerDelegate {
         #endif
         displayedState = state
         switch state {
-        case .recording: captureStrip.show(.recording)
+        case .recording: break
         case .receiving: captureStrip.show(.receiving)
         case .transcribing: captureStrip.show(.transcribing)
         default: captureStrip.show(.idle)
@@ -574,8 +577,10 @@ final class Keyboard: UIInputViewController, CBCentralManagerDelegate {
             .flatMap { try? JSONDecoder().decode(CaptureUpdate.self, from: $0) }
         let latest = [pushedCapture, stored].compactMap { $0 }.max { $0.sentAt < $1.sentAt }
         let host = latest?.current(at: now) ?? .idle
+        recordingTarget = host == .recording ? latest?.dictationTarget : nil
         hostReceiving = host == .receiving || host == .transcribing
         if hostReceiving {
+            directCandidate = RingHoldCandidate()
             directUntil = 0
             directDown = false
         }

@@ -29,6 +29,8 @@ private struct ActionRows: View {
     @State private var updating: String?
     @State private var editing: ChatItem?
 
+    @State private var selectedTime = Date().addingTimeInterval(3600)
+
     private struct Watch: Equatable {
         let active: Bool
         let pendingSync: Bool
@@ -39,6 +41,15 @@ private struct ActionRows: View {
         let watch = Watch(active: phase == .active, pendingSync: pendingSync, refresh: refresh)
         VStack(alignment: .leading, spacing: 4) {
             if let results {
+                if let draft = results.clarification {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(draft.question).font(.subheadline.weight(.medium))
+                        Text(draft.title).font(.footnote).foregroundStyle(.secondary)
+                        DatePicker("Remind me", selection: $selectedTime, in: Date.now..., displayedComponents: [.date, .hourAndMinute])
+                        Button("Set reminder") { update(draft.title, due: Int64(selectedTime.timeIntervalSince1970 * 1000)) }
+                            .disabled(updating != nil || selectedTime <= Date.now)
+                    }.onAppear { selectedTime = max(Date().addingTimeInterval(3600), Date(timeIntervalSince1970: Double(draft.suggested_due ?? 0) / 1000)) }
+                }
                 ForEach(results.items) { item in row(item) }
                 if results.state == .pending {
                     HStack(spacing: 8) {
@@ -77,7 +88,7 @@ private struct ActionRows: View {
 
     private var visible: Bool {
         guard let results else { return issue != nil }
-        return !results.items.isEmpty || results.state == .pending || results.state == .failed || issue != nil
+        return results.clarification != nil || !results.items.isEmpty || results.state == .pending || results.state == .failed || issue != nil
     }
 
     private func row(_ item: ChatItem) -> some View {
@@ -113,6 +124,10 @@ private struct ActionRows: View {
                 }.padding(.vertical, 8).padding(.trailing, 12).frame(minHeight: 44).contentShape(Rectangle())
             }
             .accessibilityHint(item.isReminder ? "Edit reminder and due date" : "Open list")
+            if let due = item.due_at, !item.done {
+                Button("Undo") { update(item.title, due: due, item: item.id) }.font(.caption)
+                    .accessibilityLabel("Undo reminder " + item.title)
+            }
         }.buttonStyle(.plain).disabled(updating != nil)
             .background(IndexStyle.paper, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
@@ -132,13 +147,23 @@ private struct ActionRows: View {
                     if latest.items.contains(where: { $0.isReminder && !account.chat.items.contains($0) }) {
                         try await account.reloadChat()
                     }
-                    guard latest.state == .failed || !latest.items.isEmpty else { return }
+                    guard latest.state == .failed || latest.clarification != nil || !latest.items.isEmpty else { return }
                     // Another device can complete an item or change its due date while the note is open.
                     try await Task.sleep(nanoseconds: latest.state == .failed ? 60_000_000_000 : 30_000_000_000)
                 }
             }
         } catch {
             if !Task.isCancelled, visible { issue = "Couldn’t refresh the linked actions." }
+        }
+    }
+
+    private func update(_ title: String, due: Int64, item: String? = nil) {
+        guard updating == nil else { return }
+        updating = noteID
+        Task { @MainActor in
+            defer { updating = nil; refresh = UUID() }
+            do { try await account.updateLinkedReminder(id: noteID, title: title, due: due, item: item) }
+            catch { issue = error.localizedDescription }
         }
     }
 

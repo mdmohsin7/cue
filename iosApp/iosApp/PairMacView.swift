@@ -55,8 +55,37 @@ final class PairedMac: ObservableObject {
 
     private var notebookSubscription: AnyCancellable?
 
+    @Published private(set) var clickStatus = ""
+    private var previewSubscription: AnyCancellable?
+    private var clickSubscription: AnyCancellable?
     init() {
         loadPairing()
+        previewSubscription = NotificationCenter.default.publisher(for: Notification.Name("JotringMacClickPreview"))
+            .receive(on: DispatchQueue.main).sink { [weak self] note in
+                guard let self, self.prefs.bool(forKey: "mac.ringControls"), let key = self.credential,
+                      let observed = note.object as? NSNumber, let type = note.userInfo?["type"] as? String,
+                      let data = try? JSONSerialization.data(withJSONObject: [
+                        "type": type, "observed": observed.doubleValue / 1000
+                      ]) else { return }
+                self.send(data, credential: key) { _ in }
+            }
+        clickSubscription = NotificationCenter.default.publisher(for: Notification.Name("JotringMacClicks"))
+            .receive(on: DispatchQueue.main).sink { [weak self] note in
+                guard let self, self.prefs.bool(forKey: "mac.ringControls"), let key = self.credential,
+                      let count = note.userInfo?["count"] as? NSNumber, let released = note.object as? NSNumber,
+                      let data = try? JSONSerialization.data(withJSONObject: [
+                        "type": "ring.clicks", "count": count, "released": released.doubleValue / 1000
+                      ]) else { return }
+                self.clickStatus = "Sending ring clicks to " + self.computerName + "…"
+                self.send(data, credential: key) { reply in
+                    guard self.credential == key else { return }
+                    if let reply, let accepted = try? JSONDecoder().decode(Bool.self, from: reply) {
+                        self.clickStatus = accepted ? "Mac received the gesture." : "Mac received the gesture. Check Ring controls on the Mac."
+                    } else {
+                        self.clickStatus = "Mac didn’t answer. Open Jotring on your Mac and check the Wi-Fi connection."
+                    }
+                }
+            }
         notebookSubscription = Notebook.shared.$entries.dropFirst()
             .debounce(for: .milliseconds(250), scheduler: RunLoop.main)
             .sink { [weak self] _ in
@@ -86,7 +115,7 @@ final class PairedMac: ObservableObject {
         guard !connecting else { return }
         if credential == nil { loadPairing() }
         guard let credential, let key = Envelope.key(credential) else { return }
-        let hello = MacHello(challenge: UUID(), phone: phone, sentAt: Date())
+        let hello = MacHello(challenge: UUID(), phone: phone, sentAt: Date(), ringControlsEnabled: prefs.bool(forKey: "mac.ringControls"))
         guard let data = try? JSONEncoder().encode(hello) else { return }
         let id = UUID()
         requestID = id
@@ -129,7 +158,7 @@ final class PairedMac: ObservableObject {
         if snapshot == nil {
             let encoder = JSONEncoder()
             encoder.outputFormatting = .sortedKeys
-            let entries = Notebook.shared.entries
+            let entries = Notebook.shared.notes
             guard let data = try? encoder.encode(entries), data.count <= NotebookChunk.maximumSize else {
                 syncIssue = "Couldn’t prepare the notebook for sync."
                 return
@@ -187,6 +216,8 @@ final class PairedMac: ObservableObject {
     }
 
     private func resetPeer() {
+        clickStatus = ""
+        prefs.removeObject(forKey: "mac.ringControls")
         if let credential, let key = Envelope.key(credential),
            let packet = try? JSONEncoder().encode(MacDisconnect(phone: phone, disconnectedAt: Date())) {
             MacExchange.send(packet, to: MacService.endpoint(MacService.name(for: credential)), key: key) { _ in }
@@ -262,6 +293,8 @@ struct PairMacSection: View {
                     Text("Open Jotring on your Mac and choose Pair phone. Scan its code with this iPhone on the same Wi-Fi.")
                         .font(.body).foregroundStyle(.secondary)
                     MacScannerButton(title: "Scan Mac code", primary: true)
+                    Link("Install Jotring on your Mac", destination: URL(string: "https://github.com/mdmohsin7/jotring#macos")!)
+                        .font(.subheadline).frame(minHeight: 44)
                     if !mac.message.isEmpty { Text(mac.message).font(.footnote).foregroundStyle(.secondary) }
                 }.padding(.vertical, 12)
             }.listRowBackground(IndexStyle.surface)
@@ -272,7 +305,7 @@ struct PairMacSection: View {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(mac.computerName).font(.headline)
                         HStack(spacing: 6) {
-                            Circle().fill(mac.reachable == true ? Color.green : Color.secondary)
+                            Circle().fill(mac.reachable == true ? IndexStyle.connected : Color.secondary)
                                 .frame(width: 7, height: 7).accessibilityHidden(true)
                             Text(mac.checkingManually ? "Checking…" : mac.statusLabel)
                             if let time = mac.checkedAt, mac.reachable == true && !mac.checkingManually {

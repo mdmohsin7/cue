@@ -349,6 +349,13 @@ enum DeskCredentials {
         return actions
     }
 
+    func updateLinkedReminder(_ id: String, title: String, due: Int64, item: String? = nil) async throws {
+        guard let account = session else { throw AccountError.expired }
+        try await api.updateLinkedReminder(id, title: title, due: due, item: item, account: account)
+        guard session == account else { throw CancellationError() }
+        await loadConversation()
+    }
+
     func reschedule(_ item: ChecklistItem, to date: Date) async throws {
         guard let account = session else { throw AccountError.expired }
         try await api.reschedule(item, to: date, account: account)
