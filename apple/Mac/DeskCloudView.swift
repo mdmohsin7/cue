@@ -113,7 +113,12 @@ struct DeskCloudView: View {
                                             .clipShape(RoundedRectangle(cornerRadius: 8))
                                     }.buttonStyle(.plain).deskPointer().accessibilityLabel("Open window screenshot")
                                 }
-                                if note.id.hasPrefix("saved-image-"), account.windowImage(for: note.id) == nil {
+                                if account.mirror.imageUploads?.contains(note.id) == true {
+                                    let missing = account.windowImage(for: note.id) == nil
+                                    Text(missing ? "The screenshot file is missing on this Mac." :
+                                         account.mirror.imageRetries?[note.id] != nil ? "Saved on this Mac. Screenshot upload will retry." : "Saved on this Mac. Syncing screenshot…")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                } else if note.id.hasPrefix("saved-image-"), account.windowImage(for: note.id) == nil {
                                     WindowImagePreview { try await account.fetchWindowImage(note.id) }.id(note.id)
                                 }
                                 if let capture = SavedCaptureNote(id: note.id, text: note.text) {

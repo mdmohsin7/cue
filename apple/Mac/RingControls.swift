@@ -157,6 +157,10 @@ final class RingControls: ObservableObject {
         edgeMessage = nil
     }
 
+    func savedCaptureID(phone: UUID, gesture: Double) -> String? {
+        offers.values.first { $0.phone == phone && $0.gesture == gesture }?.noteID
+    }
+
     func offerAnnotation(noteID: String, phone: UUID, gesture: Double? = nil) {
         let now = Date().timeIntervalSince1970
         // A phone may resolve the recording after the user has already saved another tab.

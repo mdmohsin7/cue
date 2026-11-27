@@ -151,13 +151,22 @@ nativePost("/v1/notes/reminder", async (ctx, owner, { id, title, due, item }) =>
   if (result === "capacity") return json({error:"Complete an open item before adding another reminder."}, 409);
   return result ? json({error:"This reminder has changed. Refresh the note."}, 409) : json({ok:true});
 });
-nativePost("/v1/recall", async (ctx, owner, { query }) => {
+function parseCapture(raw: unknown) {
+  if (raw === undefined || raw === null) return undefined;
+  if (!object(raw) || !timestamp(raw.at) || raw.at === 0 || raw.at > Date.now() + 300000 ||
+      (raw.after !== undefined && (!timestamp(raw.after) || raw.after > raw.at || raw.at - raw.after > 120001)) ||
+      (raw.id !== undefined && (typeof raw.id !== "string" || !/^saved-(?:image-)?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(raw.id)))) return null;
+  return { at: raw.at, ...(typeof raw.id === "string" && { id: raw.id }), ...(typeof raw.after === "number" && { after: raw.after }) };
+}
+nativePost("/v1/recall", async (ctx, owner, { query, capture: raw }) => {
+  const capture = parseCapture(raw);
+  if (capture === null) return json({error:"Invalid capture reference"}, 400);
   if (typeof query !== "string" || !query.trim() || query.length > 2000)
     return json({ error: "Query must be 1–2000 characters" }, 400);
   if (!(await ctx.runMutation(internal.notes.allowRecall, { owner })))
     return json({ error: "Try again in a minute" }, 429);
   return json(
-    await ctx.runAction(internal.models.recall, { owner, query: query.trim() }),
+    await ctx.runAction(internal.models.recall, { owner, query: query.trim(), capture }),
   );
 });
 nativePost("/v1/vocabulary", async (ctx, owner, { rules }) => {
@@ -204,10 +213,12 @@ nativePost("/v1/chat/item", async (ctx, owner, {id,done}) => {
   if(r.error==="capacity")return json({error:"Open item limit reached"},409);
   return r.item?json(r.item):json({error:"Item not found"},404);
 });
-nativePost("/v1/chat", async(ctx,owner,{id,query,timezone})=>{
+nativePost("/v1/chat", async(ctx,owner,{id,query,timezone,capture:raw})=>{
+  const capture = parseCapture(raw);
+  if (capture === null) return json({error:"Invalid capture reference"}, 400);
   if(typeof id!=="string"||!id.trim()||id.startsWith("capture-")||id.length>192||typeof query!=="string"||!query.trim()||query.length>2000||typeof timezone!=="string"||timezone.length>100||!timezone.trim())return json({error:"Invalid id, message or timezone"},400);
   try{formatter(timezone);}catch{return json({error:"Use an IANA time zone"},400);}
-  const result=await ctx.runAction(internal.chat.respond,{owner,id,query:query.trim(),timezone});
+  const result=await ctx.runAction(internal.chat.respond,{owner,id,query:query.trim(),timezone,capture});
   if("reply" in result)return json(result.reply);
   if(result.error==="rate")return json({error:"Try again in a minute"},429);
   if(result.error==="unavailable")return json({error:"The chat model is unavailable. Please retry."},503);

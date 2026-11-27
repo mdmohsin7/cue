@@ -305,12 +305,21 @@ struct PageGestureReply: Codable {
     let savingPage: Bool
 }
 
+struct SavedCaptureContext: Codable {
+    let at: Int64
+    var id: String? = nil
+    var after: Int64? = nil
+}
+
 struct FocusProbe: Codable {
+    var savedGesture: Double? = nil
+    var notebookScope: String? = nil
     var annotationIntent: String? = nil
     let nonce: UUID
     let pressedAt: Double
 }
 struct FocusReply: Codable {
+    var savedCaptureID: String? = nil
     var pageAnnotation: Bool? = nil
     var durableAnnotation: Bool? = nil
     let nonce: UUID

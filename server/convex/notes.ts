@@ -187,6 +187,22 @@ export const sync = internalMutation({
   },
 });
 
+// Scan newest first in small pages so older captures work without a migration.
+export const latestSavePage = internalQuery({
+  args: { owner: v.string(), at: v.number(), after: v.number(), cursor: v.union(v.string(), v.null()) },
+  handler: async (ctx, { owner, at, after, cursor }) => {
+    if (cursor === null && after === 0) {
+      const any = await ctx.db.query("notes").withIndex("by_owner_id", q => q.eq("owner", owner)
+        .gte("id", "saved-").lt("id", "saved.")).first();
+      if (!any) return { id: null, cursor: null };
+    }
+    const page = await ctx.db.query("notes").withIndex("by_owner_live_created", q => q.eq("owner", owner)
+      .eq("deleted", false).gte("created_at", after).lte("created_at", at)).order("desc")
+      .paginate({ cursor, numItems: 40 });
+    return { id: page.page.find(n => n.id.startsWith("saved-"))?.id ?? null, cursor: page.isDone ? null : page.continueCursor };
+  },
+});
+
 export const lexical = internalQuery({
   args: { owner: v.string(), terms: v.array(v.string()) },
   handler: async (ctx, { owner, terms }) => {

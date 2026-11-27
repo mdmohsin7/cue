@@ -212,8 +212,9 @@ final class DeskAccountAPI: NSObject, URLSessionTaskDelegate {
         return try JSONDecoder().decode(RecallAnswer.self, from: data)
     }
 
-    func chat(_ query: String, id: String, account: AccountSession) async throws -> RecallAnswer {
-        let body = ["query": query, "id": id, "timezone": TimeZone.current.identifier]
+    func chat(_ query: String, id: String, account: AccountSession, capture: SavedCaptureContext? = nil) async throws -> RecallAnswer {
+        struct Body: Encodable { let query, id, timezone: String; let capture: SavedCaptureContext? }
+        let body = Body(query: query, id: id, timezone: TimeZone.current.identifier, capture: capture)
         let (data, _) = try await post("v1/chat", base: account.server, token: account.token, body: JSONEncoder().encode(body))
         return try JSONDecoder().decode(RecallAnswer.self, from: data)
     }

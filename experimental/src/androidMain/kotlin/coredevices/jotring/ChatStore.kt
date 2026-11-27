@@ -40,12 +40,13 @@ internal object ChatStore {
         lock.withLock { pull(ctx, account) }
     }
 
-    suspend fun send(ctx: Context, account: CloudAccount, question: String, id: String): JSONObject = withContext(Dispatchers.IO) {
+    suspend fun send(ctx: Context, account: CloudAccount, question: String, id: String, capture: JSONObject? = null): JSONObject = withContext(Dispatchers.IO) {
         val text = question.trim()
         require(text.length in 1..2000) { "Use between 1 and 2,000 characters." }
         lock.withLock {
             current(ctx, account)
             val body = JSONObject().put("id", id).put("query", text).put("timezone", TimeZone.getDefault().id)
+            capture?.let { body.put("capture", it) }
             val reply = try { CloudApi.request(account, "/v1/chat", body) }
             catch (conflict: CloudFailure) {
                 if (conflict.status != 409) throw conflict

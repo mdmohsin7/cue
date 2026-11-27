@@ -271,6 +271,7 @@ final class Inbox: ObservableObject {
         observers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
     }
     var sourceImage: (String) async throws -> Data = { _ in throw URLError(.fileDoesNotExist) }
+    var ownsCapture: (String, String) -> Bool = { _, _ in false }
     var pageSource: (String) -> URL? = { _ in nil }
     private let recallPanel = DeskRecallPreview()
     private var previewReceipts: [String: Date] = [:]
@@ -370,7 +371,12 @@ final class Inbox: ObservableObject {
                     let annotation = sender?.phone.flatMap { phone in
                         probe.annotationIntent.flatMap { self.ringControls.annotationFocus(phone: phone.id, press: probe.pressedAt, intent: $0) }
                     }
-                    let reply = FocusReply(pageAnnotation: annotation == nil ? nil : true, durableAnnotation: annotation == nil ? nil : true, nonce: probe.nonce, focus: annotation ?? self.history.atPress(probe.pressedAt, now: Date().timeIntervalSince1970))
+                    var captureID: String?
+                    if let phone = sender?.phone, let gesture = probe.savedGesture, let scope = probe.notebookScope,
+                       let id = self.ringControls.savedCaptureID(phone: phone.id, gesture: gesture), self.ownsCapture(id, scope) {
+                        captureID = id
+                    }
+                    let reply = FocusReply(savedCaptureID: captureID, pageAnnotation: annotation == nil ? nil : true, durableAnnotation: annotation == nil ? nil : true, nonce: probe.nonce, focus: annotation ?? self.history.atPress(probe.pressedAt, now: Date().timeIntervalSince1970))
                     guard let payload = try? JSONEncoder().encode(reply), let data = try? Envelope.seal(payload, key: key) else {conn.cancel(); return}
                     conn.send(content: data, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in })
                     return

@@ -1,3 +1,4 @@
+import CryptoKit
 import SwiftUI
 import Network
 import Combine
@@ -59,10 +60,27 @@ final class PairedMac: ObservableObject {
         prefs.set(Array(gestures.sorted().suffix(256)), forKey: gestureKey)
     }
 
-    func savedPageGesture(at press: Double) -> Double? {
+    func savedPageGesture(at press: Double, within window: Double = 40) -> Double? {
         // Capture may have awaited browser permission. The receiver enforces the
         // actual twelve-second window starting when that particular page was saved.
-        (prefs.array(forKey: gestureKey) as? [Double])?.last { (0...40).contains(press - $0) }
+        (prefs.array(forKey: gestureKey) as? [Double])?.last { (0...window).contains(press - $0) }
+    }
+
+    func recallContext(at press: Double, session: CloudSession) async -> SavedCaptureContext {
+        var context = SavedCaptureContext(at: Int64(press * 1000))
+        guard let key = credential, let gesture = savedPageGesture(at: press, within: 120) else { return context }
+        context.after = Int64(gesture * 1000)
+        let origin = session.origin.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let scope = SHA256.hash(data: Data((origin + "|" + session.user.id).utf8)).map { String(format: "%02x", $0) }.joined()
+        let probe = FocusProbe(savedGesture: gesture, notebookScope: scope, nonce: UUID(), pressedAt: press)
+        guard let bytes = try? JSONEncoder().encode(probe) else { return context }
+        let data: Data? = await withCheckedContinuation { continuation in
+            send(bytes, credential: key) { continuation.resume(returning: $0) }
+        }
+        if credential == key, let data, let reply = try? JSONDecoder().decode(FocusReply.self, from: data), probe.nonce == reply.nonce {
+            context.id = reply.savedCaptureID
+        }
+        return context
     }
 
     private var requestID = UUID()

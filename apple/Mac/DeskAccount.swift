@@ -4,12 +4,19 @@ import Security
 import UserNotifications
 
 struct DeskChatDraft: Codable {
+    var capture: SavedCaptureContext? = nil
     let id: String
     let query: String
 }
 
 struct DeskMirror: Codable {
     var imageUploads: Set<String>?
+    struct ImageRetry: Codable {
+        var failures: Int
+        var retryAfter: Double
+    }
+    var imageRetries: [String: ImageRetry]?
+    var lastLocalCaptureID: String?
     var pageReceipts: [String: Double]?
     var chatDraft: DeskChatDraft?
     var notes: [String: AccountNote] = [:]
@@ -92,16 +99,31 @@ enum DeskCredentials {
     private var stateRequest = UUID()
     @Published private(set) var recalling = false
     @Published var recallError: String?
+    private var imageRetryTask: Task<Void, Never>?
     private var syncTask: Task<Void, Never>?
     private var recallRequest = UUID()
     private var generation = UUID()
     private let api = DeskAccountAPI()
-    private let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("Jotring/Accounts", isDirectory: true)
+    private let root: URL
+
+    #if JOTRING_MAC_CHECK
+    init(root: URL, session: AccountSession) throws {
+        self.root = root
+        try activate(session)
+    }
+    #endif
 
     init() {
+        root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Jotring/Accounts", isDirectory: true)
         do { if let saved = try DeskCredentials.load() { try activate(saved) } }
         catch { message = error.localizedDescription }
+    }
+
+    var notebookScope: String? {
+        guard let session else { return nil }
+        let origin = session.server.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return SHA256.hash(data: Data((origin + "|" + session.user).utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     var notes: [AccountNote] {
@@ -137,7 +159,7 @@ enum DeskCredentials {
                                                    attributes: [.posixPermissions: NSNumber(value: 0o700)])
             try image.write(to: path, options: .atomic)
         }
-        guard save(id: id, text: capture.text, uploadImage: capture.windowPNG != nil) else {
+        guard save(id: id, text: capture.text, uploadImage: capture.windowPNG != nil, localCapture: true) else {
             if capture.windowPNG != nil { try? FileManager.default.removeItem(at: path) }
             throw RingActionError(message ?? "Couldn’t save this capture.")
         }
@@ -151,6 +173,7 @@ enum DeskCredentials {
         session = account
         generation = UUID()
         mirror = loaded
+        scheduleImageRetry()
         remindersEnabled = UserDefaults.standard.bool(forKey: "reminders." + path.lastPathComponent)
         lastConversationFetch = .distantPast
         reminderNotice = nil
@@ -196,6 +219,8 @@ enum DeskCredentials {
         generation = UUID()
         session = nil
         mirror = DeskMirror()
+        imageRetryTask?.cancel()
+        imageRetryTask = nil
         syncTask?.cancel()
         syncTask = nil
         syncing = false
@@ -219,15 +244,16 @@ enum DeskCredentials {
         catch { if generation == epoch { message = "Signed out on this Mac. The server could not confirm session revocation." } }
     }
 
-    @discardableResult func save(id: String, text: String, deleted: Bool = false, pageReceipt: String? = nil, uploadImage: Bool = false) -> Bool {
+    @discardableResult func save(id: String, text: String, deleted: Bool = false, pageReceipt: String? = nil, uploadImage: Bool = false, localCapture: Bool = false) -> Bool {
         guard let account = session else { return false }
         if let pageReceipt, mirror.pageReceipts?[pageReceipt] != nil { return true }
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard deleted || !value.isEmpty else { return false }
         guard text.utf16.count <= 32768 || deleted else { message = "A synced note can contain up to 32,768 characters."; return false }
         var next = mirror
+        if localCapture { next.lastLocalCaptureID = id }
         if uploadImage { next.imageUploads = (next.imageUploads ?? []).union([id]) }
-        if deleted { next.imageUploads?.remove(id) }
+        if deleted { next.imageUploads?.remove(id); next.imageRetries?.removeValue(forKey: id) }
         if let pageReceipt {
             let now = Date().timeIntervalSince1970
             var receipts = (next.pageReceipts ?? [:]).filter { now - $0.value < 31 * 86400 }
@@ -249,6 +275,22 @@ enum DeskCredentials {
         Task { await sync() }
     }
 
+    // Window-scoped polling stops when the notebook closes. Keep pending
+    // attachments moving for people who use Jotring solely from the menu bar.
+    private func scheduleImageRetry() {
+        imageRetryTask?.cancel()
+        imageRetryTask = nil
+        guard let pending = mirror.imageUploads, !pending.isEmpty, session != nil else { return }
+        let now = Date().timeIntervalSince1970
+        let delay = pending.map { max(10, (mirror.imageRetries?[$0]?.retryAfter ?? now + 30) - now) }.min() ?? 30
+        imageRetryTask = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: UInt64(min(delay, 900) * 1_000_000_000)) } catch { return }
+            guard let self else { return }
+            self.imageRetryTask = nil
+            await self.sync()
+        }
+    }
+
     func sync() async {
         if let task = syncTask { await task.value; return }
         guard let account = session else { return }
@@ -262,7 +304,7 @@ enum DeskCredentials {
         guard generation == epoch else { return }
         var limit = 10
         syncing = true
-        defer { if generation == epoch { syncing = false; syncTask = nil } }
+        defer { if generation == epoch { syncing = false; syncTask = nil; scheduleImageRetry() } }
         do {
             repeat {
                 let batch = Array(mirror.pending.values.sorted { $0.id < $1.id }.prefix(limit))
@@ -273,7 +315,7 @@ enum DeskCredentials {
                     continue
                 } catch AccountError.resetCursor where generation == epoch && mirror.cursor > 0 {
                     // A restored server may predate this cursor. Repopulate from it and keep unsent edits.
-                    try persist(DeskMirror(imageUploads: mirror.imageUploads, pageReceipts: mirror.pageReceipts, chatDraft: mirror.chatDraft, notes: mirror.pending, pending: mirror.pending), for: account)
+                    try persist(DeskMirror(imageUploads: mirror.imageUploads, imageRetries: mirror.imageRetries, lastLocalCaptureID: mirror.lastLocalCaptureID, pageReceipts: mirror.pageReceipts, chatDraft: mirror.chatDraft, notes: mirror.pending, pending: mirror.pending), for: account)
                     continue
                 }
                 guard generation == epoch else { return }
@@ -286,14 +328,30 @@ enum DeskCredentials {
                 if !page.has_more && mirror.pending.isEmpty { break }
             } while !Task.isCancelled
             guard generation == epoch, !Task.isCancelled else { return }
-            for id in mirror.imageUploads ?? [] {
+            for id in (mirror.imageUploads ?? []).sorted() {
+                guard generation == epoch, !Task.isCancelled else { return }
+                if let retry = mirror.imageRetries?[id], retry.retryAfter > Date().timeIntervalSince1970 { continue }
                 if let note = mirror.notes[id], !note.deleted {
-                    guard let path = windowImage(for: id) else { throw AccountError.message("The saved screenshot file is missing on this Mac.") }
-                    try await api.uploadWindowImage(path, id: id, account: account)
+                    do {
+                        guard let path = windowImage(for: id) else { throw URLError(.fileDoesNotExist) }
+                        try await api.uploadWindowImage(path, id: id, account: account)
+                    } catch AccountError.expired { throw AccountError.expired }
+                    catch {
+                        guard generation == epoch, !Task.isCancelled else { return }
+                        guard mirror.imageUploads?.contains(id) == true else { continue }
+                        var next = mirror
+                        let failures = min((next.imageRetries?[id]?.failures ?? 0) + 1, 7)
+                        let delay = min(900, 10 * (1 << (failures - 1)))
+                        if next.imageRetries == nil { next.imageRetries = [:] }
+                        next.imageRetries?[id] = .init(failures: failures, retryAfter: Date().timeIntervalSince1970 + Double(delay))
+                        try persist(next, for: account)
+                        continue
+                    }
                 }
                 guard generation == epoch else { return }
                 var next = mirror
                 next.imageUploads?.remove(id)
+                next.imageRetries?.removeValue(forKey: id)
                 try persist(next, for: account)
             }
             let scope = file(account).lastPathComponent
@@ -456,14 +514,22 @@ enum DeskCredentials {
         defer { if recallRequest == request { recalling = false } }
         do {
             var next = mirror
-            next.chatDraft = DeskChatDraft(id: id, query: text)
+            let now = Int64(Date().timeIntervalSince1970 * 1000)
+            let local = mirror.lastLocalCaptureID.flatMap { mirror.notes[$0] }
+            let recent = local.flatMap { (0...120_000).contains(now - $0.created_at) ? $0 : nil }
+            let capture = mirror.chatDraft.flatMap { $0.id == id ? $0.capture : nil } ?? SavedCaptureContext(at: now, id: recent?.id, after: recent?.created_at)
+            next.chatDraft = DeskChatDraft(capture: capture, id: id, query: text)
             try persist(next, for: account)
-            await sync()
+            if let target = capture.id, mirror.pending.isEmpty && mirror.imageUploads?.contains(target) == true {
+                Task { await sync() }
+            } else {
+                await sync()
+            }
             guard session == account, recallRequest == request else { return false }
             if !mirror.pending.isEmpty { throw AccountError.message(message ?? "Your edits are waiting to sync.") }
             let knownDue = Set(conversation.items.compactMap { $0.due_at == nil ? nil : $0.id })
             let priorChatLoaded = lastConversationFetch != .distantPast
-            let answer = try await api.chat(text, id: id, account: account)
+            let answer = try await api.chat(text, id: id, account: account, capture: capture)
             guard session == account, recallRequest == request else { return false }
             if !conversation.turns.contains(where: { $0.id == id }) {
                 conversation.turns.append(ChatTurn(id: id, question: text, answer: answer.answer, sources: answer.sources,

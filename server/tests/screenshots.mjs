@@ -50,6 +50,8 @@ test("private screenshot upload, visual retrieval, retry, edit and deletion", as
           },
         ],
       };
+    } else if (prompt.messages[0].content.startsWith("Classify only")) {
+      output = { choices: [{ message: { content: JSON.stringify({ intent: "notes", capture: "latest" }) } }] };
     } else {
       output = {
         choices: [
@@ -146,6 +148,27 @@ test("private screenshot upload, visual retrieval, retry, edit and deletion", as
         .sources.length,
       0,
     );
+    // A newer save can reach the backend while an older question is being transcribed.
+    const ring = await session(site);
+    const first = "saved-" + randomUUID(), second = "saved-image-" + randomUUID();
+    const time = Date.now() - 10000;
+    const capture = (id, stamp) => ({ id, created_at: stamp, updated_at: stamp, text: "Spec sheet", deleted: false });
+    await post("/v1/sync", { cursor: 0, changes: [capture(first, time), capture(second, time + 2000)] }, ring.token);
+    const ask = ctx => post("/v1/chat", {
+      id: randomUUID(), query: "What did I just save?", timezone: "UTC", capture: ctx,
+    }, ring.token);
+    const delayed = await ask({ at: time + 1000 });
+    assert.deepEqual(delayed.sources.map(s => s.id), [first]);
+    const exact = await ask({ at: time + 3000, id: first });
+    assert.deepEqual(exact.sources.map(s => s.id), [first]);
+    const pending = await ask({ at: time + 3000, id: second });
+    assert.deepEqual(pending.sources.map(s => s.id), [second]);
+    assert.match(pending.answer, /still syncing/i);
+    const missing = await ask({ at: time + 5000, after: time + 4000 });
+    assert.deepEqual(missing.sources, []);
+    assert.match(missing.answer, /hasn’t reached/i);
+    const other = await post("/v1/recall", { query: "What did I just save?", capture: { at: time + 3000, id: first } }, b.token);
+    assert.deepEqual(other.sources, []);
   } finally {
     model.close();
   }

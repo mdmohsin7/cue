@@ -226,6 +226,23 @@ internal object MacLink {
         return if (probe.field != null) "mac" else local
     }
 
+    fun recallContext(ctx: Context, pressed: Long, account: CloudAccount): JSONObject {
+        val context = JSONObject().put("at", pressed)
+        val key = Secrets.read(ctx, "mac") ?: return context
+        val gesture = ctx.book().getStringSet("mac.pageGestures", emptySet()).orEmpty()
+            .mapNotNull(String::toLongOrNull).filter { pressed - it in 0L..120000L }.maxOrNull() ?: return context
+        context.put("after", gesture)
+        val scope = MessageDigest.getInstance("SHA-256").digest((account.server.trimEnd('/') + "|" + account.userId).toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        val nonce = UUID.randomUUID().toString()
+        val probe = JSONObject().put("nonce", nonce).put("pressedAt", pressed / 1000.0)
+            .put("savedGesture", gesture / 1000.0).put("notebookScope", scope)
+        val reply = runCatching { JSONObject(exchange(ctx, serviceName(key), key, probe)) }.getOrNull()
+        if (reply != null && reply.optString("nonce").equals(nonce, true) && Secrets.read(ctx, "mac") == key)
+            reply.optString("savedCaptureID").takeIf { it.startsWith("saved-") }?.let { context.put("id", it) }
+        return context
+    }
+
     fun previewRecall(ctx: Context, id: String, query: String, answer: JSONObject, pressed: Long, accountScope: String): Boolean {
         if (pressed <= 0 || System.currentTimeMillis() - pressed !in 0L..120000L) return false
         val key = Secrets.read(ctx, "mac") ?: return false

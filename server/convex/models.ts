@@ -2,7 +2,7 @@ import { v, type Infer } from "convex/values";
 import { getServiceToken } from "convex/server";
 import { internalAction, type ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
-import { DIMENSIONS, embeddingPartition, noteValidator } from "./schema";
+import { DIMENSIONS, captureContext, embeddingPartition, noteValidator } from "./schema";
 
 import { recallText } from "./notes";
 import { builtinModel, encode } from "../recall/encoder";
@@ -20,6 +20,42 @@ const noMatch: Answer = {
   sources: [],
   mode: "no_match",
 };
+
+type CaptureContext = Infer<typeof captureContext>;
+type CaptureTarget = { source: Source } | { reply: Answer };
+export function mentionsLatestSave(question: string) {
+  return /\b(?:what did (?:I|we) (?:just|last) save|(?:what|page|capture|screenshot|window|thing|one) (?:that )?(?:I|we) (?:just|last) saved|(?:my|the) (?:most recent|last|latest) (?:saved )?(?:page|capture|screenshot|window))\b/i.test(question);
+}
+
+// Use the exact ID from the paired Mac when available. Other clients resolve
+// the latest save as of the question, even if newer captures have since synced.
+export async function resolveCapture(ctx: ActionCtx, owner: string, context: CaptureContext | undefined,
+  recentOnly: boolean, previousTurnAt = 0): Promise<CaptureTarget | undefined> {
+  const at = Math.min(context?.at ?? Date.now(), Date.now());
+  const after = Math.max(context?.after ?? 0, recentOnly ? Math.max(at - 120000, previousTurnAt + 1) : 0, 0);
+  if (recentOnly && after > at) return;
+  let id = context?.id;
+  if (!id) {
+    let cursor: string | null = null;
+    do {
+      const page: { id: string | null; cursor: string | null } = await ctx.runQuery(internal.notes.latestSavePage, { owner, at, after, cursor });
+      id = page.id ?? undefined;
+      cursor = page.cursor;
+    } while (!id && cursor);
+  }
+  const row = id ? await ctx.runQuery(internal.notes.recording, { owner, id }) : null;
+  if (!row) {
+    if (context?.after !== undefined || context?.id) return { reply: { answer: "That Mac capture hasn’t reached this notebook yet. Ask again after it syncs.", sources: [], mode: "no_match" } };
+    return recentOnly ? undefined : { reply: { answer: "I couldn’t find a saved page or screenshot in your notebook.", sources: [], mode: "no_match" } };
+  }
+  if (row.deleted) return { reply: { answer: "That saved capture was deleted.", sources: [], mode: "no_match" } };
+  if (recentOnly && (row.created_at <= previousTurnAt || (!context?.after && row.created_at < after))) return;
+  const source = { id: row.id, created_at: row.created_at, text: recallText(row).slice(0, 32000) };
+  if (id?.startsWith("saved-image-") && !row.windowImage) {
+    return { reply: { answer: "Saved on your Mac. The screenshot is still syncing.", sources: [{ ...source, text: row.text.slice(0, 1200) }], mode: "extractive" } };
+  }
+  return { source };
+}
 
 const convexGateway = "https://ai-gateway.convex.dev/v1";
 
@@ -204,9 +240,14 @@ export async function rankedNotes(ctx: ActionCtx, owner: string, query: string) 
 }
 
 export const recall = internalAction({
-  args: { owner: v.string(), query: v.string() },
-  handler: async (ctx, { owner, query }): Promise<Answer> => {
-    const ranked = await rankedNotes(ctx, owner, query);
+  args: { owner: v.string(), query: v.string(), capture: v.optional(captureContext) },
+  handler: async (ctx, { owner, query, capture }): Promise<Answer> => {
+    const latest = mentionsLatestSave(query);
+    const refers = /\b(?:this|that) (?:page|screenshot|capture|window)\b/i.test(query);
+    const target = latest || refers ? await resolveCapture(ctx, owner, capture, false) : undefined;
+    if (target && "reply" in target) return target.reply;
+    const ranked = target ? [{ source: target.source, answer: target.source.text.slice(0,1200), relevance: 1 }]
+      : await rankedNotes(ctx, owner, query);
     const keywords = terms(query).slice(0, 24);
     const sources = ranked.map(hit => hit.source);
     if (!sources.length) return noMatch;

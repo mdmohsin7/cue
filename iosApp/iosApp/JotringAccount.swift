@@ -180,12 +180,13 @@ import UIKit
         if chatRead == read && session?.token == account.token { reminderStatus = notice }
     }
 
-    func ask(_ input: String, id: String) async throws -> RecallDisplay {
+    func ask(_ input: String, id: String, capture: SavedCaptureContext? = nil) async throws -> RecallDisplay {
         guard let account = session else { throw CloudIssue.noAccount }
         let question = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty, question.utf16.count <= 2000 else { throw CloudIssue.server("Enter a message of up to 2,000 characters.") }
         try await synchronize()
-        let packet = ["id": id, "query": question, "timezone": TimeZone.current.identifier]
+        struct Packet: Encodable { let id, query, timezone: String; let capture: SavedCaptureContext? }
+        let packet = Packet(id: id, query: question, timezone: TimeZone.current.identifier, capture: capture)
         let data = try await authenticated("v1/chat", JSONEncoder().encode(packet), account: account)
         let display = RecallDisplay(turnID: id, question: question, result: try JSONDecoder().decode(RecallAnswer.self, from: data))
         lastAnswer = display

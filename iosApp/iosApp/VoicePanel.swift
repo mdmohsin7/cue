@@ -149,7 +149,9 @@ final class VoiceDispatch: ObservableObject {
                         background = UIApplication.shared.beginBackgroundTask(withName: "Jotring ring chat") { endBackground() }
                         defer { endBackground() }
                         do {
-                            let answer = try await cloud.ask(note.text, id: id)
+                            let context = await PairedMac.shared.recallContext(at: note.time, session: session)
+                            guard cloud.session?.generation == session.generation else { throw CancellationError() }
+                            let answer = try await cloud.ask(note.text, id: id, capture: context)
                             guard cloud.session?.generation == session.generation else { throw CancellationError() }
                             cloud.presentRingAnswer(answer, showChat: false)
                             let shown = await self.previewRecall(answer, for: note, generation: session.generation)

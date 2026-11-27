@@ -8,6 +8,7 @@ export const noteFields = {
   updated_at: v.number(),
   deleted: v.boolean(),
 };
+export const captureContext = v.object({ at: v.number(), id: v.optional(v.string()), after: v.optional(v.number()) });
 export const noteValidator = v.object(noteFields);
 export const spellingValidator = v.object({ heard: v.string(), spelling: v.string(), updated: v.number() });
 export const source = v.object({ id: v.string(), text: v.string(), created_at: v.number() });

@@ -47,6 +47,9 @@ struct JotringApp: App {
             capture.annotation = [capture.annotation, words].filter { !$0.isEmpty }.joined(separator: "\n\n")
             return account.save(id: id, text: capture.text, pageReceipt: receipt) ? .added : .retry
         }
+        inbox.ownsCapture = { id, scope in
+            account.notebookScope == scope && account.mirror.notes[id] != nil
+        }
         inbox.sourceImage = { id in
             guard account.session != nil, account.mirror.notes[id]?.deleted != true else { throw URLError(.fileDoesNotExist) }
             if let file = account.windowImage(for: id) { return try Data(contentsOf: file) }
