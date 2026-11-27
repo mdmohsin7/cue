@@ -126,6 +126,7 @@ final class DeskAccountAPI: NSObject, URLSessionTaskDelegate {
 
     private func post(_ path: String, base: URL, token: String?, body: Data) async throws -> (Data, HTTPURLResponse) {
         var request = URLRequest(url: base.appendingPathComponent(path))
+        if path == "v1/chat" || path == "v1/recall" { request.timeoutInterval = 90 }
         request.httpMethod = "POST"
         request.httpBody = body
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

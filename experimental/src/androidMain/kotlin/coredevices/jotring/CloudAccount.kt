@@ -79,7 +79,7 @@ internal object CloudApi {
             conn.requestMethod = "POST"
             conn.instanceFollowRedirects = false
             conn.connectTimeout = 10_000
-            conn.readTimeout = 60_000
+            conn.readTimeout = if (path == "/v1/chat" || path == "/v1/recall") 90_000 else 60_000
             conn.setRequestProperty("Content-Type", "application/json")
             conn.setRequestProperty("Accept", "application/json")
             if (path.startsWith("/api/auth/")) conn.setRequestProperty("Origin", server)
