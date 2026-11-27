@@ -43,7 +43,7 @@ internal object CloudApi {
         return URI(u.scheme.lowercase(), null, host, normalizedPort, null, null, null).toASCIIString()
     }
 
-    fun windowImage(account: CloudAccount, id: String): android.graphics.Bitmap {
+    fun windowImage(account: CloudAccount, id: String, thumbnail: Boolean = false): android.graphics.Bitmap {
         val conn = URL(account.server + "/v1/screenshot?id=" + android.net.Uri.encode(id)).openConnection() as HttpURLConnection
         try {
             conn.instanceFollowRedirects = false
@@ -68,7 +68,13 @@ internal object CloudApi {
             val options = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
             android.graphics.BitmapFactory.decodeByteArray(data, 0, data.size, options)
             if (options.outWidth !in 1..4096 || options.outHeight !in 1..4096) throw IOException("Invalid screenshot")
-            return android.graphics.BitmapFactory.decodeByteArray(data, 0, data.size) ?: throw IOException("Unreadable screenshot")
+            options.inJustDecodeBounds = false
+            if (thumbnail) {
+                var sample = 1
+                while (maxOf(options.outWidth, options.outHeight) / sample > 256) sample *= 2
+                options.inSampleSize = sample
+            }
+            return android.graphics.BitmapFactory.decodeByteArray(data, 0, data.size, options) ?: throw IOException("Unreadable screenshot")
         } finally { conn.disconnect() }
     }
 

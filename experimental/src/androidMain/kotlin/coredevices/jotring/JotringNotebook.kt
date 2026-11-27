@@ -160,6 +160,9 @@ private enum class Screen(val title: String) {
     val allEntries = remember(notesRevision) { Entry.all(ctx) }
     val notes = remember(allEntries) { allEntries.filter { it.dictationTarget == null } }
     val query = search.trim()
+    val searchAccount = remember(query.isNotEmpty(), CloudNotebook.active(ctx)) {
+        if (query.isEmpty()) null else CloudAccount.read(ctx)
+    }
     val entries = remember(notes, query) {
         if (query.isEmpty()) notes else notes.filter { it.text.ifBlank { "Voice note" }.contains(query, ignoreCase = true) || it.imageDescription?.contains(query, ignoreCase = true) == true }
     }
@@ -229,7 +232,7 @@ private enum class Screen(val title: String) {
                         Screen.Account -> AccountScreen(revision)
                         Screen.Recall -> ChatScreen(revision, ::openCollection, ::back,
                             { editId = it }) { if (activity != "idle") LiveLabel(activity) }
-                        Screen.Notebook -> JournalHome(entries, search, { search = it }, pairedID != null, activity,
+                        Screen.Notebook -> JournalHome(entries, search, { search = it }, searchAccount, pairedID != null, activity,
                             !SpeechProvider.selected(ctx).configured(ctx), { open(Screen.Transcription) },
                             { open(Screen.Ring) }, { open(Screen.Settings) }, { editId = it },
                             { open(Screen.Recall) }, homeTab, { homeTab = it; targetItem = null; targetList = null }) {

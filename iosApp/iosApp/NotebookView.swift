@@ -369,14 +369,21 @@ struct NotebookView<Settings: View, Ring: View>: View {
         let audioOnly = item.fromRing && item.text.isEmpty
         let length = audioOnly ? recordingLengths[item.id] : nil
         let text = displayText(item)
+        let match = inSearch && item.id.hasPrefix("saved-image-") ? ScreenshotSearchMatch(text: text, description: item.imageDescription, query: query) : nil
         return Button { sheet = .editor(item, false) } label: {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text(time)
                     if let length { Spacer(); Label(length, systemImage: "waveform").monospacedDigit() }
                 }.font(.caption.weight(.medium)).foregroundStyle(IndexStyle.muted)
-                preview(text, matching: inSearch ? query : "").font(.body).lineSpacing(3).multilineTextAlignment(.leading)
-                    .lineLimit(typeSize.isAccessibilitySize ? nil : 4)
+                if let match, let session = account.session, notebook.cloudScope == session.scope {
+                    ScreenshotSearchResult(match: match, cacheKey: session.generation + "/" + item.id) {
+                        try await WindowImageTransfer.read(id: item.id, origin: session.origin, token: session.token, session: CloudTransport.shared.session)
+                    }.id(session.generation + item.id)
+                } else {
+                    preview(text, matching: inSearch ? query : "").font(.body).lineSpacing(3).multilineTextAlignment(.leading)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 4)
+                }
             }
             .padding(.horizontal, 18).padding(.vertical, 15)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -384,7 +391,7 @@ struct NotebookView<Settings: View, Ring: View>: View {
             .shadow(color: .black.opacity(0.035), radius: 6, y: 3)
             .contentShape(Rectangle())
         }
-        .accessibilityLabel([text, time, length].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel([match?.title, match?.phrase ?? text, time, length].compactMap { $0 }.joined(separator: ", "))
         .task(id: audioOnly ? item.id : "") {
             guard audioOnly, recordingLengths[item.id] == nil,
                   let path = try? await IndexNoteAudio().recordingPath(id: item.id),

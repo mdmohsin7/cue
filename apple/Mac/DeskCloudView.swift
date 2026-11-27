@@ -89,7 +89,8 @@ struct DeskCloudView: View {
                     TextField("Search notes", text: $filter).textFieldStyle(.roundedBorder)
                         .focused($searchFocused).onAppear { searchFocused = true }.onExitCommand { searchingNotes = false }
                 }
-                let notes = searchingNotes && !filter.isEmpty ? account.notes.filter { $0.text.localizedStandardContains(filter) || $0.image_description?.localizedStandardContains(filter) == true } : account.notes
+                let query = searchingNotes ? filter.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+                let notes = query.isEmpty ? account.notes : account.notes.filter { $0.text.localizedStandardContains(query) || $0.image_description?.localizedStandardContains(query) == true }
                 if notes.isEmpty {
                     Spacer()
                     Text(account.notes.isEmpty ? (account.syncing ? "Loading your notes…" : "No notes yet") : "No matching notes").foregroundStyle(.secondary)
@@ -138,9 +139,17 @@ struct DeskCloudView: View {
                                         .accessibilityAddTraits(.isHeader).padding(.top, 18).padding(.bottom, 6)
                                     ForEach(grouped[day] ?? []) { note in
                                         Button { reading = note.id } label: {
-                                            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                                                Text(note.text).font(.system(size: 15)).lineSpacing(2)
-                                                    .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                                            let isImage = !query.isEmpty && (note.id.hasPrefix("saved-image-") || account.windowImage(for: note.id) != nil)
+                                            HStack(alignment: isImage ? .center : .firstTextBaseline, spacing: 12) {
+                                                if isImage, let scope = account.notebookScope,
+                                                   let match = ScreenshotSearchMatch(text: note.text, description: note.image_description, query: query) {
+                                                    ScreenshotSearchResult(match: match, cacheKey: scope + "/" + note.id, localFile: account.windowImage(for: note.id)) {
+                                                        try await account.fetchWindowImage(note.id)
+                                                    }.id(scope + note.id)
+                                                } else {
+                                                    Text(note.text).font(.system(size: 15)).lineSpacing(2)
+                                                        .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                                                }
                                                 Text(note.createdDate, format: .dateTime.hour().minute())
                                                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                                             }.padding(.horizontal, 8).padding(.vertical, 12).contentShape(Rectangle())

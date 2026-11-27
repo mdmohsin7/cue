@@ -1,4 +1,5 @@
 import SwiftUI
+import ImageIO
 
 enum IndexStyle {
     static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
@@ -79,6 +80,77 @@ struct SavedCaptureDetail: View {
             }
             if let url = note.url { Link(destination: url) { Label("Open original", systemImage: "arrow.up.right.square") } }
         }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct ScreenshotSearchResult: View {
+    let match: ScreenshotSearchMatch
+    let cacheKey: String
+    var localFile: URL? = nil
+    let load: () async throws -> Data
+    @State private var thumbnail: CGImage?
+    private static let cache: NSCache<NSString, CGImage> = {
+        let cache = NSCache<NSString, CGImage>()
+        cache.totalCostLimit = 6 * 1024 * 1024
+        return cache
+    }()
+
+    private var highlighted: AttributedString {
+        var phrase = AttributedString(match.before)
+        var hit = AttributedString(match.hit)
+        hit.inlinePresentationIntent = .stronglyEmphasized
+        phrase += hit
+        phrase += AttributedString(match.after)
+        return phrase
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 6).fill(IndexStyle.rule.opacity(0.32))
+                if let thumbnail {
+                    Image(decorative: thumbnail, scale: 1).resizable().scaledToFit()
+                } else {
+                    Image(systemName: "photo").foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: 58, height: 44)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(IndexStyle.rule.opacity(0.6), lineWidth: 0.5) }
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                if let title = match.title { Text(title).font(.subheadline.weight(.medium)).lineLimit(1) }
+                Text(highlighted).font(.subheadline).lineLimit(3)
+            }.multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .task(id: cacheKey) {
+            thumbnail = Self.cache.object(forKey: cacheKey as NSString)
+            guard thumbnail == nil else { return }
+            do {
+                // Let rapid typing settle before starting a private image request.
+                try await Task.sleep(nanoseconds: 150_000_000)
+                let data = localFile == nil ? try await load() : nil
+                try Task.checkCancellation()
+                let file = localFile
+                let image = await Task.detached(priority: .utility) {
+                    let source = file.flatMap { CGImageSourceCreateWithURL($0 as CFURL, nil) }
+                        ?? data.flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }
+                    guard let source else { return nil as CGImage? }
+                    let options: [CFString: Any] = [
+                        kCGImageSourceCreateThumbnailFromImageAlways: true,
+                        kCGImageSourceCreateThumbnailWithTransform: true,
+                        kCGImageSourceThumbnailMaxPixelSize: 192,
+                        kCGImageSourceShouldCacheImmediately: true
+                    ]
+                    return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+                }.value
+                try Task.checkCancellation()
+                if let image {
+                    Self.cache.setObject(image, forKey: cacheKey as NSString, cost: image.bytesPerRow * image.height)
+                    thumbnail = image
+                }
+            } catch { /* The matching text is available even when the image is offline. */ }
+        }
     }
 }
 

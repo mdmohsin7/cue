@@ -361,6 +361,40 @@ struct Capture: Codable, Identifiable, Equatable {
     }
 }
 
+struct ScreenshotSearchMatch {
+    let title: String?
+    let before, hit, after: String
+    var phrase: String { before + hit + after }
+
+    init?(text: String, description: String?, query: String) {
+        guard !query.isEmpty else { return nil }
+        let heading = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        for (visual, candidate) in [(true, description), (false, text as String?)] {
+            guard let source = candidate else { continue }
+            guard let range = source.localizedStandardRange(of: query) else { continue }
+            let leadingWindow = source[..<range.lowerBound].suffix(24)
+            let leading = leadingWindow.lastIndex(where: \.isNewline).map { leadingWindow[leadingWindow.index(after: $0)...] } ?? leadingWindow
+            let trailing = source[range.upperBound...].prefix(74).prefix { !$0.isNewline }
+            var left = String(leading)
+            var right = String(trailing)
+            if leading.count == 24 && leading.startIndex != source.startIndex {
+                if let space = left.firstIndex(where: \.isWhitespace) { left = String(left[space...]) }
+                left = "…" + left
+            }
+            if trailing.count == 74 && trailing.endIndex != source.endIndex {
+                if let space = right.lastIndex(where: \.isWhitespace) { right = String(right[..<space]) }
+                right += "…"
+            }
+            before = left
+            hit = String(source[range])
+            after = right
+            title = heading.isEmpty || (!visual && range.lowerBound < (text.firstIndex(where: \.isNewline) ?? text.endIndex)) ? nil : heading
+            return
+        }
+        return nil
+    }
+}
+
 enum WindowImageTransfer {
     static func request(id: String, origin: URL, token: String) -> URLRequest {
         var parts = URLComponents(url: origin.appendingPathComponent("v1/screenshot"), resolvingAgainstBaseURL: false)!
