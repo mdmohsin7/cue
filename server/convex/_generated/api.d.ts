@@ -19,6 +19,7 @@ import type * as loginGrants from "../loginGrants.js";
 import type * as models from "../models.js";
 import type * as nativeLogin from "../nativeLogin.js";
 import type * as notes from "../notes.js";
+import type * as screenshots from "../screenshots.js";
 
 import type {
   ApiFromModules,
@@ -38,6 +39,7 @@ declare const fullApi: ApiFromModules<{
   models: typeof models;
   nativeLogin: typeof nativeLogin;
   notes: typeof notes;
+  screenshots: typeof screenshots;
 }>;
 
 /**

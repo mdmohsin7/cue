@@ -25,6 +25,7 @@ struct DeskCloudView: View {
     @FocusState private var searchFocused: Bool
     private struct Draft: Identifiable { let id: String; let text: String; let existing: Bool }
     @State private var draft: Draft?
+    @State private var reading: String?
     @State private var addingItem = false
     @FocusState private var composerFocused: Bool
     @State private var source: RecallSource?
@@ -36,26 +37,39 @@ struct DeskCloudView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text(title).font(.title2.weight(.semibold))
+                if recall {
+                    Text(title).font(.system(size: 22, weight: .semibold)).tracking(-0.5).accessibilityAddTraits(.isHeader)
+                } else { DeskTitle(title).fixedSize(horizontal: true, vertical: false) }
                 Spacer()
                 if account.session != nil {
                     if page == .reminders && !account.remindersEnabled {
-                        Button("Notify on this Mac") { Task { await account.enableReminders() } }
+                        Button { Task { await account.enableReminders() } } label: {
+                            Image(systemName: "bell.badge")
+                        }.buttonStyle(DeskActionButton()).help("Enable reminder notifications on this Mac")
+                            .accessibilityLabel("Enable reminder notifications on this Mac")
                     }
                     if isCollection {
-                        Button { addingItem = true } label: { Image(systemName: "plus") }
+                        Button { addingItem = true } label: {
+                            ViewThatFits(in: .horizontal) {
+                                Label(page == .lists ? "Add item" : "Add reminder", systemImage: "plus").fixedSize()
+                                Image(systemName: "plus")
+                            }
+                        }.buttonStyle(DeskActionButton(prominent: true))
                             .accessibilityLabel(page == .lists ? "Add list item" : "Add reminder")
                             .help(page == .lists ? "Add list item" : "Add reminder")
                     }
                     if page == .notes {
                         Button { draft = Draft(id: UUID().uuidString, text: "", existing: false) } label: {
-                            Image(systemName: "square.and.pencil")
-                        }.help("New note").accessibilityLabel("New note")
+                            ViewThatFits(in: .horizontal) {
+                                Label("New note", systemImage: "square.and.pencil").fixedSize()
+                                Image(systemName: "square.and.pencil")
+                            }
+                        }.buttonStyle(DeskActionButton(prominent: true)).help("New note").accessibilityLabel("New note")
                         Button { searchingNotes.toggle() } label: { Image(systemName: "magnifyingglass") }
-                            .help("Search notes").accessibilityLabel("Search notes")
+                            .buttonStyle(DeskActionButton()).help("Search notes").accessibilityLabel("Search notes")
                     }
-                    Button { showAccount.toggle() } label: { Image(systemName: "person.crop.circle") }
-                        .buttonStyle(.plain).font(.system(size: 16)).foregroundStyle(.secondary)
+                    Button { showAccount.toggle() } label: { Image(systemName: "person.crop.circle").frame(width: 28, height: 28) }
+                        .buttonStyle(DeskRowStyle()).font(.system(size: 16)).foregroundStyle(.secondary)
                         .accessibilityLabel("Account").popover(isPresented: $showAccount) {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text(account.session?.email ?? "").font(.headline)
@@ -63,7 +77,7 @@ struct DeskCloudView: View {
                                     Text(server.host ?? "Self-hosted").foregroundStyle(.secondary)
                                 }
                                 if !account.mirror.pending.isEmpty { Text("Changes are saved on this Mac and will sync automatically.") }
-                                Button("Sign out") { showAccount = false; Task { await account.signOut() } }
+                                Button("Sign out") { showAccount = false; Task { await account.signOut() } }.deskPointer()
                             }.padding()
                         }
                 }
@@ -75,31 +89,85 @@ struct DeskCloudView: View {
                     TextField("Search notes", text: $filter).textFieldStyle(.roundedBorder)
                         .focused($searchFocused).onAppear { searchFocused = true }.onExitCommand { searchingNotes = false }
                 }
-                let notes = searchingNotes && !filter.isEmpty ? account.notes.filter { $0.text.localizedStandardContains(filter) } : account.notes
+                let query = searchingNotes ? filter.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+                let notes = query.isEmpty ? account.notes : account.notes.filter { $0.text.localizedStandardContains(query) || $0.image_description?.localizedStandardContains(query) == true }
                 if notes.isEmpty {
                     Spacer()
                     Text(account.notes.isEmpty ? (account.syncing ? "Loading your notes…" : "No notes yet") : "No matching notes").foregroundStyle(.secondary)
                         .multilineTextAlignment(.center).frame(maxWidth: 360).frame(maxWidth: .infinity)
                     Spacer()
                 } else {
-                    List(notes) { note in
-                        Button { draft = Draft(id: note.id, text: note.text, existing: true) } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(note.text).lineLimit(2)
-                                Text(Date(timeIntervalSince1970: Double(note.created_at) / 1000), format: .dateTime.month().day().hour().minute())
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()).padding(.vertical, 5)
-                        }.buttonStyle(.plain)
-                    }.scrollContentBackground(.hidden)
+                    if let reading, let note = notes.first(where: { $0.id == reading }) {
+                        HStack {
+                            Button { self.reading = nil } label: { Label("Back", systemImage: "chevron.left") }
+                                .buttonStyle(DeskRowStyle()).keyboardShortcut(.cancelAction)
+                            Spacer()
+                            CopyButton(text: note.text)
+                            Button("Edit") { draft = Draft(id: note.id, text: note.text, existing: true) }.deskPointer()
+                        }
+                        Text(note.createdDate.formatted()).font(.caption).foregroundStyle(.secondary)
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 14) {
+                                if let file = account.windowImage(for: note.id), let image = NSImage(contentsOf: file) {
+                                    Button { NSWorkspace.shared.open(file) } label: {
+                                        Image(nsImage: image).resizable().scaledToFit().frame(maxHeight: 360)
+                                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    }.buttonStyle(.plain).deskPointer().accessibilityLabel("Open window screenshot")
+                                }
+                                if account.mirror.imageUploads?.contains(note.id) == true {
+                                    let missing = account.windowImage(for: note.id) == nil
+                                    Text(missing ? "The screenshot file is missing on this Mac." :
+                                         account.mirror.imageRetries?[note.id] != nil ? "Saved on this Mac. Screenshot upload will retry." : "Saved on this Mac. Syncing screenshot…")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                } else if note.id.hasPrefix("saved-image-"), account.windowImage(for: note.id) == nil {
+                                    WindowImagePreview { try await account.fetchWindowImage(note.id) }.id(note.id)
+                                }
+                                if let capture = SavedCaptureNote(id: note.id, text: note.text) {
+                                    SavedCaptureDetail(note: capture)
+                                } else {
+                                    Text(note.text).font(.body).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                LinkedNoteActions(account: account, noteID: note.id)
+                            }
+                        }
+                    } else {
+                        let grouped = Dictionary(grouping: notes) { Calendar.current.startOfDay(for: $0.createdDate) }
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 0) {
+                                ForEach(grouped.keys.sorted(by: >), id: \.self) { day in
+                                    Text(deskDayLabel(day)).font(.headline).foregroundStyle(.secondary)
+                                        .accessibilityAddTraits(.isHeader).padding(.top, 18).padding(.bottom, 6)
+                                    ForEach(grouped[day] ?? []) { note in
+                                        Button { reading = note.id } label: {
+                                            let isImage = !query.isEmpty && (note.id.hasPrefix("saved-image-") || account.windowImage(for: note.id) != nil)
+                                            HStack(alignment: isImage ? .center : .firstTextBaseline, spacing: 12) {
+                                                if isImage, let scope = account.notebookScope,
+                                                   let match = ScreenshotSearchMatch(text: note.text, description: note.image_description, query: query) {
+                                                    ScreenshotSearchResult(match: match, cacheKey: scope + "/" + note.id, localFile: account.windowImage(for: note.id)) {
+                                                        try await account.fetchWindowImage(note.id)
+                                                    }.id(scope + note.id)
+                                                } else {
+                                                    Text(note.text).font(.system(size: 15)).lineSpacing(2)
+                                                        .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                                                }
+                                                Text(note.createdDate, format: .dateTime.hour().minute())
+                                                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                                            }.padding(.horizontal, 8).padding(.vertical, 12).contentShape(Rectangle())
+                                        }.buttonStyle(DeskRowStyle())
+                                    }
+                                }
+                            }
+                        }.scrollIndicators(DeskStyle.readingIndicators)
+                    }
                 }
                 if !account.mirror.pending.isEmpty {
                     Text("\(account.mirror.pending.count) pending · Saved on this Mac").font(.caption).foregroundStyle(.secondary)
                 }
             }
             if let message = account.message { Text(message).font(.callout).foregroundStyle(.secondary).textSelection(.enabled) }
-        }.padding(.horizontal, 24).padding(.top, 40).padding(.bottom, 16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(recall ? IndexStyle.adaptive(0xFBFAF7, 0x191A18) : .clear)
+        }.padding(.horizontal, DeskStyle.inset).padding(.top, DeskStyle.inset).padding(.bottom, 18)
+        .frame(maxWidth: DeskStyle.column)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .sheet(item: $draft) { value in
             AccountNoteEditor(account: account, noteID: value.id, text: value.text, original: value.text, existing: value.existing, remember: account.remember, summarize: account.summarize) { text, deleted in
                 account.save(id: value.id, text: text, deleted: deleted)
@@ -111,21 +179,33 @@ struct DeskCloudView: View {
         .sheet(item: $source) { value in
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
-                    Text("Source note").font(.headline)
+                    Text("Source passage").font(.headline)
                     Spacer()
-                    Button("Done") { source = nil }.keyboardShortcut(.cancelAction)
+                    Button("Done") { source = nil }.deskPointer().keyboardShortcut(.cancelAction)
                 }
                 Text(Date(timeIntervalSince1970: Double(value.created_at) / 1000), format: .dateTime)
                     .font(.caption).foregroundStyle(.secondary)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
+                        if value.id.hasPrefix("saved-image-"), let note = account.mirror.notes[value.id], !note.deleted {
+                            if let url = account.windowImage(for: value.id) {
+                                Button("Open saved screenshot") { NSWorkspace.shared.open(url) }
+                            } else {
+                                WindowImagePreview { try await account.fetchWindowImage(value.id) }.id(value.id)
+                            }
+                        }
+                        if let url = inbox.pageSource(value.id) { Link("Open original", destination: url) }
                         Text(value.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                        if let note = account.mirror.notes[value.id], !note.deleted, note.text != value.text {
+                            DisclosureGroup("Full note") { Text(note.text).textSelection(.enabled) }
+                        }
                         LinkedNoteActions(account: account, noteID: value.id)
                     }
                 }
             }.padding(22).frame(minWidth: 360, minHeight: 210)
         }
-        .onChange(of: account.session?.user) { _ in draft = nil; source = nil; query = ""; addingItem = false }
+        .onChange(of: filter) { _ in reading = nil }
+        .onChange(of: account.session?.user) { _ in reading = nil; draft = nil; source = nil; query = ""; addingItem = false }
     }
 
     private var conversationView: some View {
@@ -141,11 +221,11 @@ struct DeskCloudView: View {
             if let error = account.conversationLoadError {
                 HStack {
                     Text(error).font(.callout).foregroundStyle(.secondary)
-                    Button("Retry") { Task { await account.loadConversation() } }
+                    Button("Retry") { Task { await account.loadConversation() } }.deskPointer()
                 }
             }
         }
-        .frame(maxWidth: 640).frame(maxWidth: .infinity)
+        .frame(maxWidth: recall ? 540 : 640).frame(maxWidth: .infinity)
         .task(id: account.session) {
             await account.loadConversation()
             if recall, let draft = account.mirror.chatDraft, query.isEmpty { query = draft.query }
@@ -159,8 +239,8 @@ struct DeskCloudView: View {
     private var composer: some View {
         HStack(alignment: .bottom, spacing: 12) {
             TextField("Message Jotring", text: $query, axis: .vertical)
-                .font(.system(size: 15)).lineLimit(1...5).textFieldStyle(.plain)
-                .padding(.vertical, 7).focused($composerFocused).onSubmit(ask)
+                .font(.system(size: 14)).lineLimit(1...5).textFieldStyle(.plain)
+                .padding(.vertical, 5).focused($composerFocused).onSubmit(ask)
             if account.recalling { ProgressView().controlSize(.small).frame(width: 32, height: 32).accessibilityLabel("Waiting for reply") }
             else {
                 let empty = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -168,11 +248,11 @@ struct DeskCloudView: View {
                     Image(systemName: "arrow.up").font(.system(size: 14, weight: .bold))
                         .foregroundStyle(empty ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color(nsColor: .windowBackgroundColor)))
                         .frame(width: 30, height: 30).background(empty ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.primary), in: Circle())
-                }.buttonStyle(.plain).disabled(empty).accessibilityLabel("Send message").help("Send message")
+                }.buttonStyle(DeskRowStyle()).disabled(empty).accessibilityLabel("Send message").help("Send message")
             }
-        }.padding(.leading, 17).padding(.trailing, 8).padding(.vertical, 7)
-            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 22))
-            .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(.primary.opacity(0.12)))
+        }.padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 5)
+            .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: 15))
+            .overlay(RoundedRectangle(cornerRadius: 15).strokeBorder(.primary.opacity(0.12)))
     }
 
     private var transcript: some View {
@@ -188,14 +268,14 @@ struct DeskCloudView: View {
                                     Image(systemName: "arrow.up.left").foregroundStyle(.secondary)
                                     Text(prompt)
                                 }.padding(.vertical, 6)
-                            }.buttonStyle(.plain)
+                            }.buttonStyle(DeskRowStyle())
                         }
                     }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 24) {
+                        LazyVStack(alignment: .leading, spacing: 20) {
                             ForEach(Array(turns.enumerated()), id: \.element.id) { index, turn in
                                 let date = Date(timeIntervalSince1970: Double(turn.created_at) / 1000)
                                 if index == 0 || !Calendar.current.isDate(date, inSameDayAs: Date(timeIntervalSince1970: Double(turns[index - 1].created_at) / 1000)) {
@@ -207,8 +287,8 @@ struct DeskCloudView: View {
                             }
                             Color.clear.frame(height: 1).id("end-of-chat")
                                 .onAppear { nearLatestTurn = true }.onDisappear { nearLatestTurn = false }
-                        }.padding(.horizontal, 4).padding(.trailing, 5)
-                    }.onAppear { proxy.scrollTo("end-of-chat", anchor: .bottom) }
+                        }.padding(.horizontal, 2).padding(.vertical, 6)
+                    }.scrollIndicators(DeskStyle.readingIndicators).onAppear { proxy.scrollTo("end-of-chat", anchor: .bottom) }
                         .onChange(of: turns.last?.id) { _ in
                             if nearLatestTurn || followNextTurn { proxy.scrollTo("end-of-chat", anchor: .bottom) }
                             followNextTurn = false
@@ -225,14 +305,15 @@ struct DeskCloudView: View {
     }
 
     private func chatTurn(_ turn: ChatTurn) -> some View {
-        VStack(alignment: .leading, spacing: 15) {
+        VStack(alignment: .leading, spacing: 11) {
             HStack {
                 Spacer(minLength: 40)
-                Text(turn.question).font(.system(size: 14.5)).textSelection(.enabled)
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .background(IndexStyle.adaptive(0xEEECE5, 0x30312D), in: RoundedRectangle(cornerRadius: 17))
+                Text(turn.question).font(.system(size: 14)).textSelection(.enabled)
+                    .padding(.horizontal, 12).padding(.vertical, 7)
+                    .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: 12))
+                    .frame(maxWidth: 385, alignment: .trailing)
             }
-            Text(turn.answer).font(.system(size: 15)).lineSpacing(4)
+            Text(turn.answer).font(.system(size: 14)).lineSpacing(2)
                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             let liveItems = (turn.item_changes ?? []).filter { $0.removed != true }.compactMap { change in
@@ -240,25 +321,33 @@ struct DeskCloudView: View {
             }
             ForEach(liveItems) { item in
                 Button { openItem(item) } label: {
-                    Label(item.title, systemImage: item.due_at == nil ? "checklist" : "bell")
+                    HStack {
+                        Label(item.title, systemImage: item.due_at == nil ? "checklist" : "bell")
+                        if let due = item.due_at {
+                            Text(Date(timeIntervalSince1970: Double(due) / 1000), format: .dateTime.month().day().hour().minute())
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
                         .lineLimit(2)
-                }.buttonStyle(.link).help(item.due_at == nil ? "Open in Lists" : "Open in Reminders")
+                }.buttonStyle(.link).deskPointer().help(item.due_at == nil ? "Open in Lists" : "Open in Reminders")
             }
-            HStack(spacing: 10) {
-                if !turn.sources.isEmpty { sourceButton(turn) }
-                Menu {
-                    Button("Copy reply") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(turn.answer, forType: .string)
-                    }
-                    Button("Insert in an app…") {
-                        _ = inbox.previewRecall(query: turn.question, answer: turn.answer, sources: turn.sources)
-                    }
-                } label: { Image(systemName: "ellipsis") }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden)
-                    .fixedSize().accessibilityLabel("Reply actions").help("Reply actions")
-            }.foregroundStyle(.secondary)
+            if !turn.sources.isEmpty { sourceButton(turn) }
         }.frame(maxWidth: .infinity, alignment: .leading)
+        .contextMenu {
+            Button("Copy reply") { copyReply(turn) }
+            Button("Insert in an app…") { previewReply(turn) }
+        }
+        .accessibilityAction(named: "Copy reply") { copyReply(turn) }
+        .accessibilityAction(named: "Insert in an app") { previewReply(turn) }
+    }
+
+    private func copyReply(_ turn: ChatTurn) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(turn.answer, forType: .string)
+    }
+
+    private func previewReply(_ turn: ChatTurn) {
+        _ = inbox.previewRecall(query: turn.question, answer: turn.answer, sources: turn.sources)
     }
 
     private func sourceButton(_ turn: ChatTurn) -> some View {
@@ -267,7 +356,7 @@ struct DeskCloudView: View {
                   systemImage: "doc.on.doc")
                 .font(.caption.weight(.medium)).padding(.horizontal, 9).padding(.vertical, 4)
                 .overlay(Capsule().strokeBorder(.secondary.opacity(0.3)))
-        }.buttonStyle(.plain).popover(isPresented: Binding(
+        }.buttonStyle(DeskRowStyle()).popover(isPresented: Binding(
             get: { sourcesForTurn == turn.id },
             set: { if !$0 { sourcesForTurn = nil } }
         )) {
@@ -279,7 +368,7 @@ struct DeskCloudView: View {
                             Button { openSource(item) } label: {
                                 Label(item.text, systemImage: "note.text").lineLimit(2)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                            }.buttonStyle(.plain)
+                            }.buttonStyle(DeskRowStyle())
                         }
                     }
                 }.frame(maxHeight: min(240, CGFloat(turn.sources.count) * 46))
@@ -289,9 +378,7 @@ struct DeskCloudView: View {
 
     private func openSource(_ item: RecallSource) {
         sourcesForTurn = nil
-        if let note = account.mirror.notes[item.id], !note.deleted {
-            source = RecallSource(id: note.id, text: note.text, created_at: note.created_at)
-        } else { source = item }
+        source = item
     }
 
     private var checklist: some View {
@@ -310,14 +397,14 @@ struct DeskCloudView: View {
                         VStack(spacing: 10) {
                             Image(systemName: reminders ? "bell" : "checklist").font(.title).foregroundStyle(.secondary)
                             Text(reminders ? "No reminders yet" : "No list items yet").font(.headline)
-                            Button(reminders ? "Add a reminder" : "Add a list item") { addingItem = true }.buttonStyle(.link)
+                            Button(reminders ? "Add a reminder" : "Add a list item") { addingItem = true }.buttonStyle(.link).deskPointer()
                         }.padding(.top, 50)
                     }
                 } else {
                     VStack(alignment: .leading, spacing: 18) {
                         ForEach(sections, id: \.self) { name in
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(name).font(.headline).padding(.horizontal, 8)
+                                Text(name).font(.system(size: 16, weight: .semibold)).padding(.horizontal, 8).padding(.vertical, 6)
                                 ForEach((groups[name] ?? []).sorted(by: orderItems)) { item in
                                     Button {
                                         let session = account.session
@@ -328,6 +415,7 @@ struct DeskCloudView: View {
                                     } label: {
                                         HStack(alignment: .firstTextBaseline, spacing: 10) {
                                             Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
+                                                .foregroundStyle(item.done ? IndexStyle.accent : Color.secondary)
                                             VStack(alignment: .leading, spacing: 3) {
                                                 Text(item.title).strikethrough(item.done)
                                                 if let due = item.due_at {
@@ -336,9 +424,9 @@ struct DeskCloudView: View {
                                                 }
                                             }
                                         }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
-                                            .background(selectedItem == item.id ? Color.primary.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                                            .highlightedRow(selectedItem == item.id)
                                             .contentShape(Rectangle())
-                                    }.buttonStyle(.plain).accessibilityValue(item.done ? "Completed" : "Open")
+                                    }.buttonStyle(DeskRowStyle()).accessibilityValue(item.done ? "Completed" : "Open")
                                         .disabled(account.updatingItems.contains(item.id)).id(item.id)
                                 }
                             }
@@ -393,7 +481,7 @@ private struct NewChecklistItem: View {
                     TextField("List name", text: $list).textFieldStyle(.roundedBorder)
                     let names = Set(account.conversation.items.filter { $0.due_at == nil }.map(\.list)).sorted()
                     if !names.isEmpty {
-                        Menu("Choose list") { ForEach(names, id: \.self) { name in Button(name) { list = name } } }
+                        Menu("Choose list") { ForEach(names, id: \.self) { name in Button(name) { list = name } } }.deskPointer()
                             .fixedSize()
                     }
                 }
@@ -401,8 +489,8 @@ private struct NewChecklistItem: View {
             if let error { Text(error).font(.callout).foregroundStyle(.secondary) }
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Add") { add() }.keyboardShortcut(.defaultAction)
+                Button("Cancel") { dismiss() }.deskPointer().keyboardShortcut(.cancelAction)
+                Button("Add") { add() }.deskPointer().keyboardShortcut(.defaultAction)
                     .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
                               (!reminder && list.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
             }
@@ -430,6 +518,7 @@ private struct NewChecklistItem: View {
 }
 
 struct DeskSignIn: View {
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var account: DeskAccount
     static let defaultServer = (Bundle.main.object(forInfoDictionaryKey: "JotringServerURL") as? String)
         .flatMap { try? DeskAccountAPI.server($0) }
@@ -471,15 +560,16 @@ struct DeskSignIn: View {
                         Task { await account.connectApple(origin: pending.origin, proof: body) }
                     } catch let error as ASAuthorizationError where error.code == .canceled {}
                     catch { account.message = error.localizedDescription }
-                }.frame(height: 36)
+                }.signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black).deskPointer()
+                    .frame(height: 36)
             }
             Button { Task { await account.connectGoogle(url: server) } } label: {
                 Text("Continue with Google").frame(maxWidth: .infinity)
-            }.buttonStyle(.borderedProminent).disabled(server.isEmpty)
+            }.buttonStyle(.borderedProminent).deskPointer().disabled(server.isEmpty)
             Button(customServer ? "Server · " + (URL(string: server)?.host ?? "Self-hosted") : "Use a self-hosted server") {
                 serverDraft = customServer ? server : ""
                 choosingServer = true
-            }.buttonStyle(.link)
+            }.buttonStyle(.link).deskPointer()
             if account.authenticating { ProgressView().controlSize(.small) }
         }.controlSize(.large).frame(maxWidth: 360, alignment: .leading)
         .disabled(account.authenticating)
@@ -489,14 +579,14 @@ struct DeskSignIn: View {
                 TextField("Server address", text: $serverDraft, prompt: Text("https://notes.example.com"))
                 HStack {
                     if Self.defaultServer != nil && customServer {
-                        Button("Use Jotring Cloud") { savedServer = ""; choosingServer = false }
+                        Button("Use Jotring Cloud") { savedServer = ""; choosingServer = false }.deskPointer()
                     }
                     Spacer()
-                    Button("Cancel") { choosingServer = false }.keyboardShortcut(.cancelAction)
+                    Button("Cancel") { choosingServer = false }.deskPointer().keyboardShortcut(.cancelAction)
                     Button("Use server") {
                         guard let origin = try? DeskAccountAPI.server(serverDraft) else { return }
                         savedServer = origin.absoluteString; choosingServer = false
-                    }.keyboardShortcut(.defaultAction).disabled((try? DeskAccountAPI.server(serverDraft)) == nil)
+                    }.deskPointer().keyboardShortcut(.defaultAction).disabled((try? DeskAccountAPI.server(serverDraft)) == nil)
                 }
             }.padding(22).frame(minWidth: 380)
         }
@@ -506,6 +596,7 @@ struct DeskSignIn: View {
 private struct LinkedNoteActions: View {
     @ObservedObject var account: DeskAccount
     let noteID: String
+    @State private var draftTime = Date().addingTimeInterval(3600)
     @State private var actions: NoteActions?
     @Environment(\.scenePhase) private var phase
     @State private var revision = 0
@@ -517,6 +608,17 @@ private struct LinkedNoteActions: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if let draft = actions?.clarification {
+                Text(draft.question).font(.headline)
+                Text(draft.title).foregroundStyle(.secondary)
+                HStack {
+                    DatePicker("Remind me", selection: $draftTime, in: Date.now...)
+                    Button("Set reminder") {
+                        let stamp = Int64(draftTime.timeIntervalSince1970 * 1000)
+                        change { try await account.updateLinkedReminder(noteID, title: draft.title, due: stamp) }
+                    }.deskPointer().disabled(working || draftTime <= Date.now)
+                }.onAppear { draftTime = max(Date().addingTimeInterval(3600), Date(timeIntervalSince1970: Double(draft.suggested_due ?? 0) / 1000)) }
+            }
             let items = actions?.items ?? []
             if items.count > 4 {
                 ScrollView { VStack(alignment: .leading, spacing: 8) { ForEach(items, content: row) } }
@@ -527,7 +629,7 @@ private struct LinkedNoteActions: View {
             if actions?.state == .failed {
                 HStack {
                     Text("Couldn’t finish checking this note.")
-                    Button("Retry") { change { _ = try await account.noteActions(noteID, retry: true) } }
+                    Button("Retry") { change { _ = try await account.noteActions(noteID, retry: true) } }.deskPointer()
                         .disabled(working)
                 }.font(.callout)
             } else if actions?.state == .pending {
@@ -536,7 +638,7 @@ private struct LinkedNoteActions: View {
             if let message = issue ?? loadIssue {
                 HStack {
                     Text(message).font(.caption).foregroundStyle(.secondary)
-                    Button("Refresh") { issue = nil; revision += 1 }.disabled(working)
+                    Button("Refresh") { issue = nil; revision += 1 }.deskPointer().disabled(working)
                 }
             }
         }
@@ -551,7 +653,7 @@ private struct LinkedNoteActions: View {
                     loadIssue = nil
                     if result.state == .pending {
                         try await Task.sleep(nanoseconds: 3_000_000_000)
-                    } else if !result.items.isEmpty || result.state == .failed {
+                    } else if result.clarification != nil || !result.items.isEmpty || result.state == .failed {
                         try await Task.sleep(nanoseconds: 20_000_000_000)
                     } else { return }
                 } while !Task.isCancelled
@@ -568,7 +670,7 @@ private struct LinkedNoteActions: View {
             } label: {
                 Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
             }
-            .buttonStyle(.plain).disabled(working || account.updatingItems.contains(item.id))
+            .buttonStyle(DeskRowStyle()).disabled(working || account.updatingItems.contains(item.id))
             .accessibilityLabel((item.done ? "Reopen " : "Complete ") + item.title)
             Text(item.title).strikethrough(item.done).lineLimit(2)
             Spacer()
@@ -579,7 +681,7 @@ private struct LinkedNoteActions: View {
                     editing = item
                 } label: {
                     Text(date.formatted(.dateTime.month(.abbreviated).day().hour().minute()))
-                }.buttonStyle(.link).disabled(working || item.done)
+                }.buttonStyle(.link).deskPointer().disabled(working || item.done)
                 .help("Change reminder time")
                 .popover(isPresented: Binding(get: { editing?.id == item.id }, set: { if !$0 { editing = nil } })) {
                     VStack(alignment: .trailing, spacing: 12) {
@@ -588,8 +690,12 @@ private struct LinkedNoteActions: View {
                             let selected = due
                             editing = nil
                             change { try await account.reschedule(item, to: selected) }
-                        }.disabled(due <= Date.now)
+                        }.deskPointer().disabled(due <= Date.now)
                     }.padding()
+                }
+                if !item.done {
+                    Button("Undo") { change { try await account.updateLinkedReminder(noteID, title: item.title, due: stamp, item: item.id) } }
+                        .buttonStyle(.link).deskPointer().disabled(working).help("Remove this reminder")
                 }
             } else {
                 Text(item.list).font(.caption).foregroundStyle(.secondary)
@@ -643,7 +749,7 @@ private struct AccountNoteEditor: View {
                                 if text == snapshot { summary = result }
                             } catch { summaryError = error.localizedDescription }
                         }
-                    }.disabled(summarizing || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }.deskPointer().disabled(summarizing || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     if summarizing { ProgressView().controlSize(.small) }
                 }
                 if let summary {
@@ -655,7 +761,7 @@ private struct AccountNoteEditor: View {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(summary, forType: .string)
                             } label: { Image(systemName: "doc.on.doc") }
-                                .buttonStyle(.plain).help("Copy summary").accessibilityLabel("Copy summary")
+                                .buttonStyle(DeskRowStyle()).help("Copy summary").accessibilityLabel("Copy summary")
                         }
                         ScrollView { Text(summary).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
                             .frame(maxHeight: 130)
@@ -665,19 +771,20 @@ private struct AccountNoteEditor: View {
             }
             if existing, let suggestion = Spelling.suggestion(before: original, after: text) {
                 Toggle("Remember “"+suggestion.heard+"” as “"+suggestion.spelling+"”", isOn: Binding(
-                    get: { chosen == suggestion }, set: { chosen = $0 ? suggestion : nil }))
+                    get: { chosen == suggestion }, set: { chosen = $0 ? suggestion : nil })).deskPointer()
+                    .tint(IndexStyle.toggleOn)
             }
             HStack {
-                if existing { Button("Delete…", role: .destructive) { confirming = true } }
+                if existing { Button("Delete…", role: .destructive) { confirming = true }.deskPointer() }
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") { dismiss() }.deskPointer().keyboardShortcut(.cancelAction)
                 Button("Save") {
                     if commit(text,false) {
                         if let chosen, chosen == Spelling.suggestion(before: original, after: text) { remember(chosen) }
                         dismiss()
                     }
                 }
-                    .keyboardShortcut(.defaultAction).disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .deskPointer().keyboardShortcut(.defaultAction).disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }.padding(20).frame(minWidth: 360, minHeight: 250)
         .onChange(of: text) { _ in summary = nil; summaryError = nil }
@@ -686,4 +793,8 @@ private struct AccountNoteEditor: View {
             Button("Delete", role: .destructive) { if commit("",true) { dismiss() } }
         }
     }
+}
+
+private extension AccountNote {
+    var createdDate: Date { Date(timeIntervalSince1970: Double(created_at) / 1000) }
 }

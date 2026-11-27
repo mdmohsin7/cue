@@ -8,6 +8,7 @@ export const noteFields = {
   updated_at: v.number(),
   deleted: v.boolean(),
 };
+export const captureContext = v.object({ at: v.number(), id: v.optional(v.string()), after: v.optional(v.number()) });
 export const noteValidator = v.object(noteFields);
 export const spellingValidator = v.object({ heard: v.string(), spelling: v.string(), updated: v.number() });
 export const source = v.object({ id: v.string(), text: v.string(), created_at: v.number() });
@@ -15,6 +16,7 @@ export const itemChange = v.object({
   id: v.id("chatItems"), list: v.string(), title: v.string(),
   due_at: v.union(v.number(), v.null()), done: v.boolean(), removed: v.boolean(),
 });
+export const reminderDraft = v.object({ title: v.string(), suggested_due: v.optional(v.number()) });
 export const chatMode = v.union(v.literal("model"), v.literal("extractive"), v.literal("no_match"));
 export const DIMENSIONS = 384;
 // Convex vector filters accept equality or disjunction. Combining both values
@@ -27,7 +29,7 @@ export default defineSchema({
   chatBooks: defineTable({owner:v.string(), revision:v.number()}).index("by_owner", ["owner"]),
   chatTurns: defineTable({
     owner:v.string(), id:v.string(), question:v.string(), answer:v.string(), sources:v.array(source),
-    item_changes:v.optional(v.array(itemChange)), mode:chatMode, created_at:v.number(), sequence:v.number(), pending:v.optional(v.string()),
+    item_changes:v.optional(v.array(itemChange)), mode:chatMode, created_at:v.number(), sequence:v.number(), pending:v.optional(v.string()), reminderDraft:v.optional(reminderDraft),
   }).index("by_owner_id", ["owner","id"]).index("by_owner_sequence", ["owner","sequence"]),
   itemCreations: defineTable({
     owner:v.string(), requestId:v.string(), itemId:v.id("chatItems"),
@@ -47,12 +49,14 @@ export default defineSchema({
     ["owner"],
   ),
   notes: defineTable({ ...noteFields, owner: v.string(), revision: v.number(),
+    windowImage: v.optional(v.id("_storage")), image_description: v.optional(v.string()),
     captureZone: v.optional(v.string()), captureState: v.optional(v.union(v.literal("pending"), v.literal("done"),v.literal("failed"),v.literal("cancelled"))),
     captureRun:v.optional(v.number()),captureLease:v.optional(v.string()),captureJob:v.optional(v.id("_scheduled_functions")),captureTurn:v.optional(v.id("chatTurns")),
   })
     .index("by_owner_id", ["owner", "id"])
     .index("by_owner_revision", ["owner", "revision"])
     .index("by_owner_live_created", ["owner","deleted","created_at"])
+    .searchIndex("by_image_description", { searchField: "image_description", filterFields: ["owner", "deleted"] })
     .searchIndex("by_text", {
       searchField: "text",
       filterFields: ["owner", "deleted"],

@@ -65,7 +65,8 @@ class JotringKeyboard : InputMethodService() {
         status?.apply {
             val offer = pending != null && !secure()
             text = when {
-                capture == "recording" -> "Recording on ring"
+                capture == "recording" -> CaptureState.recordingLabel.value
+                capture == "receiving" -> "Receiving recording…"
                 capture == "transcribing" -> "Transcribing…"
                 offer -> "Insert dictation"
                 else -> "Ring dictation"
@@ -129,7 +130,7 @@ class JotringKeyboard : InputMethodService() {
         super.onStartInputView(info, restarting)
         instance = WeakReference(this)
         activityJob?.cancel()
-        activityJob = uiScope.launch { CaptureState.activity.collect { capture = it; showStatus() } }
+        activityJob = uiScope.launch { kotlinx.coroutines.flow.combine(CaptureState.activity, CaptureState.recordingLabel) { state, _ -> state }.collect { capture = it; showStatus() } }
         newFocus()
         capsLocked = false
         lastShift = 0L
@@ -317,7 +318,7 @@ class JotringKeyboard : InputMethodService() {
             val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             scroll.addView(list)
             board.addView(scroll, -1, contentHeight)
-            val entries = Entry.all(this).filter { it.text.isNotBlank() }
+            val entries = Entry.all(this).filter { it.dictationTarget == null && it.text.isNotBlank() }
             if (entries.isEmpty()) list.addView(TextView(this).apply {
                 text = "No saved phrases"; gravity = Gravity.CENTER; setTextColor(ink)
             }, -1, contentHeight)

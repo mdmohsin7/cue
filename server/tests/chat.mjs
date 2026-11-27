@@ -85,6 +85,8 @@ function inferred(p) {
         },
       ],
     };
+  if (q === "What did the bands manufacturer promise this month?")
+    return { intent: "notes", topic: "bands manufacturer", window: "month" };
   if (q === "What did I capture today?")
     return { intent: "notes", search: "unmatched", window: "today" };
   if (q === "What does my note say?")
@@ -95,6 +97,8 @@ function inferred(p) {
   return { intent: "items" };
 }
 test("persistent chat, retries, grounding, explicit actions and owner isolation", async () => {
+  let captureGate;
+  let releaseCapture;
   const server = createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
@@ -111,6 +115,7 @@ test("persistent chat, retries, grounding, explicit actions and owner isolation"
     const p = JSON.parse(request.messages?.at(-1).content ?? "{}");
     let output;
     if (system.startsWith("Read the entire")) {
+      if (captureGate) await captureGate;
       if (p.message.startsWith("Samples")) {
         assert.equal(p.timezone, "Asia/Kolkata");
         assert.match(system, /emailing a colleague at five thirty usually means 17:30/);
@@ -127,7 +132,10 @@ test("persistent chat, retries, grounding, explicit actions and owner isolation"
       };
     else if (system.startsWith("Summarize"))
       output = { summary: "Synthetic summary" };
-    else if (p.intent === "notes")
+    else if (p.question === "What did the bands manufacturer promise this month?") {
+      const source = p.notes.find(note => note.text.includes("187 units"));
+      output = { answer: source?.text ?? "No match", citations: source ? [source.number] : [] };
+    } else if (p.intent === "notes")
       output = {
         answer: "The badge is purple.",
         citations: [p.notes.find((n) => n.text.includes("purple")).number],
@@ -208,6 +216,15 @@ test("persistent chat, retries, grounding, explicit actions and owner isolation"
       (await post("/v1/summary", { text: notes[0].text })).summary,
       "Synthetic summary",
     );
+    const now = Date.now();
+    const passage = "The bands manufacturer promised 187 units.";
+    const historic = { id: randomUUID(), created_at: now - 5000, updated_at: now, deleted: false,
+      text: "A routine inspection of the warehouse. ".repeat(65) + passage };
+    await post("/v1/sync", { cursor: 0, changes: [historic, ...Array.from({length: 29}, (_, i) =>
+      ({ ...historic, id: randomUUID(), created_at: now - i, text: "Buy groceries." }))] });
+    const dated = await msg("What did the bands manufacturer promise this month?");
+    assert.match(dated.answer, /187 units/);
+    assert.deepEqual(dated.sources, [{ id: historic.id, text: passage, created_at: historic.created_at }]);
     await msg("Remind me tomorrow");
     await msg("9:30");
     const reminder = (await state()).items.find((i) => i.title === "Call Sam");
@@ -326,10 +343,10 @@ test("persistent chat, retries, grounding, explicit actions and owner isolation"
     pcm.writeUInt16LE(1, 20); pcm.writeUInt16LE(1, 22); pcm.writeUInt32LE(16000, 24);
     pcm.writeUInt32LE(32000, 28); pcm.writeUInt16LE(2, 32); pcm.writeUInt16LE(16, 34);
     pcm.write("data", 36); pcm.writeUInt32LE(32, 40);
-    const upload = (mode, token = captureUser.token, body = pcm) => fetch(new URL("/v1/audio", site), {
+    const upload = (mode, token = captureUser.token, body = pcm, extra = {}) => fetch(new URL("/v1/audio", site), {
       method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "audio/wav",
         "X-Jotring-Destination": mode, "X-Jotring-Recorded-At": String(recordedAt),
-        "X-Jotring-Recording": clipId, "X-Jotring-Timezone": "Asia/Kolkata" }, body,
+        "X-Jotring-Recording": clipId, "X-Jotring-Timezone": "Asia/Kolkata", ...extra }, body,
     });
     assert.equal((await upload("text", "expired")).status, 401);
     assert.equal((await upload("text", captureUser.token, Buffer.from("invalid"))).status, 422);
@@ -349,7 +366,26 @@ test("persistent chat, retries, grounding, explicit actions and owner isolation"
     assert.deepEqual(await notebook(), captured);
     const synced = await post("/v1/sync", { cursor: 0, changes: [] }, captureUser.token);
     assert.equal(synced.changes.find(n => n.id === clipId).text, firstClip.text);
+    const asyncID = randomUUID();
+    captureGate = new Promise(resolve => { releaseCapture = resolve; });
+    const headers = { Prefer: "respond-async", "X-Jotring-Recording": asyncID };
+    const quick = await (await upload("notebook", captureUser.token, pcm, headers)).json();
+    assert.equal(quick.text, firstClip.text);
+    assert.equal(quick.analysis_queued, true);
+    const actions = () => post("/v1/notes/actions", { id: asyncID, receipt: true }, captureUser.token);
+    assert.equal((await actions()).state, "pending");
+    assert.deepEqual(await (await upload("notebook", captureUser.token, pcm, headers)).json(), quick);
+    releaseCapture();
+    let finished;
+    for (let i = 0; i < 60; i++) {
+      finished = await actions();
+      if (finished.state === "done") break;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    assert.equal(finished.items.length, 1);
+    assert.match(finished.receipt.answer, /17:30/);
   } finally {
+    releaseCapture?.();
     server.closeAllConnections();
     server.close();
   }

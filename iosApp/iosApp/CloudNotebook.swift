@@ -6,6 +6,7 @@ struct CloudNote: Codable, Equatable {
     var created_at: Int64
     var updated_at: Int64
     var deleted: Bool
+    var image_description: String?
     var capture_zone: String? = nil
 
     func winsTie(against other: CloudNote) -> Bool {
@@ -25,6 +26,7 @@ struct CloudJournal: Codable {
     var pending: [String: CloudNote] = [:]
 
     mutating func record(_ item: Capture, deleted: Bool = false, importing: Bool = false) {
+        guard !item.isDictation else { return }
         guard deleted || !item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || versions[item.id] != nil else { return }
         let created = max(1, Int64(item.created.timeIntervalSince1970 * 1000))
         let stamp = max(created, (versions[item.id] ?? 0) + 1, importing ? created : Int64(Date().timeIntervalSince1970 * 1000))
@@ -179,11 +181,13 @@ extension Notebook {
             if change.deleted {
                 if byID.removeValue(forKey: change.id)?.fromRing == true { removedIDs.insert(change.id) }
             } else if var existing = byID[change.id] {
+                existing.imageDescription = change.image_description
                 existing.text = change.text
                 if !change.text.isEmpty { existing.audioOnly = nil }
                 byID[change.id] = existing
             } else {
                 byID[change.id] = Capture(id: change.id, created: Date(timeIntervalSince1970: Double(change.created_at) / 1000), text: change.text)
+                byID[change.id]?.imageDescription = change.image_description
             }
         }
         journal.cursor = page.cursor

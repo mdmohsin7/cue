@@ -38,13 +38,16 @@ test("linked actions recover from real inference failures, validate ownership, a
         return;
       }
       if (f.gate) await f.gate;
-      value = {
+      value = f.missingTime ? { question: "What time?", reminder_title: f.title } : {
         ops: [
           { action: "add", list: "Field", title: f.title, due_local: null },
         ],
       };
     } else if (system.startsWith("Verify each proposed action"))
       value = { allowed: true };
+    else if (system.startsWith("Classify") && input.message === "At five tomorrow")
+      value = { intent: "change", ops: [{ action: "add", title: "Reply to Eric", list: "Reminders",
+        due_local: new Date(Date.now()+86400000).toISOString().slice(0,10)+"T17:00" }] };
     else if (system.startsWith("Classify"))
       value = {
         intent: "change",
@@ -55,7 +58,7 @@ test("linked actions recover from real inference failures, validate ownership, a
           },
         ],
       };
-    else if (system.includes('"allowed":true')) value = { allowed: true };
+    else if (system.includes('"allowed":true')) value = { allowed: true, specific_time: true, continues_pending: true };
     res
       .writeHead(200, { "Content-Type": "application/json" })
       .end(
@@ -174,6 +177,37 @@ test("linked actions recover from real inference failures, validate ownership, a
         ),
       );
     }
+    for (const spoke of [false, true]) {
+      const { n, f } = make("Reply to Eric");
+      n.text = "Remind me to reply to Eric";
+      fixtures.set(n.text, f);
+      f.missingTime = true;
+      f.fail = false;
+      await sync(n);
+      assert.equal((await state(n.id)).clarification.title, f.title);
+      const update = { id: n.id, title: f.title, due: Date.now() + 3600000 };
+      const endpoint = "/v1/notes/reminder";
+      await post(endpoint, update, b.token, 409);
+      if (spoke) await post("/v1/chat", { query: "At five tomorrow", id: randomUUID(), timezone: "UTC" });
+      else await Promise.all([post(endpoint, update), post(endpoint, update)]);
+      const linked = await state(n.id);
+      assert.equal(linked.clarification, undefined);
+      assert.equal(linked.items.length, 1);
+      const saved = linked.items[0];
+      assert.equal(saved.title, f.title);
+      const undo = { ...update, item: saved.id, due: saved.due_at };
+      await post(endpoint, { ...undo, due: undo.due + 1000 }, a.token, 409);
+      await Promise.all([post(endpoint, undo), post(endpoint, undo)]);
+      assert.deepEqual((await state(n.id)).items, []);
+    }
+    const stale = make("Call the supplier");
+    stale.f.missingTime = true;
+    stale.f.fail = false;
+    await sync(stale.n);
+    assert.equal((await state(stale.n.id)).clarification.title, stale.f.title);
+    await sync({ ...stale.n, text: "Finished the call.", updated_at: stale.n.updated_at + 1, capture_zone: undefined });
+    assert.equal((await state(stale.n.id)).clarification, undefined);
+    await post("/v1/notes/reminder", { id: stale.n.id, title: stale.f.title, due: Date.now()+60000 }, a.token, 409);
     const legacy = make("Legacy fixture");
     legacy.f.fail = false;
     await sync({ ...legacy.n, capture_zone: undefined });

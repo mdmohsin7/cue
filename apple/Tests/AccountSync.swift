@@ -1,4 +1,6 @@
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 // Set JOTRING_TEST_URL and provide three disposable sessions on stdin for the HTTP checks.
 @main enum AccountSyncChecks {
@@ -69,6 +71,31 @@ import Foundation
         _ = try await api.sync(owner, cursor: edited.cursor, changes: [note])
         let deleted = try await api.sync(second, cursor: edited.cursor, changes: [])
         precondition(deleted.changes.contains(note))
+        let imageID = "saved-image-" + UUID().uuidString
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(imageID + ".png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let context = CGContext(data: nil, width: 32, height: 16, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        context.setFillColor(CGColor(red: 0, green: 0, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 32, height: 16))
+        let output = CGImageDestinationCreateWithURL(file as CFURL, UTType.png.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(output, context.makeImage()!, nil)
+        precondition(CGImageDestinationFinalize(output))
+        var imageNote = AccountNote(id: imageID, text: "Test capture", created_at: 1000, updated_at: 1000, deleted: false)
+        _ = try await api.sync(owner, cursor: 0, changes: [imageNote])
+        try await api.uploadWindowImage(file, id: imageID, account: owner)
+        let jpeg = try await api.windowImage(imageID, account: second)
+        let source = CGImageSourceCreateWithData(jpeg as CFData, nil)!
+        precondition(CGImageSourceGetType(source) == UTType.jpeg.identifier as CFString)
+        precondition(CGImageSourceCreateImageAtIndex(source, 0, nil)?.width == 32)
+        imageNote.deleted = true
+        imageNote.updated_at += 1
+        imageNote.text = ""
+        _ = try await api.sync(owner, cursor: 0, changes: [imageNote])
+        print("Native Mac capture encoded, uploaded and decoded from another session.")
+        #if JOTRING_MAC_CHECK
+        try await checkIndependentUploads(owner: owner, second: second, png: Data(contentsOf: file))
+        #endif
         try await api.signOut(owner)
         do {
             _ = try await api.sync(owner, cursor: 0, changes: [])
@@ -78,4 +105,26 @@ import Foundation
         try await api.signOut(stranger)
         print("Mac native HTTP session, edit, delete, sourced Recall, isolation and revocation passed.")
     }
+    #if JOTRING_MAC_CHECK
+    @MainActor static func checkIndependentUploads(owner: AccountSession, second: AccountSession, png: Data) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let account = try DeskAccount(root: root, session: owner)
+        let missing = "saved-image-00000000-0000-0000-0000-000000000001"
+        precondition(account.save(id: missing, text: "Missing image", uploadImage: true))
+        var capture = MacCapture(title: "Available image", source: "Fixture")
+        capture.windowPNG = png
+        let valid = try account.saveCapture(capture)
+        await account.sync()
+        precondition(account.mirror.imageUploads == [missing])
+        precondition(account.mirror.imageRetries?[missing]?.failures == 1)
+        precondition(account.mirror.lastLocalCaptureID == valid)
+        let received = try await DeskAccountAPI().windowImage(valid, account: second)
+        precondition(!received.isEmpty)
+        let restored = try DeskAccount(root: root, session: owner)
+        precondition(restored.mirror.imageRetries?[missing]?.retryAfter == account.mirror.imageRetries?[missing]?.retryAfter)
+        print("A missing screenshot retained its retry across relaunch while the next capture uploaded.")
+    }
+    #endif
+
 }

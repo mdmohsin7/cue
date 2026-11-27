@@ -3,12 +3,47 @@ import Foundation
 @main
 enum RingButtonEvidenceCheck {
     static func main() {
+        // WhatsApp shortcut on the XR: two copies of a held advertisement
+        // 20 ms apart, then idle with the collection count advanced by two.
+        var taps = RingButtonEvidence()
+        for time in [24.858, 24.879] {
+            _ = taps.receive(held: true, count: 119, at: time, now: time)
+            precondition(taps.activity(at: time) == .idle)
+        }
+        _ = taps.receive(held: false, count: 121, at: 25.163, now: 25.163)
+        taps.finish(at: 24.001, first: nil, last: 888, now: 26.333, expectsSpeech: false)
+        precondition(taps.activity(at: 26.334) == .idle)
+        // Different presses can arrive without the idle advertisement between them.
+        _ = taps.receive(held: true, count: 121, at: 27, now: 27)
+        _ = taps.receive(held: true, count: 122, at: 27.45, now: 27.45)
+        precondition(taps.activity(at: 27.46) == .idle)
+        // XR annotation: the first two packets are duplicates; the next held
+        // advertisement is seven audio collections later. Zero is crossed on wrap.
+        for initial in [153, 253] {
+            var annotation = RingButtonEvidence()
+            for (time, count) in [(50.239, initial), (50.243, initial), (52.013, (initial + 7) & 255)] {
+                _ = annotation.receive(held: true, count: count, at: time, now: time)
+            }
+            precondition(annotation.holdStartedAt == 50.239 && annotation.activity(at: 53.31) == .recording)
+            _ = annotation.receive(held: false, count: (initial + 12) & 255, at: 53.815, now: 53.815)
+            precondition(annotation.activity(at: 54) == .receiving)
+            _ = annotation.receiveAudioChunk(at: 55.098, now: 55.098)
+            precondition(annotation.activity(at: 55.1) == .receiving)
+        }
+        // A real hold retained count 95 over this interval on the XR.
+        var voice = RingButtonEvidence()
+        _ = voice.receive(held: true, count: 95, at: 25.822, now: 25.822)
+        _ = voice.receive(held: true, count: 95, at: 26.239, now: 26.239)
+        precondition(voice.activity(at: 26.239) == .recording)
+        _ = voice.receive(held: false, count: 98, at: 28, now: 28)
+        precondition(voice.activity(at: 28) == .receiving)
         // XR trace, seconds relative to the physical release. The first byte-sized
         // count was 193. Five copies with count 194 followed the finished transfer.
         var ring = RingButtonEvidence()
         let release = 100.0
         let press = release - 8.659
-        precondition(ring.receive(held: true, count: 193, at: press, now: press))
+        _ = ring.receive(held: true, count: 193, at: press, now: press)
+        _ = ring.receiveAudioChunk(at: release - 6.536, now: release - 6.536)
         for offset in [-6.536, -6.086, -5.690, -5.084, -4.703, -4.335, -4.024,
                        -3.627, -3.185, -2.550, -2.116, -1.757, -1.310, -0.957,
                        -0.640, -0.050, 0.465, 0.884, 1.264, 1.763, 2.075, 2.370,
@@ -27,7 +62,8 @@ enum RingButtonEvidenceCheck {
         }
         // A new press can arrive before an idle advertisement. A late release
         // from the previous hold must leave that new press active.
-        precondition(ring.receive(held: true, count: 218, at: 108, now: 108))
+        _ = ring.receive(held: true, count: 218, at: 108, now: 108)
+        _ = ring.receive(held: true, count: 218, at: 108.5, now: 108.5)
         ring.finish(at: release, first: nil, last: nil, now: 109)
         precondition(ring.activity(at: 109) == .recording)
         precondition(ring.receive(held: false, count: 220, at: 110, now: 110))
@@ -38,12 +74,13 @@ enum RingButtonEvidenceCheck {
         rollover.finish(at: 98, first: 65532, last: 3, now: 100)
         precondition(rollover.activity(at: 100) == .idle)
         precondition(!rollover.receive(held: true, count: 0, at: 101, now: 101))
-        precondition(rollover.receive(held: true, count: 4, at: 102, now: 102))
+        _ = rollover.receive(held: true, count: 4, at: 102, now: 102)
+        precondition(rollover.receive(held: true, count: 4, at: 102.5, now: 102.5))
         precondition(rollover.activity(at: 109) == .idle)
         precondition(CaptureUpdate(activity: .receiving, sentAt: 100).current(at: 101) == .receiving)
         var handoff = RingButtonEvidence()
         _ = handoff.receive(held: true, count: 249, at: 102.9, now: 102.9)
-        precondition(handoff.activity(at: 103) == .recording)
+        precondition(handoff.activity(at: 103) == .idle)
         _ = handoff.receiveAudioChunk(at: 105, now: 105)
         for tick in 0...12 {
             let time = 105 + Double(tick) / 2

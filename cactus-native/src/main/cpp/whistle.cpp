@@ -23,12 +23,16 @@ Java_coredevices_jotring_Whistle_load(JNIEnv *env, jobject, jbyteArray model) {
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL
-Java_coredevices_jotring_Whistle_recognize(JNIEnv *env, jobject, jfloatArray audio) {
+Java_coredevices_jotring_Whistle_recognize(JNIEnv *env, jobject, jfloatArray audio, jbyteArray keywords) {
+    const auto len = env->GetArrayLength(keywords);
+    std::vector<char> hints(len + 1, 0);
+    env->GetByteArrayRegion(keywords, 0, len, reinterpret_cast<jbyte *>(hints.data()));
+    if (env->ExceptionCheck()) return nullptr;
     const auto samples = env->GetArrayLength(audio);
     auto *pcm = env->GetFloatArrayElements(audio, nullptr);
     if (!pcm) return nullptr;
     std::vector<char> out(65536);
-    int result = cactus_transcribe(pcm, samples, "en", "", 0, out.data(), out.size());
+    int result = cactus_transcribe(pcm, samples, "en", hints.data(), 0, out.data(), out.size());
     env->ReleaseFloatArrayElements(audio, pcm, JNI_ABORT);
     if (result < 0) { failure(env, "Whistle could not transcribe this recording"); return nullptr; }
     size_t length = 0;

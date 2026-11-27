@@ -49,13 +49,14 @@ struct DictationSetupGuide: View {
     }
 }
 
-private struct PhoneDictationPractice: View {
+struct PhoneDictationPractice: View {
     let finish: () -> Void
     @ObservedObject private var notebook = Notebook.shared
     @Environment(\.indexCaptureActivity) private var activity
     @State private var started = Date()
     @State private var text = ""
     @FocusState private var focused: Bool
+    @State private var showKeyboardSetup = !UserDefaults.standard.bool(forKey: "dictation.practice.keyboardWorked")
 
     private var inserted: Bool {
         notebook.entries.contains {
@@ -66,19 +67,7 @@ private struct PhoneDictationPractice: View {
     var body: some View {
         Form {
             Section {
-                Text("Tap the field, hold the globe key, and select Jotring. Hold the ring, say a sentence, then release.")
-                TextField("Your words go here", text: $text)
-                    .font(.title3).focused($focused).frame(minHeight: 48)
-                    .accessibilityIdentifier("dictation.practice.field")
-                if inserted {
-                    Label("Dictated into this field", systemImage: "checkmark.circle")
-                    Button("Finish setup", action: finish)
-                } else if activity != .idle {
-                    CaptureIndicator(activity: activity)
-                }
-            } header: { Text("Try the keyboard") }
-            Section {
-                DisclosureGroup("Set up the Jotring keyboard") {
+                DisclosureGroup("Enable the Jotring keyboard", isExpanded: $showKeyboardSetup) {
                     Text("In iPhone Settings, open General → Keyboard → Keyboards → Add New Keyboard and choose Jotring.")
                     Text("Tap Jotring and enable Allow Full Access so the keyboard can receive your ring’s transcripts. Then return here.")
                     if let url = URL(string: UIApplication.openSettingsURLString) {
@@ -86,6 +75,20 @@ private struct PhoneDictationPractice: View {
                     }
                 }
             }
+            Section {
+                Text("Tap the field, hold the globe key, and select Jotring. Hold the ring, say a sentence, then release.")
+                TextField("Your words go here", text: $text)
+                    .font(.title3).focused($focused).frame(minHeight: 48)
+                    .accessibilityIdentifier("dictation.practice.field")
+                if inserted {
+                    Label("Dictated into this field", systemImage: "checkmark.circle")
+                    Button("Finish setup", action: finish)
+                        .onAppear { UserDefaults.standard.set(true, forKey: "dictation.practice.keyboardWorked"); showKeyboardSetup = false }
+                } else if activity != .idle {
+                    CaptureIndicator(activity: activity)
+                }
+            } header: { Text("Try the keyboard") }
+
         }
         .indexFormSurface().navigationTitle("On this iPhone").navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -106,11 +109,6 @@ private struct MacDictationPractice: View {
 
     var body: some View {
         Form {
-            if mac.credential == nil {
-                Section("Get Jotring on your Mac") {
-                    Text("Install and open Jotring for macOS. If you’re building from source, open apple/Jotring.xcodeproj in Xcode, select Jotring and My Mac, then click Run.")
-                }
-            }
             if mac.credential == nil || mac.reachable != true {
                 PairMacSection()
             } else {
@@ -120,18 +118,24 @@ private struct MacDictationPractice: View {
             }
             if mac.credential != nil {
                 Section("Try it in a Mac app") {
-                    Text("In Jotring on your Mac, turn on Auto-insert text and allow Accessibility in System Settings.")
+                    Text("In Jotring’s Mac menu bar menu, turn on Auto-insert text and allow Accessibility in System Settings.")
                     Text("Open a blank note on your Mac. Click where you want to type, hold the ring, and say a sentence. Keep the cursor there while you release.")
                     if let receipt = dispatch.lastMacReceipt, receipt.time >= started.timeIntervalSince1970 {
                         Text(receipt.text).font(.title3).textSelection(.enabled)
-                        Text("Your Mac received these words. Did they appear at the cursor?").foregroundStyle(.secondary)
-                        Button("Yes, finish setup", action: finish)
+                        if receipt.inserted == false {
+                            Text("Open Jotring in the Mac menu bar and choose Recent dictations to copy your text.")
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text(receipt.inserted == true ? "Inserted at the cursor on your Mac." : "Your Mac received these words. Did they appear at the cursor?")
+                                .foregroundStyle(.secondary)
+                            Button(receipt.inserted == true ? "Finish setup" : "Yes, finish setup", action: finish)
+                        }
                     } else if activity != .idle {
                         CaptureIndicator(activity: activity)
                     }
                 }
                 DisclosureGroup("Words didn’t appear?") {
-                    Text("Keep Jotring open on the Mac. Check Auto-insert text and Accessibility, then click inside an editable field and dictate again. You can also copy the latest received text from Jotring on the Mac.")
+                    Text("Keep Jotring open on the Mac. Check Auto-insert text and Accessibility, then click inside an editable field and dictate again. You can also find your words under Recent dictations in the Mac menu bar menu.")
                 }
             }
         }

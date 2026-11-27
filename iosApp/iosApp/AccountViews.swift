@@ -3,6 +3,7 @@ import AuthenticationServices
 import CryptoKit
 
 struct JotringAccountView: View {
+    @Environment(\.colorScheme) private var colorScheme
     var continueSetup: (() -> Void)? = nil
     @State private var choosingServer = false
     @State private var serverDraft = ""
@@ -103,7 +104,8 @@ struct JotringAccountView: View {
                         body: JSONSerialization.data(withJSONObject: ["provider":"apple", "idToken":proof]))
                     await account.refresh()
                 }
-            }.frame(height: 44).disabled(working)
+            }.signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
+                .frame(height: 44).disabled(working)
         }
         Button("Continue with Google") {
             run {

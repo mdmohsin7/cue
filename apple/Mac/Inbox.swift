@@ -8,10 +8,13 @@ final class Inbox: ObservableObject {
         var phone: PhoneIdentity
         var lastSeen: Date
         var helloSentAt: Date?
+        var ringControlsEnabled: Bool?
         var disconnectedAt: Date?
         var id: UUID { phone.id }
     }
-    @Published private(set) var phones: [Contact] = []
+    @Published private(set) var phones: [Contact] = [] {
+        didSet { ringControls.hasRingPhone = phones.contains { $0.disconnectedAt == nil && $0.ringControlsEnabled == true } }
+    }
     @Published var status = ""
 
     @Published private(set) var notebooks: [UUID: [Capture]] = [:]
@@ -60,19 +63,24 @@ final class Inbox: ObservableObject {
         closeRecallPreview()
         phones[index].disconnectedAt = notice.disconnectedAt
         transfers.removeValue(forKey: notice.phone.id)
+        ringControls.forgetOffers(from: notice.phone.id)
         persistPhones()
     }
 
     private func heard(_ phone: PhoneIdentity, hello: MacHello?) {
         guard ["ios", "android"].contains(phone.platform), !phone.name.isEmpty, phone.name.count <= 128 else { return }
-        var contact = Contact(phone: phone, lastSeen: Date(), helloSentAt: hello?.sentAt)
+        var contact = Contact(phone: phone, lastSeen: Date(), helloSentAt: hello?.sentAt, ringControlsEnabled: hello?.ringControlsEnabled)
         if let index = phones.firstIndex(where: { $0.id == phone.id }) {
             let previous = phones[index]
             if let ended = previous.disconnectedAt {
                 guard let hello, hello.sentAt.map({ $0 > ended }) ?? true else { return }
             }
             contact.helloSentAt = max(hello?.sentAt ?? .distantPast, previous.helloSentAt ?? .distantPast)
+            if hello == nil || (hello?.sentAt ?? .distantPast) < (previous.helloSentAt ?? .distantPast) {
+                contact.ringControlsEnabled = previous.ringControlsEnabled
+            }
             if previous.disconnectedAt == nil && previous.phone == phone && contact.helloSentAt == previous.helloSentAt &&
+                contact.ringControlsEnabled == previous.ringControlsEnabled &&
                 contact.lastSeen.timeIntervalSince(previous.lastSeen) < 2 { return }
             phones[index] = contact
         } else {
@@ -85,9 +93,29 @@ final class Inbox: ObservableObject {
     private func persistPhones() {
         if let data = try? JSONEncoder().encode(phones) { defaults.set(data, forKey: "knownPhones") }
     }
-    @Published var latest = ""
-    @Published private(set) var latestDate: Date?
+    struct Dictation: Codable, Identifiable {
+        let id: String
+        let text: String
+        let date: Date
+        var inserted: Bool? = nil
+    }
+    @Published private(set) var dictations: [Dictation] = []
+    var latest: String { dictations.first?.text ?? "" }
+    var latestDate: Date? { dictations.first?.date }
+    func removeDictation(_ id: String) {
+        dictations.removeAll { $0.id == id }
+        persistDictations()
+    }
+    private func persistDictations() {
+        if let data = try? JSONEncoder().encode(dictations) {
+            defaults.set(data, forKey: "dictationHistory")
+            defaults.removeObject(forKey: "lastText")
+            defaults.removeObject(forKey: "lastDictationDate")
+        }
+    }
     @Published private(set) var capture: IndexCaptureActivity = .idle
+    @Published private var dictationTarget: DictationTarget?
+    var captureLabel: String { capture == .recording ? dictationTarget?.label ?? capture.label : capture.label }
     private var latestCaptureTime = -Double.infinity
     private var captureExpiry: DispatchWorkItem?
 
@@ -97,6 +125,7 @@ final class Inbox: ObservableObject {
         latestCaptureTime = update.sentAt
         captureExpiry?.cancel()
         captureExpiry = nil
+        dictationTarget = update.dictationTarget
         if capture != update.activity { capture = update.activity }
         guard capture != .idle else { return }
         let expiry = DispatchWorkItem { [weak self] in self?.capture = .idle }
@@ -152,8 +181,10 @@ final class Inbox: ObservableObject {
         closePairingCode()
         respond(PairResponse(claim: request.claim, credential: token), key: key, to: connection)
     }
+    let ringControls: RingControls
     private let defaults: UserDefaults
     init(defaults: UserDefaults = .standard, port: NWEndpoint.Port = 47391, notebookDirectory: URL? = nil) {
+        ringControls = RingControls(defaults: defaults)
         self.port = port
         self.notebookDirectory = notebookDirectory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Jotring/Notebooks")
         self.defaults = defaults
@@ -164,6 +195,7 @@ final class Inbox: ObservableObject {
         } else { token = Envelope.newKey() } // Isolated local test receiver
         guard !token.isEmpty else { return }
         if let data = defaults.data(forKey: "knownPhones"), let saved = try? JSONDecoder().decode([Contact].self, from: data) { phones = saved }
+        ringControls.hasRingPhone = phones.contains { $0.disconnectedAt == nil && $0.ringControlsEnabled == true }
         for contact in phones {
             if let data = try? Data(contentsOf: notebookFile(contact.id)),
                let entries = try? JSONDecoder().decode([Capture].self, from: data) {
@@ -171,11 +203,15 @@ final class Inbox: ObservableObject {
                 digests[contact.id] = NotebookChunk.digest(of: data)
             }
         }
-        latest = defaults.string(forKey: "lastText") ?? ""
-        latestDate = defaults.object(forKey: "lastDictationDate") as? Date
+        if let data = defaults.data(forKey: "dictationHistory") {
+            dictations = (try? JSONDecoder().decode([Dictation].self, from: data)) ?? []
+        } else if let text = defaults.string(forKey: "lastText"), !text.isEmpty {
+            dictations = [Dictation(id: "legacy", text: text, date: defaults.object(forKey: "lastDictationDate") as? Date ?? .distantPast)]
+            persistDictations()
+        }
         let center = NSWorkspace.shared.notificationCenter
         for (name, enabled) in [(NSWorkspace.screensDidSleepNotification, false), (NSWorkspace.sessionDidResignActiveNotification, false), (NSWorkspace.screensDidWakeNotification, true), (NSWorkspace.sessionDidBecomeActiveNotification, true)] {
-            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.awake = enabled; self?.sampleFocus(reset: true) })
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.awake = enabled; self?.ringControls.resetFocus(awake: enabled); self?.sampleFocus(reset: true) })
         }
         timer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in self?.sampleFocus() }
         if !phones.isEmpty || latestDate != nil || !latest.isEmpty || defaults.bool(forKey: "pairedReceiver") {
@@ -234,6 +270,9 @@ final class Inbox: ObservableObject {
         timer?.invalidate()
         observers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
     }
+    var sourceImage: (String) async throws -> Data = { _ in throw URLError(.fileDoesNotExist) }
+    var ownsCapture: (String, String) -> Bool = { _, _ in false }
+    var pageSource: (String) -> URL? = { _ in nil }
     private let recallPanel = DeskRecallPreview()
     private var previewReceipts: [String: Date] = [:]
 
@@ -241,7 +280,7 @@ final class Inbox: ObservableObject {
 
     @discardableResult
     func previewRecall(query: String, answer: String, sources: [RecallSource], field expected: UUID? = nil, canConfirm: Bool = false) -> UUID? {
-        recallPanel.show(query: query, answer: answer, sources: sources, pickField: expected == nil, canConfirm: canConfirm) { [weak self] in
+        recallPanel.show(query: query, answer: answer, sources: sources, sourceURL: pageSource, sourceImage: sourceImage, pickField: expected == nil, canConfirm: canConfirm) { [weak self] in
             guard let self else { return false }
             self.sampleFocus()
             guard let current = self.fieldToken, expected == nil || expected == current,
@@ -280,12 +319,39 @@ final class Inbox: ObservableObject {
                     self.respond(notice, key: key, to: conn)
                     return
                 }
+                if let activity = try? JSONDecoder().decode(RingActivityPreview.self, from: plain), ["ring.activity", "ring.contact", "ring.twoPresses", "ring.followUpAudio"].contains(activity.type) {
+                    let ready = self.phones.contains { $0.id == activity.phone.id && $0.disconnectedAt == nil && $0.ringControlsEnabled == true }
+                    let accepted = ready && self.awake && self.ringControls.previewClicks(activity)
+                    if activity.wantsPageReceipt == true && activity.type == "ring.twoPresses" {
+                        self.respond(PageGestureReply(accepted: accepted, savingPage: self.ringControls.isSaving(phone: activity.phone.id, gesture: activity.observed)), key: key, to: conn)
+                    } else { self.respond(accepted, key: key, to: conn) }
+                    return
+                }
+                if let clicks = try? JSONDecoder().decode(MacClicks.self, from: plain), clicks.type == "ring.clicks" {
+                    let paired = self.phones.contains { $0.id == clicks.phone.id && $0.disconnectedAt == nil }
+                    if !paired { self.ringControls.feedback = "Pair this phone with Jotring before using ring controls." }
+                    let handled = paired && self.awake && self.ringControls.accept(clicks)
+                    if clicks.wantsPageReceipt == true && clicks.count == 2 {
+                        self.respond(PageGestureReply(accepted: handled, savingPage: self.ringControls.isSaving(phone: clicks.phone.id, gesture: clicks.released)), key: key, to: conn)
+                    } else { self.respond(handled, key: key, to: conn) }
+                    return
+                }
                 let hello = try? JSONDecoder().decode(MacHello.self, from: plain)
                 struct Sender: Decodable { var phone: PhoneIdentity? }
-                if let sender = try? JSONDecoder().decode(Sender.self, from: plain), let phone = sender.phone { self.heard(phone, hello: hello) }
+                let sender = try? JSONDecoder().decode(Sender.self, from: plain)
+                if let packet = try? JSONDecoder().decode(PageCommentPacket.self, from: plain), packet.type == "page.comment" {
+                    guard let phone = sender?.phone, self.phones.contains(where: { $0.id == phone.id && $0.disconnectedAt == nil }),
+                          !packet.recordingID.isEmpty, packet.recordingID.count <= 512, !packet.words.isEmpty else { conn.cancel(); return }
+                    let result = self.ringControls.attach(packet, from: phone.id)
+                    let prefix = result == .added ? "annotated:" : result == .unavailable ? "unavailable:" : "retry:"
+                    guard let data = try? Envelope.seal(Data((prefix + packet.recordingID).utf8), key: key) else { conn.cancel(); return }
+                    conn.send(content: data, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in })
+                    return
+                }
+                if let phone = sender?.phone { self.heard(phone, hello: hello) }
                 if let hello {
                     self.respond(MacHelloReply(challenge: hello.challenge, computerName: Host.current().localizedName ?? "Mac",
-                                               notebookVersion: 1, notebookDigest: hello.phone.flatMap { self.digests[$0.id] }),
+                                               savedPageRecovery: true, notebookVersion: 1, notebookDigest: hello.phone.flatMap { self.digests[$0.id] }),
                                  key: key, to: conn)
                     return
                 }
@@ -295,13 +361,22 @@ final class Inbox: ObservableObject {
                     return
                 }
                 if let update = try? JSONDecoder().decode(CaptureUpdate.self, from: plain) {
+                    if let phone = sender?.phone { self.ringControls.annotationActivity(update, from: phone.id) }
                     self.applyCapture(update)
                     self.respond(update, key: key, to: conn)
                     return
                 }
                 self.sampleFocus()
                 if let probe = try? JSONDecoder().decode(FocusProbe.self, from: plain) {
-                    let reply = FocusReply(nonce: probe.nonce, focus: self.history.atPress(probe.pressedAt, now: Date().timeIntervalSince1970))
+                    let annotation = sender?.phone.flatMap { phone in
+                        probe.annotationIntent.flatMap { self.ringControls.annotationFocus(phone: phone.id, press: probe.pressedAt, intent: $0) }
+                    }
+                    var captureID: String?
+                    if let phone = sender?.phone, let gesture = probe.savedGesture, let scope = probe.notebookScope,
+                       let id = self.ringControls.savedCaptureID(phone: phone.id, gesture: gesture), self.ownsCapture(id, scope) {
+                        captureID = id
+                    }
+                    let reply = FocusReply(savedCaptureID: captureID, pageAnnotation: annotation == nil ? nil : true, durableAnnotation: annotation == nil ? nil : true, nonce: probe.nonce, focus: annotation ?? self.history.atPress(probe.pressedAt, now: Date().timeIntervalSince1970))
                     guard let payload = try? JSONEncoder().encode(reply), let data = try? Envelope.seal(payload, key: key) else {conn.cancel(); return}
                     conn.send(content: data, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in })
                     return
@@ -322,30 +397,60 @@ final class Inbox: ObservableObject {
                       !note.text.isEmpty, abs(Date().timeIntervalSince1970 - note.time) < 86400 else { conn.cancel(); return }
                 var seen = self.defaults.dictionary(forKey: "receipts") as? [String: Double] ?? [:]
                 seen = seen.filter { Date().timeIntervalSince1970 - $0.value < 172800 }
-                var receipt = "received:"
-                if seen[note.id] == nil, let field = note.field,
-                   field != self.fieldToken || self.history.atPress(note.time, now: Date().timeIntervalSince1970)?.token != field {
-                    receipt = "deferred:"
-                } else if seen[note.id] == nil {
-                    self.latest = note.text
-                    self.defaults.set(note.text, forKey: "lastText")
-                    self.latestDate = Date(timeIntervalSince1970: note.time)
-                    self.defaults.set(self.latestDate, forKey: "lastDictationDate")
-                    seen[note.id] = Date().timeIntervalSince1970
-                    self.defaults.set(seen, forKey: "receipts")
-                    self.status = "Received"
-                    if self.automatic, let wanted = note.field, wanted == self.fieldToken, let field = self.field,
-                       self.history.atPress(note.time, now: Date().timeIntervalSince1970)?.token == wanted {
-                        self.insert(note.text, into: field)
-                    } else { self.status = "Dictation saved. Copy when ready." }
-                }
-                if let ack = try? Envelope.seal(Data((receipt + note.id).utf8), key: key) {
+                var deferred = self.defaults.dictionary(forKey: "deferredDictations") as? [String: Double] ?? [:]
+                deferred = deferred.filter { Date().timeIntervalSince1970 - $0.value < 172800 }
+                func acknowledge(_ result: String) {
+                    guard let ack = try? Envelope.seal(Data((result + note.id).utf8), key: key) else { conn.cancel(); return }
                     conn.send(content: ack, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in })
                 }
+                var annotations = self.defaults.dictionary(forKey: "pageAnnotationReceipts") as? [String: Double] ?? [:]
+                annotations = annotations.filter { Date().timeIntervalSince1970 - $0.value < 172800 }
+                if let phone = sender?.phone {
+                    let receiptKey = phone.id.uuidString + ":" + note.id
+                    if annotations[receiptKey] != nil { acknowledge("annotated:"); return }
+                    if self.ringControls.attach(note, from: phone.id) {
+                        annotations[receiptKey] = Date().timeIntervalSince1970
+                        self.defaults.set(annotations, forKey: "pageAnnotationReceipts")
+                        acknowledge("annotated:")
+                        return
+                    }
+                }
+                var awaitingInsertion = false
+                if seen[note.id] == nil && deferred[note.id] == nil {
+                    let now = Date().timeIntervalSince1970
+                    self.dictations.removeAll { $0.id == note.id }
+                    self.dictations.insert(Dictation(id: note.id, text: note.text, date: Date(timeIntervalSince1970: note.time)), at: 0)
+                    self.dictations = Array(self.dictations.prefix(50))
+                    self.persistDictations()
+                    if let field = note.field, field != self.fieldToken || self.history.atPress(note.time, now: now)?.token != field {
+                        deferred[note.id] = now
+                        self.status = "Focus changed. Open Recent dictations in the menu bar to copy your words."
+                    } else {
+                        seen[note.id] = now
+                        if self.automatic, note.field != nil, let field = self.field {
+                            awaitingInsertion = self.insert(note.text, into: field) { verified in
+                                if verified, let index = self.dictations.firstIndex(where: { $0.id == note.id }) {
+                                    self.dictations[index].inserted = true
+                                    self.persistDictations()
+                                }
+                                if note.requestInsertionReceipt == true { acknowledge(verified ? "inserted:" : "saved:") }
+                            }
+                        } else { self.status = "Saved in Recent dictations" }
+                    }
+                    self.defaults.set(seen, forKey: "receipts")
+                    self.defaults.set(deferred, forKey: "deferredDictations")
+                }
+                if note.requestInsertionReceipt == true {
+                    if !awaitingInsertion {
+                        if let entry = self.dictations.first(where: { $0.id == note.id }) {
+                            acknowledge(entry.inserted == true ? "inserted:" : "saved:")
+                        } else { acknowledge("received:") }
+                    }
+                } else { acknowledge(deferred[note.id] == nil ? "received:" : "deferred:") }
             }
         }
     }
-    @discardableResult private func insert(_ text: String, into field: AXUIElement) -> Bool {
+    @discardableResult private func insert(_ text: String, into field: AXUIElement, completion: ((Bool) -> Void)? = nil) -> Bool {
         guard let pid = targetPID,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
               let token = fieldToken,
@@ -354,6 +459,7 @@ final class Inbox: ObservableObject {
             return false
         }
         let before = selected as! AXValue
+        let previousText = attribute(field, kAXValueAttribute as CFString) as? String
         let app = AXUIElementCreateApplication(pid)
         // Invoke the editor's ordinary Paste action so web composers receive a paste/input event.
         // Some Electron editors report success for an AXSelectedText write but ignore the edit.
@@ -368,7 +474,8 @@ final class Inbox: ObservableObject {
             }
             status = "Text edit requested"
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-                self?.verifyInsertion(text, field: field, pid: pid, before: before)
+                let verified = self?.verifyInsertion(text, field: field, pid: pid, before: before, previousText: previousText) == true
+                completion?(verified)
             }
             return true
         }
@@ -404,19 +511,25 @@ final class Inbox: ObservableObject {
                 if !oldItems.isEmpty { board.writeObjects(oldItems) }
             }
             self?.pastePending = false
-            if pasted { self?.verifyInsertion(text, field: field, pid: pid, before: before) }
+            if pasted {
+                let verified = self?.verifyInsertion(text, field: field, pid: pid, before: before, previousText: previousText) == true
+                completion?(verified)
+            }
         }
         return pasted
     }
 
-    private func verifyInsertion(_ text: String, field: AXUIElement, pid: pid_t, before: AXValue) {
+    private func verifyInsertion(_ text: String, field: AXUIElement, pid: pid_t, before: AXValue, previousText: String?) -> Bool {
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-              let value = attribute(field, kAXValueAttribute as CFString) as? NSString else { return }
+              let previousText, let value = attribute(field, kAXValueAttribute as CFString) as? NSString,
+              value as String != previousText else { return false }
         var range = CFRange()
         let length = (text as NSString).length
         guard AXValueGetValue(before, .cfRange, &range), range.location >= 0,
-              range.location <= value.length, length <= value.length - range.location else { return }
-        if value.substring(with: NSRange(location: range.location, length: length)) == text { status = "Inserted" }
+              range.location <= value.length, length <= value.length - range.location,
+              value.substring(with: NSRange(location: range.location, length: length)) == text else { return false }
+        status = "Inserted"
+        return true
     }
 
     private func pasteItem(in app: AXUIElement) -> AXUIElement? {

@@ -43,6 +43,41 @@ internal object CloudApi {
         return URI(u.scheme.lowercase(), null, host, normalizedPort, null, null, null).toASCIIString()
     }
 
+    fun windowImage(account: CloudAccount, id: String, thumbnail: Boolean = false): android.graphics.Bitmap {
+        val conn = URL(account.server + "/v1/screenshot?id=" + android.net.Uri.encode(id)).openConnection() as HttpURLConnection
+        try {
+            conn.instanceFollowRedirects = false
+            conn.useCaches = false
+            conn.connectTimeout = 10000
+            conn.readTimeout = 20000
+            conn.setRequestProperty("Authorization", "Bearer " + account.token)
+            val limit = 3 * 1024 * 1024
+            if (conn.responseCode != 200 || conn.contentType != "image/jpeg" || conn.contentLength > limit)
+                throw IOException("Screenshot unavailable")
+            val bytes = java.io.ByteArrayOutputStream()
+            conn.inputStream.use { input ->
+                val buffer = ByteArray(16384)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    if (bytes.size() + count > limit) throw IOException("Screenshot too large")
+                    bytes.write(buffer, 0, count)
+                }
+            }
+            val data = bytes.toByteArray()
+            val options = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeByteArray(data, 0, data.size, options)
+            if (options.outWidth !in 1..4096 || options.outHeight !in 1..4096) throw IOException("Invalid screenshot")
+            options.inJustDecodeBounds = false
+            if (thumbnail) {
+                var sample = 1
+                while (maxOf(options.outWidth, options.outHeight) / sample > 256) sample *= 2
+                options.inSampleSize = sample
+            }
+            return android.graphics.BitmapFactory.decodeByteArray(data, 0, data.size, options) ?: throw IOException("Unreadable screenshot")
+        } finally { conn.disconnect() }
+    }
+
     private data class Response(val json: JSONObject, val token: String?)
     private fun post(server: String, path: String, body: JSONObject, token: String?): Response {
         val conn = URL(server + path).openConnection() as HttpURLConnection
@@ -50,7 +85,7 @@ internal object CloudApi {
             conn.requestMethod = "POST"
             conn.instanceFollowRedirects = false
             conn.connectTimeout = 10_000
-            conn.readTimeout = 60_000
+            conn.readTimeout = if (path == "/v1/chat" || path == "/v1/recall") 90_000 else 60_000
             conn.setRequestProperty("Content-Type", "application/json")
             conn.setRequestProperty("Accept", "application/json")
             if (path.startsWith("/api/auth/")) conn.setRequestProperty("Origin", server)

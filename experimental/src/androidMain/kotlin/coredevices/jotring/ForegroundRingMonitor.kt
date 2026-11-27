@@ -33,6 +33,10 @@ internal object ForegroundRingSync {
         val original = environment.permissionsDelegate
         environment.permissionsDelegate = object : HaversinePermissionsDelegate by original {
             override fun shouldHandleAdvertisement(advertisement: HaversineAdvertisement?): Boolean {
+                advertisement?.data?.let { data ->
+                    CaptureState.packet(advertisement.id.rawValue, data.inCollectionState,
+                        data.collectionCount and 255, advertisement.date.time, direct = false)
+                }
                 if (!original.shouldHandleAdvertisement(advertisement)) return false
                 val observed = address ?: return true
                 if (advertisement?.data?.inCollectionState != true) return true
@@ -65,7 +69,8 @@ internal object ForegroundRingSync {
                 if (data.size < 6) return
                 val age = (SystemClock.elapsedRealtimeNanos() - result.timestampNanos) / 1_000_000
                 if (age !in 0L..1500L) return
-                CaptureState.foregroundPacket(address, (data[5].toInt() and 0x20) != 0, System.currentTimeMillis() - age)
+                CaptureState.packet(address, (data[5].toInt() and 0x20) != 0,
+                    data[4].toInt() and 255, System.currentTimeMillis() - age, direct = true)
             }
         }
         fun start() {

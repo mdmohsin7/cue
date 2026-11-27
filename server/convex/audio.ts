@@ -13,6 +13,7 @@ export const ingest = httpAction(async (ctx, req) => {
   const session = await createAuth(ctx).api.getSession({ headers: new Headers({ Authorization: bearer }) });
   if (!session) return json({ error: "Session expired" }, 401);
   const owner = session.user.id;
+  const background = req.headers.get("Prefer") === "respond-async";
   const mode = req.headers.get("X-Jotring-Destination");
   const id = req.headers.get("X-Jotring-Recording") ?? "";
   const zone = req.headers.get("X-Jotring-Timezone") ?? "";
@@ -25,6 +26,7 @@ export const ingest = httpAction(async (ctx, req) => {
     const saved = await ctx.runQuery(internal.notes.recording, { owner, id });
     if (saved && (saved.deleted || saved.created_at !== at)) return json({ error: "Recording changed" }, 409);
     if (saved?.captureState && saved.text) {
+      if (background) return json({ text: saved.text, analysis_queued: true });
       const receipt = await ctx.runAction(internal.chat.processCapture, { id: saved._id, attempt: 0 });
       return json({ text: saved.text, receipt });
     }
@@ -37,12 +39,13 @@ export const ingest = httpAction(async (ctx, req) => {
   if (audio.size > limit) return json({ error: "Recording exceeds 16 MiB" }, 413);
   const header = await audio.slice(0, 12).text();
   if (audio.size <= 44 || !header.startsWith("RIFF") || header.slice(8) !== "WAVE") return json({ error: "Unreadable WAV recording" }, 422);
-  const speech = await transcribeRecording(audio, process.env);
+  const rules = await ctx.runMutation(internal.notes.vocabulary, { owner, rules: [] });
+  const hints = (rules ?? []).filter(r => r.spelling).sort((a, b) => b.updated - a.updated).map(r => r.spelling);
+  const speech = await transcribeRecording(audio, process.env, fetch, hints);
   if ("error" in speech) return json({ error: speech.error }, speech.status);
   let { text } = speech;
   if (text.length > 32768) return json({ error: "Transcript exceeds the notebook limit" }, 422);
   if (text) {
-    const rules = await ctx.runMutation(internal.notes.vocabulary, { owner, rules: [] });
     const spellings = new Map(rules?.filter(r => r.spelling).map(r => [r.heard.toLowerCase(), r.spelling]));
     if (spellings.size) {
       const phrases = [...spellings.keys()].sort((a, b) => b.length - a.length)
@@ -54,8 +57,9 @@ export const ingest = httpAction(async (ctx, req) => {
   }
   if (!text || mode === "text") return json({ text });
   const stored = await ctx.runMutation(internal.notes.sync, { owner, cursor: 0,
-    changes: [{ id, text, created_at: at, updated_at: at, deleted: false }], captures: [{ id, zone }] });
+    background, changes: [{ id, text, created_at: at, updated_at: at, deleted: false }], captures: [{ id, zone }] });
   if (!("captureIds" in stored) || !stored.captureIds?.length) return json({ error: "Recording changed" }, 409);
+  if (background) return json({ text, analysis_queued: true });
   const receipt = await ctx.runAction(internal.chat.processCapture, { id: stored.captureIds[0], attempt: 0 });
   return json({ text, receipt });
 });

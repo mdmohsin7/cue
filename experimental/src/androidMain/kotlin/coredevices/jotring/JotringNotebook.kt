@@ -14,6 +14,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.navigation.compose.*
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -68,15 +72,50 @@ internal fun day(time: Long): String {
 }
 private enum class Screen(val title: String) {
     Welcome("Welcome"), Account("Account"), Recall("Chat"), Notebook("Jotring"), ListDetail("List"), Settings("Settings"), Agent("Webhook"), GestureAgent("Click, then hold"), Transcription("Transcription"), Keyboard("Keyboard"),
-    Mac("Mac connection"), Ring("Your ring"), Setup("Getting started"), Dictation("Universal dictation"), PhonePractice("On this phone"), MacPractice("On my Mac")
+    Mac("Mac connection"), Ring("Your ring"), Setup("Getting started"), Dictation("Universal dictation"), History("Recent dictations"), PhonePractice("On this phone"), MacPractice("On my Mac")
+}
+
+@Composable private fun SettingsStack(
+    index: @Composable ((Screen) -> Unit) -> Unit,
+    page: @Composable (Screen, () -> Unit) -> Unit
+) {
+    var detail by rememberSaveable { mutableStateOf<Screen?>(null) }
+    val focus = LocalFocusManager.current
+    fun closeDetail() { focus.clearFocus(); detail = null }
+    BackHandler(detail != null) { closeDetail() }
+
+    Box(Modifier.fillMaxSize()) {
+        // Keep the measured list and its scroll position available for the first frame of Back.
+        Box(Modifier.fillMaxSize().graphicsLayer().then(if (detail == null) Modifier else Modifier.clearAndSetSemantics {})) {
+            index { focus.clearFocus(); detail = it }
+        }
+        AnimatedContent(detail, modifier = Modifier.fillMaxSize(), transitionSpec = {
+            if (targetState == null) {
+                EnterTransition.None togetherWith slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.End, tween(175))
+            } else {
+                slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Start, tween(200)) togetherWith ExitTransition.None
+            }
+        }, label = "Settings detail") { screen ->
+            if (screen != null) {
+                // The full-size detail also owns hits in the empty space between its controls.
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).pointerInput(Unit) {}) {
+                    page(screen, ::closeDetail)
+                }
+            } else Spacer(Modifier.fillMaxSize())
+        }
+    }
 }
 
 @Composable fun JotringNotebook(reminderEntry: String?, opened: () -> Unit) {
     val ctx = LocalContext.current
     val prefs = remember { ctx.book() }
     var revision by remember { mutableIntStateOf(0) }
+    var notesRevision by remember { mutableIntStateOf(0) }
     DisposableEffect(prefs) {
-        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> revision++ }
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, name ->
+            revision++
+            if (name == null || name == "cloud.active" || name.startsWith("note.") || name.startsWith("cloud.owner.")) notesRevision++
+        }
         prefs.registerOnSharedPreferenceChangeListener(listener)
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
@@ -118,10 +157,14 @@ private enum class Screen(val title: String) {
             prefs.edit().remove("cloud.result").apply()
         }
     }
-    val allEntries = remember(revision) { Entry.all(ctx) }
+    val allEntries = remember(notesRevision) { Entry.all(ctx) }
+    val notes = remember(allEntries) { allEntries.filter { it.dictationTarget == null } }
     val query = search.trim()
-    val entries = remember(allEntries, query) {
-        if (query.isEmpty()) allEntries else allEntries.filter { it.text.ifBlank { "Voice note" }.contains(query, ignoreCase = true) }
+    val searchAccount = remember(query.isNotEmpty(), CloudNotebook.active(ctx)) {
+        if (query.isEmpty()) null else CloudAccount.read(ctx)
+    }
+    val entries = remember(notes, query) {
+        if (query.isEmpty()) notes else notes.filter { it.text.ifBlank { "Voice note" }.contains(query, ignoreCase = true) || it.imageDescription?.contains(query, ignoreCase = true) == true }
     }
     val index = remember { GlobalContext.get().get<LibIndex>() }
     val rings by index.rings.collectAsState()
@@ -174,12 +217,12 @@ private enum class Screen(val title: String) {
     }
     MaterialTheme(colorScheme = colors) {
         Surface(Modifier.fillMaxSize(), color = colors.surface) {
-            val body: @Composable (Screen) -> Unit = { screen ->
+            val body: @Composable (Screen, () -> Unit, (Screen) -> Unit) -> Unit = { screen, navigateBack, openSetting ->
                 var setupStep by rememberSaveable { mutableIntStateOf(0) }
                 val guideBack: () -> Unit = { if (setupStep > 0) setupStep-- else finishSetup() }
                 val chat = screen == Screen.Recall
                 NotebookScreen(if (screen == Screen.ListDetail) targetList ?: "List" else if (chat || screen == Screen.Notebook || screen == Screen.Welcome) null else screen.title,
-                    if (screen == Screen.Notebook || screen == Screen.Welcome) null else if (screen == Screen.Setup) guideBack else ::back) {
+                    if (screen == Screen.Notebook || screen == Screen.Welcome) null else if (screen == Screen.Setup) guideBack else navigateBack) {
                     if (!chat && screen != Screen.Notebook && screen != Screen.Setup && activity != "idle") LiveLabel(activity)
                     when (screen) {
                         Screen.Welcome -> AccountScreen(revision, continueSetup = {
@@ -188,20 +231,35 @@ private enum class Screen(val title: String) {
                         })
                         Screen.Account -> AccountScreen(revision)
                         Screen.Recall -> ChatScreen(revision, ::openCollection, ::back,
-                            { open(Screen.Account) }, { editId = it }) { if (activity != "idle") LiveLabel(activity) }
-                        Screen.Notebook -> JournalHome(entries, search, { search = it }, pairedID != null, activity,
+                            { editId = it }) { if (activity != "idle") LiveLabel(activity) }
+                        Screen.Notebook -> JournalHome(entries, search, { search = it }, searchAccount, pairedID != null, activity,
                             !SpeechProvider.selected(ctx).configured(ctx), { open(Screen.Transcription) },
                             { open(Screen.Ring) }, { open(Screen.Settings) }, { editId = it },
                             { open(Screen.Recall) }, homeTab, { homeTab = it; targetItem = null; targetList = null }) {
-                            CollectionHome(homeTab, revision, targetItem.takeIf { homeTab == HomeTab.Reminders || targetList == null }, null, { targetItem = null }, { open(Screen.Account) }) { name ->
+                            CollectionHome(homeTab, revision, targetItem.takeIf { homeTab == HomeTab.Reminders || targetList == null }, null, { targetItem = null }) { name ->
                                 targetList = name
                                 targetItem = null
                                 open(Screen.ListDetail)
                             }
                         }
+                        Screen.History -> androidx.compose.foundation.lazy.LazyColumn {
+                            val history = allEntries.filter { it.dictationTarget != null }
+                            if (history.isEmpty()) item {
+                                Text("Words you dictate into a phone or Mac text field appear here.", Modifier.padding(20.dp),
+                                    color = colors.onSurfaceVariant)
+                            }
+                            items(history.size, key = { history[it].id }) { index ->
+                                val entry = history[index]
+                                ListItem(headlineContent = { Text(entry.text.ifBlank { "Audio recording" }, maxLines = 3,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+                                    supportingContent = { Text((if (entry.dictationTarget == "mac") "Mac" else "Android") +
+                                        " · " + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(entry.time))) },
+                                    modifier = Modifier.clickable { editId = entry.id })
+                            }
+                        }
                         Screen.ListDetail -> CollectionHome(HomeTab.Lists, revision, targetItem, targetList, { targetItem = null },
-                            { open(Screen.Account) }, { })
-                        Screen.Setup -> RingGuide(setupStep, { setupStep = it }, pairedID != null, allEntries, activity, { open(Screen.Ring) },
+                            { })
+                        Screen.Setup -> RingGuide(setupStep, { setupStep = it }, pairedID != null, notes, activity, { open(Screen.Ring) },
                             { open(Screen.Transcription) }, { open(Screen.Dictation) }, ::finishSetup)
                         Screen.Dictation -> DictationDestinations({ open(Screen.PhonePractice) }, { open(Screen.MacPractice) })
                         Screen.PhonePractice -> PhonePractice(allEntries, { open(Screen.Keyboard) }, ::finishSetup)
@@ -209,24 +267,21 @@ private enum class Screen(val title: String) {
                         Screen.Ring -> RingPage(ctx, index, paired, rings) { open(Screen.GestureAgent) }
                         Screen.GestureAgent -> RingAgentPicker({ open(Screen.Agent) }, { open(Screen.Account) })
                         Screen.Settings -> Column(Modifier.verticalScroll(rememberScrollState()).padding(top = 10.dp)) {
-                            SectionTitle("Account")
                             Panel {
-                                ControlRow("Account", Icons.Outlined.AccountCircle, opensScreen = true) { open(Screen.Account) }
-                            }
-                            Spacer(Modifier.height(24.dp))
-                            SectionTitle("Setup")
-                            Panel {
-                                ControlRow("Ring setup", Icons.Outlined.Bluetooth, opensScreen = true) { open(if (CloudAccount.read(ctx) == null) Screen.Welcome else Screen.Setup) }
-                                ControlRow("Universal dictation", Icons.Outlined.Mic, opensScreen = true) { open(Screen.Dictation) }
+                                ControlRow("Account", Icons.Outlined.AccountCircle, opensScreen = true) { openSetting(Screen.Account) }
                             }
                             Spacer(Modifier.height(24.dp))
                             SectionTitle("Dictation")
                             Panel {
-                                ControlRow("Transcription", Icons.Outlined.GraphicEq, SpeechProvider.selected(ctx).let { "${it.label} · ${it.model}" }, opensScreen = true) { open(Screen.Transcription) }
+                                ControlRow("Universal dictation", Icons.Outlined.Mic, opensScreen = true) { openSetting(Screen.Dictation) }
                                 HorizontalDivider(color = colors.outlineVariant)
-                                ControlRow("Webhook", Icons.Outlined.Send, "Send transcripts to your endpoint", opensScreen = true) { open(Screen.Agent) }
+                                ControlRow("Recent dictations", Icons.Outlined.History, opensScreen = true) { openSetting(Screen.History) }
+                                HorizontalDivider(color = colors.outlineVariant)
+                                ControlRow("Transcription", Icons.Outlined.GraphicEq, SpeechProvider.selected(ctx).let { "${it.label} · ${it.model}" }, opensScreen = true) { openSetting(Screen.Transcription) }
+                                HorizontalDivider(color = colors.outlineVariant)
+                                ControlRow("Webhook", Icons.Outlined.Send, "Send transcripts to your endpoint", opensScreen = true) { openSetting(Screen.Agent) }
                                 HorizontalDivider()
-                                ControlRow("Keyboard", Icons.Outlined.Keyboard, opensScreen = true) { open(Screen.Keyboard) }
+                                ControlRow("Keyboard", Icons.Outlined.Keyboard, opensScreen = true) { openSetting(Screen.Keyboard) }
                             }
                             Spacer(Modifier.height(26.dp))
                             SectionTitle("Chat")
@@ -234,9 +289,10 @@ private enum class Screen(val title: String) {
                             Spacer(Modifier.height(24.dp))
                             SectionTitle("Devices")
                             Panel {
-                                ControlRow("Your ring", Icons.Outlined.Bluetooth, if (pairedID != null) "Index 01 · Paired" else "Pair an Index 01", opensScreen = true) { open(Screen.Ring) }
+                                ControlRow(if (pairedID != null) "Your ring" else "Pair an Index 01", Icons.Outlined.Bluetooth,
+                                    if (pairedID != null) "Index 01 · Paired" else null, opensScreen = true) { openSetting(Screen.Ring) }
                                 HorizontalDivider(color = colors.outlineVariant)
-                                ControlRow("Mac connection", Icons.Outlined.LaptopMac, mac.label, opensScreen = true) { open(Screen.Mac) }
+                                ControlRow("Mac connection", Icons.Outlined.LaptopMac, mac.label, opensScreen = true) { openSetting(Screen.Mac) }
                             }
                         }
                         Screen.Agent -> WebhookSettings()
@@ -249,7 +305,7 @@ private enum class Screen(val title: String) {
                                 ControlRow("Choose keyboard", Icons.Outlined.SwapHoriz, "Select Jotring for typing and dictation") { ctx.getSystemService(InputMethodManager::class.java).showInputMethodPicker() }
                             }
                         }
-                        Screen.Mac -> MacSettings(ctx)
+                        Screen.Mac -> MacSettings(ctx, remember(revision) { prefs.all.keys.any { it.startsWith("speech.waitingPage.") } })
                     }
                 }
             }
@@ -259,7 +315,14 @@ private enum class Screen(val title: String) {
                 exitTransition = { fadeOut(tween(110)) },
                 popEnterTransition = { slideInHorizontally(tween(190)) { -it / 5 } + fadeIn(tween(150)) },
                 popExitTransition = { slideOutHorizontally(tween(180)) { it / 4 } + fadeOut(tween(120)) }) {
-                Screen.entries.forEach { screen -> composable(screen.name) { currentBody(screen) } }
+                Screen.entries.forEach { screen ->
+                    composable(screen.name) {
+                        if (screen == Screen.Settings) SettingsStack(
+                            index = { openDetail -> currentBody(Screen.Settings, ::back, openDetail) },
+                            page = { detail, close -> currentBody(detail, close, ::open) }
+                        ) else currentBody(screen, ::back, ::open)
+                    }
+                }
             }
             editId?.let { id ->
                 val entry = if (id.isEmpty()) rememberSaveableNewEntry() else allEntries.firstOrNull { it.id == id }
@@ -275,7 +338,14 @@ private enum class Screen(val title: String) {
 }
 
 @Composable internal fun LiveLabel(activity: String) {
-    Text(if (activity == "recording") "●  Recording on ring" else "Transcribing…", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+    val target by CaptureState.recordingLabel.collectAsState()
+    val label = when (activity) {
+        "recording" -> "●  $target"
+        "receiving" -> "Receiving recording…"
+        "transcribing" -> "Transcribing…"
+        else -> return
+    }
+    Text(label, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
 }
 
 @Composable private fun RingPage(ctx: Context, index: LibIndex, paired: KnownIndexDevice?, rings: List<IndexDevice>, chooseAgent: () -> Unit) {
@@ -353,6 +423,21 @@ private enum class Screen(val title: String) {
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 ControlRow("Click, then hold", Icons.Outlined.Send, gestureTitle, opensScreen = true, click = chooseAgent)
+                if (Secrets.read(ctx, "mac") != null) {
+                    var enabled by remember { mutableStateOf(ctx.book().getBoolean("mac.ringControls", false)) }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Mac ring controls", fontWeight = FontWeight.Medium)
+                            Text("Send double and triple clicks to your paired Mac",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = enabled, onCheckedChange = {
+                            enabled = it
+                            ctx.book().edit().putBoolean("mac.ringControls", it).apply()
+                        })
+                    }
+                }
             }
         }
         if (paired != null) {
@@ -559,7 +644,7 @@ private enum class Screen(val title: String) {
         })
 }
 
-@Composable private fun MacSettings(ctx: Context) {
+@Composable private fun MacSettings(ctx: Context, waitingForPage: Boolean) {
     val scope = rememberCoroutineScope()
     var message by remember { mutableStateOf("") }
     val file = remember { File(File(ctx.cacheDir, "jotring-pair").apply { mkdirs() }, "code.jpg") }
@@ -621,6 +706,7 @@ private enum class Screen(val title: String) {
                         message = if (result.label == "Connected") "Connected to ${result.name}." else "Mac unavailable. Open Jotring on your Mac and check that both devices are on the same Wi-Fi."
                     }
                 }
+                if (waitingForPage) Text("Saved page comment · Waiting for Mac", modifier = Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
                 ControlRow("Forget Mac", Icons.Outlined.LinkOff, destructive = true, enabled = !forgetting) { forget = true }
             }
         }

@@ -12,7 +12,7 @@ import androidx.compose.ui.semantics.*
 import kotlinx.coroutines.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.*
@@ -25,27 +25,42 @@ import java.io.File
 internal class RecordingPlayback {
     var selected by mutableStateOf<String?>(null)
         private set
+    var playing by mutableStateOf(false)
+        private set
     private var player: MediaPlayer? = null
     fun position(): Int = runCatching { player?.currentPosition ?: 0 }.getOrDefault(0)
 
+    private var prepared = false
+    fun seek(position: Int) {
+        if (prepared) player?.seekTo(position)
+    }
     fun stop() {
+        prepared = false
         val old = player
         player = null
+        playing = false
         selected = null
         old?.release()
     }
 
-    fun toggle(id: String, file: File, failed: () -> Unit) {
-        val wasSelected = selected == id
+    fun toggle(id: String, file: File, startAt: Int, failed: () -> Unit) {
+        if (selected == id) {
+            val current = player ?: return
+            if (playing) { current.pause(); playing = false }
+            else if (prepared) { current.seekTo(startAt); current.start(); playing = true }
+            return
+        }
         stop()
-        if (wasSelected) return
+        prepared = false
         val next = MediaPlayer()
         player = next
         selected = id
         try {
             next.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-            next.setOnPreparedListener { if (player === it) it.start() }
+            next.setOnPreparedListener {
+                if (player === it) { prepared = true; it.seekTo(startAt); it.start(); playing = true }
+            }
             next.setOnCompletionListener { if (player === it) stop() }
             next.setOnErrorListener { source, _, _ ->
                 if (player === source) { stop(); failed() }
@@ -70,13 +85,17 @@ internal class RecordingPlayback {
 
 @Composable internal fun PlayRecording(id: String, playback: RecordingPlayback) {
     val ctx = LocalContext.current
-    val playing = playback.selected == id
+    val playing = playback.selected == id && playback.playing
     var file by remember(id) { mutableStateOf<File?>(null) }
     var unavailable by remember(id) { mutableStateOf(false) }
     var duration by remember(id) { mutableIntStateOf(0) }
-    var elapsed by remember(id, playing) { mutableIntStateOf(0) }
-    LaunchedEffect(playing) {
-        if (playing) while (isActive) { elapsed = playback.position(); delay(250) }
+    var elapsed by remember(id) { mutableIntStateOf(0) }
+    var dragging by remember(id) { mutableStateOf(false) }
+    LaunchedEffect(playback.selected) {
+        if (playback.selected == null) elapsed = 0
+    }
+    LaunchedEffect(playing, dragging) {
+        if (playing && !dragging) while (isActive) { elapsed = playback.position(); delay(200) }
     }
     LaunchedEffect(id) {
         try {
@@ -92,23 +111,23 @@ internal class RecordingPlayback {
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { unavailable = file == null }
     }
-    val label = if (playing) "Stop playback" else "Play recording"
-    Surface(onClick = {
-        file?.let { audio -> playback.toggle(id, audio) {
-            Toast.makeText(ctx, "Couldn’t play this recording.", Toast.LENGTH_SHORT).show()
-        } }
-    }, enabled = file != null, color = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer, shape = MaterialTheme.shapes.large,
-        modifier = Modifier.fillMaxWidth().semantics { contentDescription = if (unavailable) "Audio unavailable" else label }) {
-        Row(Modifier.heightIn(min = 56.dp).padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            Icon(if (playing) Icons.Filled.Stop else Icons.Filled.PlayArrow, null)
-            if (unavailable) Text("Audio unavailable", style = MaterialTheme.typography.bodySmall)
-            else {
-                LinearProgressIndicator(progress = { (elapsed.toFloat() / duration.coerceAtLeast(1)).coerceIn(0f, 1f) },
-                    modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.primary, trackColor = MaterialTheme.colorScheme.outlineVariant)
-                val seconds = (if (playing) elapsed else duration) / 1000
-                Text(if (duration > 0) "%d:%02d".format(seconds / 60, seconds % 60) else "—",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.large) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(end = 16.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            IconButton(enabled = file != null, onClick = {
+                file?.let { audio -> playback.toggle(id, audio, elapsed) {
+                    Toast.makeText(ctx, "Couldn’t play this recording.", Toast.LENGTH_SHORT).show()
+                } }
+            }) { Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                if (playing) "Pause recording" else "Play recording") }
+            if (unavailable) Text("Audio unavailable") else {
+                Slider(value = elapsed.coerceIn(0, duration).toFloat(), enabled = duration > 0,
+                    onValueChange = { dragging = true; elapsed = it.toInt() },
+                    onValueChangeFinished = { if (playback.selected == id) playback.seek(elapsed); dragging = false },
+                    valueRange = 0f..duration.coerceAtLeast(1).toFloat(),
+                    modifier = Modifier.weight(1f).semantics { contentDescription = "Recording position" })
+                val seconds = (if (playing || elapsed > 0) elapsed else duration) / 1000
+                Text("%d:%02d".format(seconds / 60, seconds % 60), style = MaterialTheme.typography.bodySmall)
             }
         }
     }

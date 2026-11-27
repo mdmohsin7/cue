@@ -62,6 +62,10 @@ class GestureRoutingTest {
         val long = ButtonPress.Long
         assertEquals(RingGesture.Hold, RingGesture.forRecordingSequence(listOf(long)))
         assertEquals(RingGesture.Hold, RingGesture.forRecordingSequence(listOf(long, long)))
+        // The XR reported both the completed save and its follow-up recording in one sequence.
+        assertEquals(RingGesture.Hold, RingGesture.forRecordingSequence(listOf(short, short, long)))
+        assertEquals(RingGesture.Hold, RingGesture.forRecordingSequence(listOf(short, short, short, long)))
+        assertEquals(RingGesture.Hold, RingGesture.forRecordingSequence(listOf(long, short, short, long)))
         assertEquals(RingGesture.ClickHold, RingGesture.forRecordingSequence(listOf(short, long)))
         assertEquals(RingGesture.ClickHold, RingGesture.forRecordingSequence(listOf(long, short, long)))
         assertEquals(RingGesture.ClickHold, RingGesture.forRecordingSequence(listOf(short, long, short, long)))

@@ -126,7 +126,7 @@ final class RingHold: ObservableObject {
         let now = Date().timeIntervalSince1970
         let update = CaptureUpdate(activity: activity, sentAt: now,
                                    validUntil: activity == .recording || activity == .receiving ? evidence.validUntil : nil,
-                                   holdStartedAt: evidence.holdStartedAt)
+                                   holdStartedAt: evidence.holdStartedAt, dictationTarget: activity == .recording ? dictationTarget : nil)
         lastPublishedHold = update.holdStartedAt
         lastPublishedDeadline = update.validUntil
         if let data = try? JSONEncoder().encode(update) {
@@ -161,6 +161,37 @@ final class RingHold: ObservableObject {
         observe(UserDefaults.standard.string(forKey: "ring_paired"))
     }
 
+    @Published private(set) var dictationTarget: DictationTarget?
+    private func previewTarget(at press: TimeInterval) {
+        dictationTarget = nil
+        // The keyboard samples focus every 0.4 s. Give it one sample past the
+        // button press so a currently open field has a span covering that press.
+        let delay = max(0, 0.45 - (Date().timeIntervalSince1970 - press))
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, self.capture == .recording, self.evidence.holdStartedAt == press else { return }
+            self.resolveTarget(at: press)
+        }
+    }
+    private func resolveTarget(at press: TimeInterval) {
+        let phone = keyboardStore?.data(forKey: "voice.keyboardFocus.v1")
+            .flatMap { try? JSONDecoder().decode(FocusHistory.self, from: $0) }?
+            .atPress(press, now: Date().timeIntervalSince1970, activeKeyboard: true)
+        let local: DictationTarget = phone == nil ? .notebook : .iphone
+        guard let key = PairedMac.shared.credential else {
+            dictationTarget = local
+            reportCapture(.recording)
+            return
+        }
+        let probe = FocusProbe(annotationIntent: "preview", nonce: UUID(), pressedAt: press)
+        guard let bytes = try? JSONEncoder().encode(probe) else { return }
+        PairedMac.shared.send(bytes, credential: key) { [weak self] data in
+            guard let self, self.capture == .recording, self.evidence.holdStartedAt == press,
+                  PairedMac.shared.credential == key, let data,
+                  let reply = try? JSONDecoder().decode(FocusReply.self, from: data), reply.nonce == probe.nonce else { return }
+            self.dictationTarget = reply.pageAnnotation == true || reply.focus.map { macWins(phone: phone, mac: $0) } == true ? .mac : local
+            self.reportCapture(.recording)
+        }
+    }
     private var lastPublishedHold: TimeInterval?
     private var lastPublishedDeadline: TimeInterval?
     @Published private(set) var capture = IndexCaptureActivity.idle
@@ -190,11 +221,11 @@ final class RingHold: ObservableObject {
             if self.evidence.receive(held: flag.boolValue, count: count.intValue, at: time.doubleValue, now: now) {
                 self.refresh()
             }
-        }, released: { [weak self] time, first, last in
+        }, released: { [weak self] time, first, last, isClick in
             guard let self, self.observedID == id else { return }
             self.evidence.finish(at: time.doubleValue, first: first?.intValue, last: last?.intValue,
                                  now: Date().timeIntervalSince1970,
-                                 expectsSpeech: RingSpeech.shared.isConfigured && !self.transcribing)
+                                 expectsSpeech: !isClick.boolValue && RingSpeech.shared.isConfigured && !self.transcribing)
             self.refresh()
         }, audioProgress: { [weak self] time in
             guard let self, self.observedID == id else { return }
@@ -212,6 +243,9 @@ final class RingHold: ObservableObject {
         let radio = evidence.activity(at: now)
         let next: IndexCaptureActivity = transcribing && radio != .recording ? .transcribing : radio
         let deadline = evidence.validUntil
+        if next == .recording, let press = evidence.holdStartedAt,
+           capture != next || press != lastPublishedHold { previewTarget(at: press) }
+        if next != .recording { dictationTarget = nil }
         if capture != next {
             capture = next
             reportCapture(next)

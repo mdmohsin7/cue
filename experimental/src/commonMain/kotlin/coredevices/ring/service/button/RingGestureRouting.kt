@@ -19,12 +19,14 @@ enum class RingGesture(val sequence: List<ButtonPress>, val kind: GestureKind) {
         fun forSequence(sequence: List<ButtonPress>): RingGesture? =
             entries.firstOrNull { it.sequence == sequence }
 
-        /** Presses in quick succession arrive as one sequence (e.g. "long short long"); the
-         *  recording is the hold that ended it. */
-        fun forRecordingSequence(sequence: List<ButtonPress>): RingGesture? = when {
-            sequence.takeLast(2) == ClickHold.sequence -> ClickHold
-            sequence.lastOrNull() == ButtonPress.Long -> Hold
-            else -> null
+        /** The firmware can prefix a recording with earlier gestures. A single click
+         * immediately before the hold selects the secondary route. Two or more clicks
+         * belong to a separate multi-click action, such as saving the current page. */
+        fun forRecordingSequence(sequence: List<ButtonPress>): RingGesture? {
+            if (sequence.lastOrNull() != ButtonPress.Long) return null
+            val previous = sequence.lastIndex - 1
+            return if (sequence.getOrNull(previous) == ButtonPress.Short &&
+                sequence.getOrNull(previous - 1) != ButtonPress.Short) ClickHold else Hold
         }
     }
 }

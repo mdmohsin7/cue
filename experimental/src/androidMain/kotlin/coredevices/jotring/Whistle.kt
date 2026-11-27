@@ -11,10 +11,10 @@ import java.nio.ByteOrder
 @Keep
 internal object Whistle {
     private external fun load(model: ByteArray)
-    private external fun recognize(audio: FloatArray): ByteArray
+    private external fun recognize(audio: FloatArray, keywords: ByteArray): ByteArray
     private var ready = false
 
-    @Synchronized fun transcribe(ctx: Context, wav: File): String {
+    @Synchronized fun transcribe(ctx: Context, wav: File, keywords: String): String {
         if (!ready) {
             try {
                 System.loadLibrary("jotring_whistle")
@@ -26,7 +26,7 @@ internal object Whistle {
         }
         val pcm = pcm16k(wav.readBytes())
         if (pcm.isEmpty()) return ""
-        val result = Json.parseToJsonElement(recognize(pcm).decodeToString())
+        val result = Json.parseToJsonElement(recognize(pcm, keywords.encodeToByteArray()).decodeToString())
         return result.jsonObject.getValue("text").jsonPrimitive.content.trim()
     }
 

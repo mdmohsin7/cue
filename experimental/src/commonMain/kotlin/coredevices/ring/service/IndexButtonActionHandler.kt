@@ -9,6 +9,61 @@ import coredevices.ring.service.recordings.RecordingProcessingQueue
 import kotlinx.coroutines.CancellationException
 import kotlin.time.Clock
 
+// Index can reconnect and deliver a confirmed gesture several seconds after release.
+// The Mac checks freshness again at receipt and uses a shorter window for approvals.
+internal fun isRecentMacClick(released: Long, now: Long): Boolean = now - released in -250L..6000L
+
+// A counter change is enough to acknowledge activity, never enough to execute an action.
+enum class RingClickHint(val wireType: String) {
+    Contact("ring.contact"), Reading("ring.activity"), TwoPresses("ring.twoPresses"), FollowUpAudio("ring.followUpAudio")
+}
+
+/** A connected ring can stream the follow-up without broadcasting another button-down.
+ * Only report chunks in the recording immediately following the same ring's double-click. */
+internal class FollowUpAudioProgress {
+    private var ringId = ""
+    private var nextIndex = -1
+    private var doubleReleased = 0L
+    private var lastReport: Long? = null
+
+    fun afterDouble(ring: String, index: Int, released: Long) {
+        ringId = ring
+        nextIndex = (index + 1) and 65535
+        doubleReleased = released
+        lastReport = null
+    }
+
+    fun chunk(ring: String, start: Int, index: Int, now: Long): Long? {
+        if (ring != ringId || start != nextIndex || now - doubleReleased !in -250L..120_000L) return null
+        val last = lastReport
+        if (last == null && (start != index || now - doubleReleased > 12_000L)) return null
+        if (last != null && now - last < 4000L) return null
+        lastReport = now
+        return doubleReleased
+    }
+}
+
+class RingClickPreview(private val notify: (Long, RingClickHint) -> Unit = ::routeMacClickPreview) {
+    private var previous: Int? = null
+    private var lastPacket = 0L
+    private var sawHold = false
+
+    fun packet(held: Boolean, count: Int, observed: Long, now: Long) {
+        if (now - observed !in -250L..1500L || observed < lastPacket) return
+        val before = previous
+        val delta = if (before == null) 0 else (count - before) and 255
+        val recentBaseline = observed - lastPacket < 60_000
+        previous = count
+        lastPacket = observed
+        if (held && !sawHold) notify(observed, RingClickHint.Contact)
+        if (!held && !sawHold && recentBaseline && delta in 1..3) notify(observed, RingClickHint.Reading)
+        sawHold = held
+    }
+}
+
+internal expect fun routeMacClickPreview(observed: Long, hint: RingClickHint)
+internal expect fun routeMacClicks(count: Int, released: Long): Boolean
+
 class IndexButtonActionHandler(
     private val gestureRouting: GestureRoutingPreferences,
     sequenceRecorder: IndexButtonSequenceRecorder,
@@ -25,6 +80,11 @@ class IndexButtonActionHandler(
             val presses = event.sequence.trim().parseAsButtonSequence()
             val released = event.releaseTimestamp?.toEpochMilliseconds()
             if (released != null && presses == RingGesture.Click.sequence && RecallClick.consume(released)) return@collect
+            if (released != null && (presses == RingGesture.DoubleClick.sequence || presses == RingGesture.TripleClick.sequence)
+                && routeMacClicks(presses.size, released)) return@collect
+            if (released != null && presses == RingGesture.Click.sequence && gestureRouting.buttonActionFor(presses) == null) {
+                routeMacClicks(1, released)
+            }
             handleSequence(presses)
         }
     }

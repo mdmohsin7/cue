@@ -42,7 +42,9 @@ internal object GoogleLogin {
         }
     }
 
-    fun cancel() { active?.result?.cancel() }
+    // A valid callback completes the deferred before it brings the app to the foreground.
+    // Returning with Android Back instead leaves it pending and should immediately allow a retry.
+    fun browserReturned() { active?.result?.cancel() }
 
     fun complete(uri: Uri?): Boolean {
         val request = active ?: return false

@@ -82,6 +82,11 @@ import CryptoKit
     private var destination: String?
     private var playbackStartedAt: TimeInterval = 0
     private var scope: String?
+    private var lastIssue: (scope: String, route: String, message: String)?
+    func currentIssue(scope: String, route: String) -> String? {
+        guard lastIssue?.scope == scope, lastIssue?.route == route else { return nil }
+        return lastIssue?.message
+    }
     private var isTest = false
     private var activated = false
 
@@ -126,7 +131,7 @@ import CryptoKit
         guard let route else { return }
         if route.portType == .headphones { UserDefaults.standard.set(!value, forKey: "jotring.chat.muteWired." + scope) }
         else if bluetooth { UserDefaults.standard.set(value, forKey: routeKey(scope, uid: route.uid)) }
-        if !value { finish("Spoken replies were turned off.") }
+        if !value { finish("Spoken replies were turned off.", failed: false) }
         objectWillChange.send()
     }
 
@@ -159,7 +164,8 @@ import CryptoKit
         if activated { activated = false; try? audio.setActive(false, options: .notifyOthersOnDeactivation) }
     }
 
-    private func finish(_ reason: String) {
+    private func finish(_ reason: String, failed: Bool = true) {
+        if failed, !isTest, let scope, let uid = route?.uid { lastIssue = (scope, uid, reason) }
         report(reason)
         stop()
     }
@@ -172,6 +178,7 @@ import CryptoKit
         stop()
         refreshRoute()
         self.scope = scope
+        lastIssue = nil
         isTest = test
         guard let initial = route?.uid, enabled(scope) else {
             finish(bluetooth ? "Enable this headset in Settings → Spoken replies." : "No approved headphones were connected.")
@@ -211,7 +218,7 @@ import CryptoKit
     nonisolated func speechSynthesizer(_ synth: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         Task { @MainActor in
             if synth === synthesizer {
-                finish("Headphone playback finished.")
+                finish("Headphone playback finished.", failed: false)
             }
         }
     }

@@ -42,7 +42,14 @@ The keyboard and Mac keep a two-minute history of focus and activity. The phone 
 
 ## Build the Mac receiver
 
-Open `apple/Jotring.xcodeproj` or build its Jotring scheme. To run the local authenticated-transfer check, compile `apple/Shared/Envelope.swift`, `apple/Shared/MacPairing.swift`, `apple/Shared/Vocabulary.swift`, `apple/Mac/DeskAccountAPI.swift`, `apple/Mac/DeskRecallPreview.swift`, `apple/Mac/Inbox.swift`, and `apple/Tests/Transfer.swift` together with swiftc and run the executable. It uses a temporary preferences domain and tests receipt and deduplication without inserting into another app.
+Open `apple/Jotring.xcodeproj` or build its Jotring scheme. Run the local authenticated-transfer and saved-page checks from the repository root. Each uses a temporary preferences domain and a loopback receiver.
+
+```sh
+for check in Transfer SavedPageFlow; do
+  swiftc -D JOTRING_MAC_CHECK apple/Shared/*.swift apple/Mac/*.swift "apple/Tests/$check.swift" -o "/tmp/jotring-$check" && "/tmp/jotring-$check" || exit 1
+done
+```
+
 
 Upstream pairing and transfers are in `libindex` and `experimental`. The custom iOS route enters at `RecordingProcessingQueue.handleRecording` for ring-originated recordings. The phone microphone workflow is unaffected.
 
@@ -53,7 +60,7 @@ With a configured hosted build, sign in with the same account on both devices an
 On macOS, the following check exercises the account mirror without touching your notebook or Keychain. For sync, deletion, Recall, account isolation and sign-out, prepare a disposable local deployment as described in the [server tests](server/README.md#test), then pipe its synthetic sessions into the test.
 
 ```sh
-swiftc apple/Shared/BrowserLogin.swift apple/Shared/Vocabulary.swift apple/Mac/DeskAccountAPI.swift apple/Mac/DeskAccount.swift apple/Tests/AccountSync.swift -o /tmp/jotring-account-check
+swiftc -D JOTRING_MAC_CHECK apple/Shared/*.swift apple/Mac/*.swift apple/Tests/AccountSync.swift -o /tmp/jotring-account-check
 /tmp/jotring-account-check
 (cd server && export JOTRING_TEST_URL=http://127.0.0.1:3211 && node tests/mac-sessions.mjs | /tmp/jotring-account-check)
 ```
@@ -64,3 +71,22 @@ For the iPhone notebook, run the isolated archive and merge checks on macOS:
 swiftc apple/Shared/Envelope.swift iosApp/iosApp/AccountAPI.swift iosApp/iosApp/CloudNotebook.swift iosApp/iosApp/Notebook.swift iosApp/Tests/CloudNotebookSync.swift -o /tmp/jotring-ios-sync
 /tmp/jotring-ios-sync
 ```
+
+On iPhone and Android, **Settings → Recent dictations** keeps recordings directed to a phone keyboard or a Mac text field. These recordings stay in the phone’s history. Ordinary captures with no active text field go to Notes and can sync to your notebook.
+
+The Mac keeps the 50 most recent Mac dictations under **Recent dictations** in the Jotring menu bar menu. If the cursor moves before insertion, open that history to copy the words. During Mac practice, the phone confirms insertion when the editor lets Jotring verify the text. Otherwise, the phone reports delivery or shows where to recover the words.
+
+
+### App shortcuts and Claude Code approvals on Mac
+
+Pair your phone, then enable **Mac ring controls** on the phone’s ring page. Open **Ring controls** on the Mac, choose an application, and select a built-in action or record the keys you normally press in that app. For example, choose Safari → New tab. Keyboard actions require macOS Accessibility permission. You can also choose an existing Apple Shortcut.
+
+Save for later is available in every Mac app. When you have a custom double-click action, triple-click once to highlight Save for later and double-click to confirm. A small tab at the right edge of the desktop also shows the available actions. Click it to see the frontmost app’s actions, then click an action to run it. Toggle **Show edge control** in Ring controls to hide the tab. Double-click runs the app’s first action. With two or more actions, triple-click opens a palette on the Mac at the second action. Triple-click again to advance, or double-click to run the highlighted action. Pause briefly between click groups. The palette closes after ten seconds or when you switch apps. To change the default, choose **Make first action** in the action’s menu.
+
+For a custom action, choose **Custom script**, name it and write AppleScript or describe the action and choose **Draft with Claude**. Drafting uses the signed-in Claude Code CLI on this Mac and sends the selected bundle ID and your description to Claude. Review the editable script, then save. Jotring stores it locally and runs it when you invoke that action. macOS may request Automation permission for the target app. The scripts you save run with your macOS user permissions.
+
+The phone reserves double and triple clicks while this setting is on. Hold still dictates and a single click still confirms a Recall insertion.
+
+For permission requests, enable **Show Claude Code permission requests** on the Mac and choose **Copy hook settings**. Merge the copied `hooks.PermissionRequest` entry into `~/.claude/settings.json` or your project’s `.claude/settings.local.json`. Start a new Claude Code session and review the hook in `/hooks`. Keep Jotring in its installed location, or copy the settings again after moving it. The adapter uses Python 3 on your Mac.
+
+When Claude Code requests permission, Jotring shows the tool, working directory and arguments. Triple-click to allow this call once or double-click to deny. Choose **Use Claude prompt** to decide in the terminal. If Jotring is unavailable, another request is already open, or 40 seconds elapse, the hook leaves the decision to Claude Code. The hook only handles interactive sessions that emit the PermissionRequest event.

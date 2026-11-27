@@ -42,7 +42,7 @@ final class LocalWhistle {
         do { return try await task.value } catch { loading = nil; throw error }
     }
 
-    func transcribe(_ wav: URL) async throws -> String {
+    func transcribe(_ wav: URL, keywords: String) async throws -> String {
         let view = try await engine()
         // notebookSpeechWav produces a canonical, mono PCM16 WAVE.
         let audio = try Data(contentsOf: wav).base64EncodedString()
@@ -69,13 +69,13 @@ final class LocalWhistle {
                         const a = d.getInt16(44+j*2,true), b = d.getInt16(44+Math.min(j+1,n-1)*2,true);
                         pcm[pad+i] = (a + (b-a)*(pos-j))/32768;
                     }
-                    const rc = m.ccall('cactus_transcribe','number',['number','number','string','string','number','number','number'],[p,total,'en','',0,out,65536]);
+                    const rc = m.ccall('cactus_transcribe','number',['number','number','string','string','number','number','number'],[p,total,'en',keywords,0,out,65536]);
                     if (rc < 0) throw Error(m.ccall('cactus_last_error','string',[],[]));
                     const end = m.HEAPU8.indexOf(0,out);
                     if (end < out || end >= out+65536) throw Error('Invalid transcription result');
                     return JSON.parse(new TextDecoder().decode(m.HEAPU8.subarray(out,end))).text;
                 } finally { m._free(p); m._free(out); }
-                """, arguments: ["audio": audio], inFrame: nil, in: .page)
+                """, arguments: ["audio": audio, "keywords": keywords], inFrame: nil, in: .page)
         } catch { loading = nil; throw error }
         guard let text = result as? String else { throw TranscriptionFailure.unreadable }
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)

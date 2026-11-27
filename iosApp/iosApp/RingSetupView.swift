@@ -27,7 +27,7 @@ struct RingSetupView: View {
 
     private var practiceNote: Capture? {
         guard step == .record, recordAfter > 0 else { return nil }
-        let latest = notebook.entries.first {
+        let latest = notebook.notes.first {
             $0.fromRing && $0.created.timeIntervalSince1970 >= recordAfter
         }
         return latest?.id == previousRecordingID ? nil : latest

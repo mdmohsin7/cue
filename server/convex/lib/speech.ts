@@ -4,6 +4,7 @@ export async function transcribeRecording(
   audio: Blob,
   env: Record<string, string | undefined>,
   send: typeof fetch = fetch,
+  vocabulary: string[] = [],
 ): Promise<SpeechResult> {
   const provider = env.JOTRING_SPEECH_PROVIDER || "openai";
   const missing = { error: "Hosted transcription is not configured", status: 503 };
@@ -11,12 +12,24 @@ export async function transcribeRecording(
   let url: URL;
   let body: FormData | Blob;
 
+  const hints: string[] = [];
+  let bytes = 0;
+  for (const term of new Set(vocabulary)) {
+    const size = new TextEncoder().encode(term).length + 2;
+    if (size > 100 || !term.trim() || /[<>\r\n]/.test(term)) continue;
+    if (bytes + size > 200 || hints.length >= 20) break;
+    hints.push(term);
+    bytes += size;
+  }
   switch (provider) {
     case "deepgram": {
       if (!env.DEEPGRAM_API_KEY) return missing;
       url = new URL("https://api.deepgram.com/v1/listen");
       url.search = new URLSearchParams({ model: env.JOTRING_SPEECH_MODEL || "nova-3",
         language: "en", smart_format: "true", mip_opt_out: "true" }).toString();
+      if (url.searchParams.get("model")?.startsWith("nova-3")) {
+        for (const hint of hints) url.searchParams.append("keyterm", hint);
+      }
       headers.set("Authorization", "Token " + env.DEEPGRAM_API_KEY);
       headers.set("Content-Type", "audio/wav");
       body = audio;
@@ -29,6 +42,8 @@ export async function transcribeRecording(
       headers.set("X-AAI-Model", env.JOTRING_SPEECH_MODEL || "universal-3-6-pro");
       body = new FormData();
       body.append("audio", audio, "ring.wav");
+      if (hints.length && headers.get("X-AAI-Model") === "universal-3-6-pro")
+        body.append("config", JSON.stringify({ keyterms_prompt: hints }));
       break;
     }
     case "openai": {
@@ -44,6 +59,11 @@ export async function transcribeRecording(
       body.append("file", audio, "ring.wav");
       body.append("model", model);
       body.append("response_format", "json");
+      if (model === "gpt-transcribe") {
+        for (const hint of hints) body.append("keywords[]", hint);
+      } else if (hints.length && ["whisper-1", "gpt-4o-transcribe", "gpt-4o-mini-transcribe"].includes(model)) {
+        body.append("prompt", hints.join(", "));
+      }
       break;
     }
     default: return missing;

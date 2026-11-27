@@ -1,3 +1,4 @@
+import CryptoKit
 import SwiftUI
 import Network
 import Combine
@@ -51,12 +52,83 @@ final class PairedMac: ObservableObject {
         return (try? JSONSerialization.data(withJSONObject: object)) ?? data
     }
 
+    private let gestureKey = "voice.savedPageGestures"
+    private func rememberGesture(released: Double, saving: Bool) {
+        var gestures = (prefs.array(forKey: gestureKey) as? [Double] ?? []).filter { Date().timeIntervalSince1970 - $0 < 30 * 86400 }
+        gestures.removeAll { $0 == released }
+        if saving { gestures.append(released) }
+        prefs.set(Array(gestures.sorted().suffix(256)), forKey: gestureKey)
+    }
+
+    func savedPageGesture(at press: Double, within window: Double = 40) -> Double? {
+        // Capture may have awaited browser permission. The receiver enforces the
+        // actual twelve-second window starting when that particular page was saved.
+        (prefs.array(forKey: gestureKey) as? [Double])?.last { (0...window).contains(press - $0) }
+    }
+
+    func recallContext(at press: Double, session: CloudSession) async -> SavedCaptureContext {
+        var context = SavedCaptureContext(at: Int64(press * 1000))
+        guard let key = credential, let gesture = savedPageGesture(at: press, within: 120) else { return context }
+        context.after = Int64(gesture * 1000)
+        let origin = session.origin.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let scope = SHA256.hash(data: Data((origin + "|" + session.user.id).utf8)).map { String(format: "%02x", $0) }.joined()
+        let probe = FocusProbe(savedGesture: gesture, notebookScope: scope, nonce: UUID(), pressedAt: press)
+        guard let bytes = try? JSONEncoder().encode(probe) else { return context }
+        let data: Data? = await withCheckedContinuation { continuation in
+            send(bytes, credential: key) { continuation.resume(returning: $0) }
+        }
+        if credential == key, let data, let reply = try? JSONDecoder().decode(FocusReply.self, from: data), probe.nonce == reply.nonce {
+            context.id = reply.savedCaptureID
+        }
+        return context
+    }
+
     private var requestID = UUID()
 
     private var notebookSubscription: AnyCancellable?
 
+    @Published private(set) var clickStatus = ""
+    private var previewSubscription: AnyCancellable?
+    private var clickSubscription: AnyCancellable?
     init() {
         loadPairing()
+        previewSubscription = NotificationCenter.default.publisher(for: Notification.Name("JotringMacClickPreview"))
+            .receive(on: DispatchQueue.main).sink { [weak self] note in
+                guard let self, self.prefs.bool(forKey: "mac.ringControls"), let key = self.credential,
+                      let observed = note.object as? NSNumber, let type = note.userInfo?["type"] as? String,
+                      let data = try? JSONSerialization.data(withJSONObject: [
+                        "type": type, "observed": observed.doubleValue / 1000, "wantsPageReceipt": type == "ring.twoPresses"
+                      ]) else { return }
+                self.send(data, credential: key) { reply in
+                    if self.credential == key, type == "ring.twoPresses", let reply,
+                       (try? JSONDecoder().decode(PageGestureReply.self, from: reply))?.savingPage == true {
+                        self.rememberGesture(released: observed.doubleValue / 1000, saving: true)
+                    }
+                }
+            }
+        clickSubscription = NotificationCenter.default.publisher(for: Notification.Name("JotringMacClicks"))
+            .receive(on: DispatchQueue.main).sink { [weak self] note in
+                guard let self, self.prefs.bool(forKey: "mac.ringControls"), let key = self.credential,
+                      let count = note.userInfo?["count"] as? NSNumber, let released = note.object as? NSNumber,
+                      let data = try? JSONSerialization.data(withJSONObject: [
+                        "type": "ring.clicks", "count": count, "released": released.doubleValue / 1000, "wantsPageReceipt": count.intValue == 2
+                      ]) else { return }
+                if count.intValue == 2, self.prefs.bool(forKey: "voice.pageRecovery") {
+                    self.rememberGesture(released: released.doubleValue / 1000, saving: true)
+                }
+                self.clickStatus = "Sending ring clicks to " + self.computerName + "…"
+                self.send(data, credential: key) { reply in
+                    guard self.credential == key else { return }
+                    if let reply, let result = try? JSONDecoder().decode(PageGestureReply.self, from: reply) {
+                        self.rememberGesture(released: released.doubleValue / 1000, saving: result.savingPage)
+                    }
+                    if let reply, let accepted = (try? JSONDecoder().decode(PageGestureReply.self, from: reply))?.accepted ?? (try? JSONDecoder().decode(Bool.self, from: reply)) {
+                        self.clickStatus = accepted ? "Mac received the gesture." : "Mac received the gesture. Check Ring controls on the Mac."
+                    } else {
+                        self.clickStatus = "Mac didn’t answer. Open Jotring on your Mac and check the Wi-Fi connection."
+                    }
+                }
+            }
         notebookSubscription = Notebook.shared.$entries.dropFirst()
             .debounce(for: .milliseconds(250), scheduler: RunLoop.main)
             .sink { [weak self] _ in
@@ -86,7 +158,7 @@ final class PairedMac: ObservableObject {
         guard !connecting else { return }
         if credential == nil { loadPairing() }
         guard let credential, let key = Envelope.key(credential) else { return }
-        let hello = MacHello(challenge: UUID(), phone: phone, sentAt: Date())
+        let hello = MacHello(challenge: UUID(), phone: phone, sentAt: Date(), ringControlsEnabled: prefs.bool(forKey: "mac.ringControls"))
         guard let data = try? JSONEncoder().encode(hello) else { return }
         let id = UUID()
         requestID = id
@@ -107,7 +179,9 @@ final class PairedMac: ObservableObject {
             }
             self.prefs.removeObject(forKey: "voice.host")
             self.prefs.set(Date().timeIntervalSince1970, forKey: "voice.lastBonjourContact")
+            self.prefs.set(reply.savedPageRecovery == true, forKey: "voice.pageRecovery")
             self.reachable = true
+            VoiceDispatch.shared.resumePageComments()
             self.computerName = reply.computerName
             self.prefs.set(reply.computerName, forKey: "voice.macName")
             if wasManual { self.checkedAt = Date() }
@@ -129,7 +203,7 @@ final class PairedMac: ObservableObject {
         if snapshot == nil {
             let encoder = JSONEncoder()
             encoder.outputFormatting = .sortedKeys
-            let entries = Notebook.shared.entries
+            let entries = Notebook.shared.notes
             guard let data = try? encoder.encode(entries), data.count <= NotebookChunk.maximumSize else {
                 syncIssue = "Couldn’t prepare the notebook for sync."
                 return
@@ -187,6 +261,10 @@ final class PairedMac: ObservableObject {
     }
 
     private func resetPeer() {
+        clickStatus = ""
+        prefs.removeObject(forKey: gestureKey)
+        prefs.removeObject(forKey: "voice.pageRecovery")
+        prefs.removeObject(forKey: "mac.ringControls")
         if let credential, let key = Envelope.key(credential),
            let packet = try? JSONEncoder().encode(MacDisconnect(phone: phone, disconnectedAt: Date())) {
             MacExchange.send(packet, to: MacService.endpoint(MacService.name(for: credential)), key: key) { _ in }
@@ -250,6 +328,7 @@ final class PairedMac: ObservableObject {
 }
 
 struct PairMacSection: View {
+    @ObservedObject private var delivery = VoiceDispatch.shared
     @ObservedObject var mac = PairedMac.shared
     @State private var confirmingForget = false
 
@@ -262,6 +341,8 @@ struct PairMacSection: View {
                     Text("Open Jotring on your Mac and choose Pair phone. Scan its code with this iPhone on the same Wi-Fi.")
                         .font(.body).foregroundStyle(.secondary)
                     MacScannerButton(title: "Scan Mac code", primary: true)
+                    Link("Install Jotring on your Mac", destination: URL(string: "https://github.com/mdmohsin7/jotring#macos")!)
+                        .font(.subheadline).frame(minHeight: 44)
                     if !mac.message.isEmpty { Text(mac.message).font(.footnote).foregroundStyle(.secondary) }
                 }.padding(.vertical, 12)
             }.listRowBackground(IndexStyle.surface)
@@ -272,7 +353,7 @@ struct PairMacSection: View {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(mac.computerName).font(.headline)
                         HStack(spacing: 6) {
-                            Circle().fill(mac.reachable == true ? Color.green : Color.secondary)
+                            Circle().fill(mac.reachable == true ? IndexStyle.connected : Color.secondary)
                                 .frame(width: 7, height: 7).accessibilityHidden(true)
                             Text(mac.checkingManually ? "Checking…" : mac.statusLabel)
                             if let time = mac.checkedAt, mac.reachable == true && !mac.checkingManually {
@@ -292,6 +373,9 @@ struct PairMacSection: View {
                     Text(mac.message).font(.footnote).foregroundStyle(.secondary)
                 } else if !mac.syncIssue.isEmpty {
                     Text(mac.syncIssue).font(.footnote).foregroundStyle(.secondary)
+                }
+                if delivery.hasPendingPageComment {
+                    Label("Saved page comment · Waiting for Mac", systemImage: "clock").font(.footnote).foregroundStyle(.secondary)
                 }
                 Button("Forget Mac", role: .destructive) { confirmingForget = true }
                     .confirmationDialog("Forget " + mac.computerName + "?", isPresented: $confirmingForget, titleVisibility: .visible) {

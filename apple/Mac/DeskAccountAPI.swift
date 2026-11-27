@@ -1,4 +1,6 @@
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 struct AccountNote: Identifiable, Codable, Equatable {
     let id: String
@@ -6,6 +8,7 @@ struct AccountNote: Identifiable, Codable, Equatable {
     let created_at: Int64
     var updated_at: Int64
     var deleted: Bool
+    var image_description: String?
 
     func supersedes(_ other: Self) -> Bool {
         if updated_at != other.updated_at { return updated_at > other.updated_at }
@@ -56,6 +59,11 @@ struct ChecklistItem: Codable, Identifiable, Equatable {
 }
 
 struct NoteActions: Decodable {
+    struct Clarification: Decodable {
+        let question, title: String
+        let suggested_due: Int64?
+    }
+    let clarification: Clarification?
     enum State: String, Decodable { case none, pending, done, failed }
     let state: State
     let items: [ChecklistItem]
@@ -118,6 +126,7 @@ final class DeskAccountAPI: NSObject, URLSessionTaskDelegate {
 
     private func post(_ path: String, base: URL, token: String?, body: Data) async throws -> (Data, HTTPURLResponse) {
         var request = URLRequest(url: base.appendingPathComponent(path))
+        if path == "v1/chat" || path == "v1/recall" { request.timeoutInterval = 90 }
         request.httpMethod = "POST"
         request.httpBody = body
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -163,6 +172,34 @@ final class DeskAccountAPI: NSObject, URLSessionTaskDelegate {
         return try JSONDecoder().decode(SyncPage.self, from: data)
     }
 
+    func windowImage(_ id: String, account: AccountSession) async throws -> Data {
+        try await WindowImageTransfer.read(id: id, origin: account.server, token: account.token, session: session)
+    }
+
+    func uploadWindowImage(_ file: URL, id: String, account: AccountSession) async throws {
+        let jpeg: Data = try await Task.detached {
+            guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+                  let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 2800
+                  ] as CFDictionary) else { throw AccountError.message("Couldn’t read the screenshot.") }
+            for quality in [0.87, 0.70, 0.48, 0.30] {
+                let bytes = NSMutableData()
+                guard let destination = CGImageDestinationCreateWithData(bytes, UTType.jpeg.identifier as CFString, 1, nil) else { break }
+                CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
+                if CGImageDestinationFinalize(destination), bytes.length <= 3 * 1024 * 1024 { return bytes as Data }
+            }
+            throw AccountError.message("Couldn’t prepare the screenshot for sync.")
+        }.value
+        var request = WindowImageTransfer.request(id: id, origin: account.server, token: account.token)
+        request.httpMethod = "POST"
+        request.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
+        let (_, response) = try await session.upload(for: request, from: jpeg)
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        if http.statusCode == 401 { throw AccountError.expired }
+        guard http.statusCode == 204 else { throw AccountError.message("Screenshot upload is pending (HTTP \(http.statusCode)). Jotring will retry.") }
+    }
+
     func vocabulary(_ account: AccountSession, rules: [Spelling]) async throws -> [Spelling] {
         let (data, _) = try await post("v1/vocabulary", base: account.server, token: account.token,
                                       body: JSONEncoder().encode(VocabularyPage(rules: rules)))
@@ -175,8 +212,9 @@ final class DeskAccountAPI: NSObject, URLSessionTaskDelegate {
         return try JSONDecoder().decode(RecallAnswer.self, from: data)
     }
 
-    func chat(_ query: String, id: String, account: AccountSession) async throws -> RecallAnswer {
-        let body = ["query": query, "id": id, "timezone": TimeZone.current.identifier]
+    func chat(_ query: String, id: String, account: AccountSession, capture: SavedCaptureContext? = nil) async throws -> RecallAnswer {
+        struct Body: Encodable { let query, id, timezone: String; let capture: SavedCaptureContext? }
+        let body = Body(query: query, id: id, timezone: TimeZone.current.identifier, capture: capture)
         let (data, _) = try await post("v1/chat", base: account.server, token: account.token, body: JSONEncoder().encode(body))
         return try JSONDecoder().decode(RecallAnswer.self, from: data)
     }
@@ -191,6 +229,12 @@ final class DeskAccountAPI: NSObject, URLSessionTaskDelegate {
         let (data, _) = try await post(path, base: account.server, token: account.token,
                                        body: JSONEncoder().encode(["id": id]))
         return try JSONDecoder().decode(NoteActions.self, from: data)
+    }
+
+    func updateLinkedReminder(_ id: String, title: String, due: Int64, item: String?, account: AccountSession) async throws {
+        struct Update: Encodable { let id, title: String; let due: Int64; let item: String? }
+        let body = try JSONEncoder().encode(Update(id: id, title: title, due: due, item: item))
+        _ = try await post("v1/notes/reminder", base: account.server, token: account.token, body: body)
     }
 
     func reschedule(_ item: ChecklistItem, to date: Date, account: AccountSession) async throws {

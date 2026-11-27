@@ -17,9 +17,10 @@ import java.text.DateFormat
 import java.util.Date
 
 @Composable internal fun JournalHome(entries: List<Entry>, search: String, searchChanged: (String) -> Unit,
-    paired: Boolean, activity: String, needsKey: Boolean, transcription: () -> Unit,
+    searchAccount: CloudAccount?, paired: Boolean, activity: String, needsKey: Boolean, transcription: () -> Unit,
     ring: () -> Unit, settings: () -> Unit, note: (String) -> Unit, chat: () -> Unit,
     tab: HomeTab, select: (HomeTab) -> Unit, collection: @Composable () -> Unit) {
+    val prefs = androidx.compose.ui.platform.LocalContext.current.book()
     val colors = MaterialTheme.colorScheme
     var searching by remember { mutableStateOf(false) }
     val groups = remember(entries) { entries.groupBy { day(it.time) } }
@@ -76,8 +77,17 @@ import java.util.Date
                         colors = CardDefaults.cardColors(containerColor = colors.surfaceContainer)) {
                         Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(entry.text.ifBlank { "Voice note" }, maxLines = 4,
-                                overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+                            val sourceId = if (searchAccount != null && prefs.getString("cloud.owner." + entry.id, null) == searchAccount.owner)
+                                prefs.getString("cloud.id." + entry.id, entry.id) else null
+                            val match = remember(entry, search, sourceId) {
+                                if (sourceId?.startsWith("saved-image-") == true) screenshotMatch(entry.text, entry.imageDescription, search.trim()) else null
+                            }
+                            if (match != null && searchAccount != null && sourceId != null) {
+                                key(searchAccount.owner, sourceId) { ScreenshotSearchResult(match, searchAccount, sourceId) }
+                            } else {
+                                Text(entry.text.ifBlank { "Voice note" }, maxLines = 4,
+                                    overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+                            }
                             Text(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(entry.time)),
                                 color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
                         }

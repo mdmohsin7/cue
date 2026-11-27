@@ -1,4 +1,6 @@
 import SwiftUI
+import AVFoundation
+import ComposeApp
 
 struct NotebookView<Settings: View, Ring: View>: View {
     @ObservedObject var notebook: Notebook
@@ -15,6 +17,7 @@ struct NotebookView<Settings: View, Ring: View>: View {
     @State private var target: CollectionDestination?
     @State private var addingItem = false
     @State private var search = ""
+    @State private var recordingLengths: [String: String] = [:]
     @State private var searching = false
     @AppStorage("jotring.setup.nextSteps") private var showNextSteps = false
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -103,14 +106,16 @@ struct NotebookView<Settings: View, Ring: View>: View {
           if searching { searchPage }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(alignment: .leading, spacing: 8) {
-                if captureActivity != .idle {
-                    CaptureIndicator(activity: captureActivity)
+            if !searching {
+                VStack(alignment: .leading, spacing: 8) {
+                    if captureActivity != .idle {
+                        CaptureIndicator(activity: captureActivity)
+                    }
+                    libraryBar
                 }
-                if !searching { libraryBar }
+                .padding(.horizontal, 20).padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 20).padding(.vertical, searching && captureActivity == .idle ? 0 : 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .foregroundStyle(.primary).buttonStyle(.plain)
         .background(canvas.ignoresSafeArea()).tint(IndexStyle.accent)
@@ -159,7 +164,7 @@ struct NotebookView<Settings: View, Ring: View>: View {
             DispatchQueue.main.async { account.didPresentRingResult(id) }
         }
         .onReceive(notebook.$openedReminder.compactMap { $0 }) { id in
-            if let item = notebook.entries.first(where: { $0.id == id }) { sheet = .editor(item, false) }
+            if let item = notebook.notes.first(where: { $0.id == id }) { sheet = .editor(item, false) }
             notebook.openedReminder = nil
         }
     }
@@ -172,7 +177,7 @@ struct NotebookView<Settings: View, Ring: View>: View {
         HStack(spacing: 8) {
             Button { sheet = .ring } label: {
                 HStack(spacing: 7) {
-                    Circle().fill(paired ? Color.green : .secondary).frame(width: 6, height: 6)
+                    Circle().fill(paired ? IndexStyle.connected : .secondary).frame(width: 6, height: 6)
                     Text(paired ? "Index 01" : "Pair Index 01").font(.subheadline.weight(.medium))
                 }
                 .padding(.horizontal, 14).padding(.vertical, 9)
@@ -210,13 +215,13 @@ struct NotebookView<Settings: View, Ring: View>: View {
     }
 
     private var searchPage: some View {
-        let matches = query.isEmpty ? notebook.entries : notebook.entries.filter {
-            displayText($0).localizedStandardContains(query)
+        let matches = query.isEmpty ? notebook.notes : notebook.notes.filter {
+            displayText($0).localizedStandardContains(query) || $0.imageDescription?.localizedStandardContains(query) == true
         }
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 HStack(spacing: 10) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                    searchIcon
                     TextField("Search notes", text: $search)
                         .focused($searchFocused)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -238,10 +243,14 @@ struct NotebookView<Settings: View, Ring: View>: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if !matches.isEmpty {
-                        Text(query.isEmpty ? "Recent notes" : "\(matches.count) \(matches.count == 1 ? "match" : "matches")")
-                            .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
-                            .padding(.vertical, 14)
-                        ForEach(matches) { item in entryRow(item, inSearch: true) }
+                        if !query.isEmpty {
+                            Text("\(matches.count) \(matches.count == 1 ? "match" : "matches")")
+                                .font(.subheadline).foregroundStyle(.secondary).padding(.top, 12)
+                        }
+                        ForEach(grouped(matches)) { day in
+                            Text(day.title).font(.headline).padding(.vertical, 12).accessibilityAddTraits(.isHeader)
+                            ForEach(day.entries) { item in entryRow(item, inSearch: true) }
+                        }
                     } else { emptyState(noMatches: !query.isEmpty) }
                 }.padding(.horizontal, 20)
             }
@@ -255,6 +264,20 @@ struct NotebookView<Settings: View, Ring: View>: View {
         searchFocused = false
         searching = false
         search = ""
+    }
+
+    private var searchIcon: some View {
+        Group {
+            switch captureActivity {
+            case .idle: Image(systemName: "magnifyingglass").accessibilityHidden(true)
+            case .recording: Image(systemName: "waveform").foregroundStyle(IndexStyle.accent)
+            case .receiving, .transcribing: ProgressView().controlSize(.small)
+            }
+        }
+        .foregroundStyle(.secondary)
+        .frame(width: 22, height: 22)
+        .accessibilityLabel(captureActivity.label)
+        .accessibilityHidden(captureActivity == .idle)
     }
 
     private var libraryBar: some View {
@@ -307,9 +330,11 @@ struct NotebookView<Settings: View, Ring: View>: View {
         }.navigationViewStyle(.stack)
     }
 
-    private var groups: [SectionGroup] {
+    private var groups: [SectionGroup] { grouped(notebook.notes) }
+
+    private func grouped(_ entries: [Capture]) -> [SectionGroup] {
         let calendar = Calendar.current
-        let days = Dictionary(grouping: notebook.entries) { calendar.startOfDay(for: $0.created) }
+        let days = Dictionary(grouping: entries) { calendar.startOfDay(for: $0.created) }
         return days.keys.sorted(by: >).map { day in
             let title: String
             if calendar.isDateInToday(day) { title = "Today" }
@@ -321,7 +346,7 @@ struct NotebookView<Settings: View, Ring: View>: View {
     }
 
     private func displayText(_ item: Capture) -> String {
-        item.text.isEmpty && item.fromRing ? "Ring recording" : item.text
+        item.text.isEmpty && item.fromRing ? "Voice note" : item.text
     }
 
     private func preview(_ text: String, matching term: String) -> Text {
@@ -340,13 +365,25 @@ struct NotebookView<Settings: View, Ring: View>: View {
     }
 
     private func entryRow(_ item: Capture, inSearch: Bool = false) -> some View {
-        let time = item.created.formatted(date: inSearch ? .abbreviated : .omitted, time: .shortened)
+        let time = item.created.formatted(date: .omitted, time: .shortened)
+        let audioOnly = item.fromRing && item.text.isEmpty
+        let length = audioOnly ? recordingLengths[item.id] : nil
         let text = displayText(item)
+        let match = inSearch && item.id.hasPrefix("saved-image-") ? ScreenshotSearchMatch(text: text, description: item.imageDescription, query: query) : nil
         return Button { sheet = .editor(item, false) } label: {
             VStack(alignment: .leading, spacing: 8) {
-                Text(time).font(.caption.weight(.medium)).foregroundStyle(IndexStyle.muted)
-                preview(text, matching: inSearch ? query : "").font(.body).lineSpacing(3).multilineTextAlignment(.leading)
-                    .lineLimit(typeSize.isAccessibilitySize ? nil : 4)
+                HStack {
+                    Text(time)
+                    if let length { Spacer(); Label(length, systemImage: "waveform").monospacedDigit() }
+                }.font(.caption.weight(.medium)).foregroundStyle(IndexStyle.muted)
+                if let match, let session = account.session, notebook.cloudScope == session.scope {
+                    ScreenshotSearchResult(match: match, cacheKey: session.generation + "/" + item.id) {
+                        try await WindowImageTransfer.read(id: item.id, origin: session.origin, token: session.token, session: CloudTransport.shared.session)
+                    }.id(session.generation + item.id)
+                } else {
+                    preview(text, matching: inSearch ? query : "").font(.body).lineSpacing(3).multilineTextAlignment(.leading)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 4)
+                }
             }
             .padding(.horizontal, 18).padding(.vertical, 15)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -354,7 +391,15 @@ struct NotebookView<Settings: View, Ring: View>: View {
             .shadow(color: .black.opacity(0.035), radius: 6, y: 3)
             .contentShape(Rectangle())
         }
-        .accessibilityLabel(text + ", " + time)
+        .accessibilityLabel([match?.title, match?.phrase ?? text, time, length].compactMap { $0 }.joined(separator: ", "))
+        .task(id: audioOnly ? item.id : "") {
+            guard audioOnly, recordingLengths[item.id] == nil,
+                  let path = try? await IndexNoteAudio().recordingPath(id: item.id),
+                  let duration = try? await AVURLAsset(url: URL(fileURLWithPath: path)).load(.duration),
+                  duration.seconds.isFinite, duration.seconds > 0, !Task.isCancelled else { return }
+            let seconds = max(1, Int(duration.seconds.rounded()))
+            recordingLengths[item.id] = String(format: "%d:%02d", seconds / 60, seconds % 60)
+        }
         .padding(.bottom, 10)
     }
 

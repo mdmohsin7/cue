@@ -60,9 +60,9 @@ import CryptoKit
         let key = Envelope.key(inbox.token)!
         let id = UUID().uuidString
         let phrase = CommandLine.arguments.dropFirst().first ?? "Can you hear me this way?"
-        func send(_ text: String, field: UUID? = nil, _ done: @escaping () -> Void) {
+        func send(_ text: String, id: String = id, field: UUID? = nil, detailed: Bool = false, _ done: @escaping () -> Void) {
             do {
-                let note = Utterance(id:id, text:text, field:field, time:Date().timeIntervalSince1970)
+                let note = Utterance(id:id, text:text, field:field, time:Date().timeIntervalSince1970, requestInsertionReceipt: detailed ? true : nil)
                 let data = try Envelope.seal(JSONEncoder().encode(note), key:key)
                 var length = UInt32(data.count).bigEndian
                 let frame = withUnsafeBytes(of:&length) { Data($0) } + data
@@ -70,7 +70,7 @@ import CryptoKit
                 conn.start(queue:.main)
                 conn.send(content:frame,completion:.contentProcessed { error in
                     guard error == nil else { fatalError("Failed to send") }
-                    let ack = Data(((field == nil ? "received:" : "deferred:") + id).utf8)
+                    let ack = Data(((detailed ? "saved:" : (field == nil ? "received:" : "deferred:")) + id).utf8)
                     conn.receive(minimumIncompleteLength:ack.count+28, maximumLength:ack.count+28) { sealed,_,_,_ in
                         guard let sealed, (try? Envelope.open(sealed,key:key)) == ack else { fatalError("Invalid receipt") }
                         conn.cancel(); done()
@@ -79,11 +79,13 @@ import CryptoKit
             } catch { fatalError(error.localizedDescription) }
         }
         func checkDeliveries() {
-            send("must never be inserted", field: UUID()) {
-                precondition(inbox.latest.isEmpty)
+            send("must never be inserted", id: "missed-field", field: UUID(), detailed: true) {
+                precondition(inbox.latest == "must never be inserted")
                 send(phrase) {
-                    send("duplicate transmission") {
-                        precondition(inbox.latest == phrase)
+                    send("duplicate transmission", detailed: true) {
+                        precondition(inbox.dictations.map(\.text) == [phrase, "must never be inserted"])
+                        inbox.removeDictation("missed-field")
+                        precondition(inbox.dictations.count == 1)
                         precondition(defaults.dictionary(forKey:"receipts")?.count == 1)
                         try? FileManager.default.removeItem(at: directory)
                         defaults.removePersistentDomain(forName:suite)
@@ -150,10 +152,11 @@ import CryptoKit
                         sendPiece(end)
                     } else {
                         precondition(inbox.notebooks[phone.id] == [entry] && inbox.latest.isEmpty)
-                        let hello = MacHello(challenge: UUID(), phone: phone)
+                        let hello = MacHello(challenge: UUID(), phone: phone, sentAt: Date(), ringControlsEnabled: true)
                         MacExchange.send(try! JSONEncoder().encode(hello), to: endpoint, key: key) { response in
                             let reply = try! JSONDecoder().decode(MacHelloReply.self, from: response!)
                             precondition(reply.notebookDigest == digest && reply.notebookVersion == 1)
+                            precondition(inbox.phones.first(where: { $0.id == phone.id })?.ringControlsEnabled == true)
                             let disk = directory.appendingPathComponent(phone.id.uuidString + ".json")
                             let saved = try! Data(contentsOf: disk)
                             precondition(saved == payload)
@@ -174,7 +177,32 @@ import CryptoKit
                             publish([], from: phone)
                             precondition(inbox.notebooks[phone.id] == [] && inbox.notebooks[other.id] == [edited])
                             print("Notebook chunking, persisted digest, edits, deletion, phone isolation and corrupt transfer recovery passed.")
-                            checkCapture()
+                            let packet: [String: Any] = ["type": "ring.clicks", "count": 2,
+                                "released": Date().timeIntervalSince1970,
+                                "phone": ["id": phone.id.uuidString, "name": phone.name, "platform": phone.platform]]
+                            MacExchange.send(try! JSONSerialization.data(withJSONObject: packet), to: endpoint, key: key) { receipt in
+                                precondition(try! JSONDecoder().decode(Bool.self, from: receipt!) == false)
+                                precondition(inbox.ringControls.feedback.contains("sign in"))
+                                guard let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier else { fatalError("No frontmost app") }
+                                let action = RingAction(kind: .script(title: "Gesture fixture", source: "return 42"))
+                                inbox.ringControls.save(app: app, name: "Fixture", action: action)
+                                var next = packet
+                                next["released"] = Date().timeIntervalSince1970
+                                MacExchange.send(try! JSONSerialization.data(withJSONObject: next), to: endpoint, key: key) { result in
+                                    precondition(try! JSONDecoder().decode(Bool.self, from: result!) == true)
+                                    let deadline = Date().addingTimeInterval(5)
+                                    @MainActor func checkScript() {
+                                        if inbox.ringControls.feedback.contains("Ran “Gesture fixture”") {
+                                            print("Encrypted ring clicks offered Save for later in an unconfigured app and executed the saved script for the active app.")
+                                            checkCapture()
+                                        } else {
+                                            precondition(Date() < deadline, "Script did not finish")
+                                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { checkScript() }
+                                        }
+                                    }
+                                    DispatchQueue.main.async { checkScript() }
+                                }
+                            }
                         }
                     }
                 }

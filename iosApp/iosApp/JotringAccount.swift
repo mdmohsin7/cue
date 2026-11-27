@@ -180,12 +180,13 @@ import UIKit
         if chatRead == read && session?.token == account.token { reminderStatus = notice }
     }
 
-    func ask(_ input: String, id: String) async throws -> RecallDisplay {
+    func ask(_ input: String, id: String, capture: SavedCaptureContext? = nil) async throws -> RecallDisplay {
         guard let account = session else { throw CloudIssue.noAccount }
         let question = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty, question.utf16.count <= 2000 else { throw CloudIssue.server("Enter a message of up to 2,000 characters.") }
         try await synchronize()
-        let packet = ["id": id, "query": question, "timezone": TimeZone.current.identifier]
+        struct Packet: Encodable { let id, query, timezone: String; let capture: SavedCaptureContext? }
+        let packet = Packet(id: id, query: question, timezone: TimeZone.current.identifier, capture: capture)
         let data = try await authenticated("v1/chat", JSONEncoder().encode(packet), account: account)
         let display = RecallDisplay(turnID: id, question: question, result: try JSONDecoder().decode(RecallAnswer.self, from: data))
         lastAnswer = display
@@ -203,10 +204,19 @@ import UIKit
         return display
     }
 
-    func noteActions(id: String) async throws -> NoteActions {
+    func noteActions(id: String, includeReceipt: Bool = false) async throws -> NoteActions {
         guard let active = session else { throw CloudIssue.noAccount }
-        let data = try await authenticated("v1/notes/actions", JSONEncoder().encode(["id": id]), account: active)
+        struct Request: Encodable { let id: String; let receipt: Bool }
+        let data = try await authenticated("v1/notes/actions", JSONEncoder().encode(Request(id: id, receipt: includeReceipt)), account: active)
         return try JSONDecoder().decode(NoteActions.self, from: data)
+    }
+
+    func updateLinkedReminder(id: String, title: String, due: Int64, item: String? = nil) async throws {
+        guard let active = session else { throw CloudIssue.noAccount }
+        struct Update: Encodable { let id, title: String; let due: Int64; let item: String? }
+        let body = try JSONEncoder().encode(Update(id: id, title: title, due: due, item: item))
+        _ = try await authenticated("v1/notes/reminder", body, account: active)
+        try await reloadChat()
     }
 
     func retryNoteActions(id: String) async throws {

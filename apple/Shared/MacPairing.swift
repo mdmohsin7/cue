@@ -53,6 +53,7 @@ struct MacHello: Codable {
     let challenge: UUID
     var phone: PhoneIdentity? = nil
     var sentAt: Date? = nil
+    var ringControlsEnabled: Bool? = nil
 }
 struct MacDisconnect: Codable {
     let phone: PhoneIdentity
@@ -61,6 +62,7 @@ struct MacDisconnect: Codable {
 struct MacHelloReply: Codable {
     let challenge: UUID
     let computerName: String
+    var savedPageRecovery: Bool? = nil
     var notebookVersion: Int? = nil
     var notebookDigest: String? = nil
 }

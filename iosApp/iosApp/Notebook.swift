@@ -11,6 +11,8 @@ final class Notebook: ObservableObject {
         var adopted: [String: String]? = nil
     }
     @Published private(set) var entries: [Capture] = []
+    var notes: [Capture] { entries.filter { !$0.isDictation } }
+    var dictations: [Capture] { entries.filter(\.isDictation) }
     @Published var issue: String?
     @Published var openedReminder: String?
     let localURL: URL
@@ -114,16 +116,17 @@ final class Notebook: ObservableObject {
         removed.contains(id) || entries.contains { $0.fromRing && $0.id == id }
     }
 
-    func saveRecording(id: String, pressedAt: Double) throws {
+    func saveRecording(id: String, pressedAt: Double, target: DictationTarget? = nil) throws {
         guard !containsRecording(id) else { return }
         var entry = Capture(Utterance(id: id, text: "", time: pressedAt))
+        entry.dictationTarget = target
         entry.audioOnly = true
         try save(entry)
     }
 
     func queueCapture(_ note: Utterance, scope: String) throws {
         guard var journal = cloudJournal, cloudScope == scope,
-              let entry = entries.first(where: { $0.id == note.id && $0.text == note.text }) else { return }
+              let entry = entries.first(where: { !$0.isDictation && $0.id == note.id && $0.text == note.text }) else { return }
         journal.record(entry)
         journal.pending[note.id]?.capture_zone = TimeZone.current.identifier
         try persist(Archive(entries: entries, removedRingIDs: removed, cloud: journal, adopted: adopted), at: activeURL, scope: scope)
