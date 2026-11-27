@@ -51,17 +51,18 @@ internal object Recall {
         catch (_: Exception) { /* The text answer remains available when audio is unavailable. */ }
     }
 
-    fun notifyReply(ctx: Context, answer: String) {
+    fun notifyReply(ctx: Context, answer: String, noteId: String? = null) {
         val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName) ?: return
         if (android.os.Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val manager = NotificationManagerCompat.from(ctx)
         if (!manager.areNotificationsEnabled()) return
         manager.createNotificationChannel(NotificationChannel("jotring.recall", "Ring replies", NotificationManager.IMPORTANCE_DEFAULT))
-        launch.putExtra("jotring.entry", destination)
-        val open = PendingIntent.getActivity(ctx, 3138, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        launch.putExtra("jotring.entry", noteId ?: destination)
+        val notificationId = noteId?.hashCode() ?: 3138
+        val open = PendingIntent.getActivity(ctx, notificationId, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notification = NotificationCompat.Builder(ctx, "jotring.recall")
-            .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Jotring replied")
+            .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(if (noteId == null) "Jotring replied" else "Ring agent")
             .setContentText(answer).setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setContentIntent(open).setAutoCancel(true).build()
-        manager.notify(3138, notification)
+        manager.notify(notificationId, notification)
     }
 }

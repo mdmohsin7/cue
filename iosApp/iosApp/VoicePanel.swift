@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 import Network
 import CryptoKit
 import ComposeApp
@@ -138,7 +139,26 @@ final class VoiceDispatch: ObservableObject {
             guard sendingToAgent.insert(slot).inserted else { continue }
             let generation = prefs.dictionary(forKey: slot)?["agent"] as? String
             Task { @MainActor in
-                if let generation, generation.hasPrefix("ask:") {
+                if let uuid = self.prefs.dictionary(forKey: slot)?["namedAgent"] as? String {
+                    let scope = self.prefs.dictionary(forKey: slot)?["scope"] as? String
+                    if CloudSession.read()?.scope == scope {
+                        var task = UIBackgroundTaskIdentifier.invalid
+                        func finish() {
+                            if task != .invalid { UIApplication.shared.endBackgroundTask(task); task = .invalid }
+                        }
+                        task = UIApplication.shared.beginBackgroundTask(withName: "Ring agent reply") { finish() }
+                        defer { finish() }
+                        let result = (try? await IndexAgent().deliverAddressed(id: note.id, uuid: uuid, text: note.text, pressed: Int64(note.time * 1000), scope: scope ?? "")) ?? "Delivery unconfirmed. Check your agent."
+                        if CloudSession.read()?.scope == scope {
+                            self.status = result
+                            let content = UNMutableNotificationContent()
+                            content.title = "Ring agent"
+                            content.body = result
+                            try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "jotring.agent." + note.id, content: content, trigger: nil))
+                            if let scope { HeadphoneReply.shared.speak(result, scope: scope) }
+                        }
+                    }
+                } else if let generation, generation.hasPrefix("ask:") {
                     let cloud = JotringAccount.shared
                     if let session = cloud.session, generation == "ask:" + session.generation {
                         let id = "ring-" + SHA256.hash(data: Data(note.id.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -535,7 +555,8 @@ final class RingSpeech: ObservableObject {
                     var notebook = false
                     let text: String
                     if service == .hosted {
-                        notebook = prefs.dictionary(forKey: "voice.captureRoute." + id)?["target"] as? String == "saved"
+                        notebook = prefs.dictionary(forKey: "voice.captureRoute." + id)?["target"] as? String == "saved" &&
+                            !IndexAgent().addressedAt(pressed: Int64(prefs.double(forKey: slot) * 1000), scope: scope ?? "")
                         text = try await hosted(wav, scope: scope, notebook: notebook, id: id, time: prefs.double(forKey: slot))
                     } else { text = try await service.transcribeLocally(wav, vocabulary: Vocabulary.rules(scope)) }
                     guard provider == service else { finishPreparation(); return }
@@ -570,6 +591,15 @@ final class RingSpeech: ObservableObject {
         let key = "voice.recordingScope." + id
         let scope = prefs.string(forKey: key).flatMap { $0.isEmpty ? nil : $0 }
         row["text"] = hosted ? text : Spelling.apply(Vocabulary.rules(scope), to: text)
+        if let words = row["text"] as? String,
+           (row["target"] as? String == "saved" || agent?.hasPrefix("ask:") == true),
+           let uuid = IndexAgent().addressedTarget(text: words, pressed: Int64(time * 1000), scope: scope ?? "") {
+            row["target"] = "agent"
+            row["namedAgent"] = uuid
+            row.removeValue(forKey: "agent")
+        } else if hosted && !notebook && row["notebookCapture"] as? Bool == true {
+            row["analyzeCapture"] = true
+        }
         row["scope"] = scope
         prefs.set(row, forKey: "voice.out." + id)
         prefs.removeObject(forKey: "voice.captureRoute." + id)
@@ -620,6 +650,7 @@ struct VoicePanel: View {
                         .foregroundStyle(IndexStyle.ink)
                 }
                 NavigationLink(destination: JotringAccountView()) { row("person.crop.circle", "Account") }
+                NavigationLink(destination: PersonalAgentsView().navigationTitle("Agent accounts").navigationBarTitleDisplayMode(.inline)) { row("bubble.left.and.bubble.right", "Agent accounts") }
                 NavigationLink(destination: AgentSettings()) { row("paperplane", "Webhook") }
                 NavigationLink(destination: Form { PairMacSection() }.indexFormSurface().navigationTitle("Mac connection")) {
                     row("laptopcomputer", "Mac connection", mac.statusLabel)
@@ -822,6 +853,11 @@ private struct DeliveryQueueSettings: View {
             }
         }
     }
+}
+
+private struct PersonalAgentsView: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> UIViewController { IndexAgent().accountsController(scope: CloudSession.read()?.scope ?? "") }
+    func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
 }
 
 struct AgentSettings: View {

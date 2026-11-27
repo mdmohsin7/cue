@@ -169,7 +169,9 @@ class JotringSpeech(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
                     val notebook = prefs.getString(routeKey, null)?.let { it == "notebook" } ?: (
                         prefs.getString("agent.$id", null) == null && prefs.getLong("cloud.signedAt", Long.MAX_VALUE) <= pressed && entry.dictationTarget == null
                     ).also { check(prefs.edit().putString(routeKey, if (it) "notebook" else "text").commit()) }
-                    val remote = if (notebook) CloudNotebook.hostedRecordingId(ctx, id, owner) else null
+                    val deferAnalysis = notebook && spokenAgents.activeAt(pressed, owner.orEmpty())
+                    if (deferAnalysis) check(prefs.edit().putString(routeKey, "classify").commit())
+                    val remote = if (notebook && !deferAnalysis) CloudNotebook.hostedRecordingId(ctx, id, owner) else null
                     val response = provider.hosted(ctx, file, owner, remote, pressed)
                     if (remote != null && response.optBoolean("analysis_queued")) {
                         CloudAccount.read(ctx)?.takeIf { it.owner == owner }?.let { account ->
@@ -210,24 +212,37 @@ class JotringSpeech(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
         }
         if (!prefs.contains("audio.$id")) return@withContext Result.success()
         val target = prefs.getString("agent.$id", null)
-        if (target == null && prefs.getString("speech.hostedRoute.$id", null) != "notebook") {
+        val owned = prefs.getString("cloud.owner.$id", null) == CloudNotebook.active(ctx)
+        val named = if (owned && entry.dictationTarget == null && (target == null || target.startsWith("ask:")) &&
+            prefs.getString("speech.hostedRoute.$id", null) != "notebook") spokenAgents.target(entry.text, pressed, CloudNotebook.active(ctx).orEmpty()) else null
+        if (named != null) {
+            val result = spokenAgents.deliver(id, named, entry.text, pressed, prefs.getString("cloud.owner.$id", null).orEmpty())
+            if (prefs.getString("cloud.owner.$id", null) == CloudNotebook.active(ctx)) {
+                Recall.notifyReply(ctx, result, id)
+                CloudAccount.read(ctx)?.let { account ->
+                    try { PrivateReplyAudio.read(ctx, account, result) }
+                    catch (cancel: CancellationException) { throw cancel }
+                    catch (_: Exception) { /* The response is still in the note. */ }
+                }
+            }
+        } else if (target == null && prefs.getString("speech.hostedRoute.$id", null) != "notebook") {
             when (MacLink.route(ctx, entry, pressed)) {
                 MacLink.Destination.Retry -> {
                     if (prefs.getBoolean("speech.page.$id", false)) prefs.edit().putBoolean("speech.waitingPage.$id", true).apply()
                     return@withContext Result.retry()
                 }
                 MacLink.Destination.Handled -> Unit
-                MacLink.Destination.Notebook -> if (!prefs.contains("speech.hostedRoute.$id") && prefs.getBoolean("speech.analyze.$id", false)) CloudNotebook.queueCapture(ctx, entry, pressed)
+                MacLink.Destination.Notebook -> if (prefs.getString("speech.hostedRoute.$id", null) in listOf(null, "classify") && prefs.getBoolean("speech.analyze.$id", false)) CloudNotebook.queueCapture(ctx, entry, pressed)
             }
         }
-        if (target?.startsWith("ask:") == true || target?.startsWith("command:") == true) {
+        if (named == null && (target?.startsWith("ask:") == true || target?.startsWith("command:") == true)) {
             try { Recall.fromRing(ctx, target, entry, pressed) }
             catch (cancel: CancellationException) { throw cancel }
             catch (error: Exception) {
                 prefs.edit().putString("cloud.error", if (error is CloudFailure) error.message else "Couldn’t recall from this recording. Check your server connection.").apply()
                 if (error is java.io.IOException && (error !is CloudFailure || error.status == 429 || error.status >= 500 || error.status == 409 && runAttemptCount < 4)) return@withContext Result.retry()
             }
-        } else if (target != null) jotringAgent.send(id, entry.text, target)
+        } else if (named == null && target != null) jotringAgent.send(id, entry.text, target)
         check(prefs.edit().remove("audio.$id").remove("speech.hostedRoute.$id").remove("speech.analyze.$id").remove("speech.vocabulary.$id").remove("speech.waitingPage.$id").remove("speech.page.$id").remove("speech.gesture.$id").remove("speech.field.$id").remove("speech.peer.$id").remove("speech.routed.$id").remove("speech.issue").commit())
         Result.success()
     }

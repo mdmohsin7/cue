@@ -52,7 +52,7 @@ class MainActivity : ComponentActivity() {
 
         reminderEntry.value = intent?.getStringExtra("jotring.entry")
         setContent {
-            coredevices.jotring.JotringNotebook(reminderEntry.value) { reminderEntry.value = null; intent?.removeExtra("jotring.entry") }
+            coredevices.jotring.JotringNotebook(reminderEntry.value, { scope -> coredevices.jotring.PersonalAgentAccounts(scope) }) { reminderEntry.value = null; intent?.removeExtra("jotring.entry") }
         }
 
         lifecycleScope.launch {

@@ -35,6 +35,15 @@ import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.seconds
 
 class IndexAgent {
+    private val named get() = coredevices.jotring.spokenAgents
+    fun accountsController(scope: String) = androidx.compose.ui.window.ComposeUIViewController {
+        androidx.compose.material3.MaterialTheme(colorScheme = if (androidx.compose.foundation.isSystemInDarkTheme()) androidx.compose.material3.darkColorScheme() else androidx.compose.material3.lightColorScheme()) {
+            coredevices.jotring.PersonalAgentAccounts(scope)
+        }
+    }
+    fun addressedAt(pressed: Long, scope: String) = named.activeAt(pressed, scope)
+    fun addressedTarget(text: String, pressed: Long, scope: String) = named.target(text, pressed, scope)
+    @Throws(Exception::class) suspend fun deliverAddressed(id: String, uuid: String, text: String, pressed: Long, scope: String) = named.deliver(id, uuid, text, pressed, scope)
     fun armRecallInsert(confirm: ((Boolean) -> Unit) -> Unit) {
         coredevices.ring.service.RecallClick.arm {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
@@ -55,7 +64,7 @@ class IndexAgent {
     @Throws(Exception::class) suspend fun setWebhookGesture(enabled: Boolean) = service.setGesture(enabled)
     fun grokDraftUrl(text: String) = service.grokDraftUrl(text)
     fun sessionUrl(id: String) = service.sessionUrl(id)
-    fun status(id: String) = service.status(id)
+    fun status(id: String) = named.status(id) ?: service.status(id)
     @Throws(Exception::class) suspend fun send(id: String, text: String, target: String?) = service.send(id, text, target)
 }
 

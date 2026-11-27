@@ -24,6 +24,14 @@ Build with JDK 17 and the Android SDK using `./gradlew :androidApp:assembleDebug
 
 Index 01 recording and Mac dictation have been tested with an iPhone XR and a Nothing Phone (2). Both phones also transcribed saved ring audio with Whistle. Android emulator checks cover note creation and search, typing and saved phrases, QR pairing, and encrypted delivery to a test Mac.
 
+## Speak to your personal agent
+
+Open **Settings → Agent accounts** on the phone paired to the ring. Choose Grok Bot, Claude, ChatGPT or Muse, review the plugin’s permissions, and sign in through its settings. For Grok Bot, select your default bot. Return to Agent accounts and check **Address by name**. Use the same screen to manage sign-in or turn voice addressing off.
+
+While capturing a note, hold the ring and say “Grok Bot, check the build” or “Ask Claude to draft a reply.” Jotring sends the request to the named account and stores the plugin’s response on the note. Ring recordings destined for a text field still type into that field. Ordinary notes mentioning an agent stay in the notebook.
+
+Grok Bot exposes its latest reply. Jotring checks for a new reply after sending and labels it as the latest from that bot. For longer tasks, say “Grok Bot, read your latest reply.” Claude and Muse return delivery confirmations. ChatGPT can return a preview. Full answers for these destinations are available in the selected agent conversation. Headphone playback follows Jotring’s spoken-reply settings. Provider sign-ins can expire.
+
 ## Send transcripts to a webhook
 
 On iOS or Android, open **Settings → Webhook**, paste your HTTPS URL, add a bearer token if the receiver requires one, and tap **Save webhook**. The phone posts JSON such as `{"text":"Add tea to my shopping list"}` directly to your endpoint. It includes an `Idempotency-Key` header so your receiver can recognize duplicate deliveries. An HTTP 2xx response confirms receipt.

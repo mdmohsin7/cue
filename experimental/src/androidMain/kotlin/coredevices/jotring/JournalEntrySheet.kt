@@ -108,7 +108,8 @@ internal data class SavedCaptureSections(
     val focus = remember { FocusRequester() }
     val webhook by produceState(false, entry.id) { value = jotringAgent.title().isNotEmpty() }
     val revision by jotringAgent.statusChanges.collectAsState()
-    val delivery = remember(entry.id, revision) { jotringAgent.status(entry.id) }
+    val agentRevision by spokenAgents.statusChanges.collectAsState()
+    val delivery = remember(entry.id, revision, agentRevision) { spokenAgents.status(entry.id) ?: jotringAgent.status(entry.id) }
     DisposableEffect(entry.id) { onDispose { playback.stop() } }
     fun transcribe() {
         if (!provider.configured(ctx)) { choosingProvider = true; return }

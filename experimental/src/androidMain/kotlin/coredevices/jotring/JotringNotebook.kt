@@ -71,7 +71,7 @@ internal fun day(time: Long): String {
     return if (label == fmt.format(calendar.time)) "Yesterday" else label
 }
 private enum class Screen(val title: String) {
-    Welcome("Welcome"), Account("Account"), Recall("Chat"), Notebook("Jotring"), ListDetail("List"), Settings("Settings"), Agent("Webhook"), GestureAgent("Click, then hold"), Transcription("Transcription"), Keyboard("Keyboard"),
+    Welcome("Welcome"), Account("Account"), Recall("Chat"), Notebook("Jotring"), ListDetail("List"), Settings("Settings"), Agent("Webhook"), AgentAccounts("Agent accounts"), GestureAgent("Click, then hold"), Transcription("Transcription"), Keyboard("Keyboard"),
     Mac("Mac connection"), Ring("Your ring"), Setup("Getting started"), Dictation("Universal dictation"), History("Recent dictations"), PhonePractice("On this phone"), MacPractice("On my Mac")
 }
 
@@ -106,7 +106,7 @@ private enum class Screen(val title: String) {
     }
 }
 
-@Composable fun JotringNotebook(reminderEntry: String?, opened: () -> Unit) {
+@Composable fun JotringNotebook(reminderEntry: String?, agentAccounts: @Composable (String) -> Unit, opened: () -> Unit) {
     val ctx = LocalContext.current
     val prefs = remember { ctx.book() }
     var revision by remember { mutableIntStateOf(0) }
@@ -285,7 +285,11 @@ private enum class Screen(val title: String) {
                             }
                             Spacer(Modifier.height(26.dp))
                             SectionTitle("Chat")
-                            Panel { SpokenRepliesSetting(ctx, owner) }
+                            Panel {
+                                ControlRow("Agent accounts", Icons.Outlined.Send, "Address an agent by name", opensScreen = true) { openSetting(Screen.AgentAccounts) }
+                                HorizontalDivider()
+                                SpokenRepliesSetting(ctx, owner)
+                            }
                             Spacer(Modifier.height(24.dp))
                             SectionTitle("Devices")
                             Panel {
@@ -295,6 +299,7 @@ private enum class Screen(val title: String) {
                                 ControlRow("Mac connection", Icons.Outlined.LaptopMac, mac.label, opensScreen = true) { openSetting(Screen.Mac) }
                             }
                         }
+                        Screen.AgentAccounts -> agentAccounts(owner.orEmpty())
                         Screen.Agent -> WebhookSettings()
                         Screen.Transcription -> SpeechSettings(ctx)
                         Screen.Keyboard -> Column(Modifier.verticalScroll(rememberScrollState()).padding(top = 10.dp)) {
