@@ -170,6 +170,18 @@ internal data class SavedCaptureSections(
                                     val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, entry.text)
                                     ctx.startActivity(Intent.createChooser(share, null))
                                 })
+                                val grokAvailable = remember(ctx) {
+                                    Intent(Intent.ACTION_VIEW, android.net.Uri.parse("grokbot://app/v1/prompt"))
+                                        .resolveActivity(ctx.packageManager) != null
+                                }
+                                if (grokAvailable) DropdownMenuItem(text = { Text("Draft in Grok Bot") }, onClick = {
+                                    menu = false
+                                    val url = jotringAgent.grokDraftUrl(entry.text)
+                                    if (url == null) issue = "Grok Bot accepts drafts up to 1,000 characters."
+                                    else try {
+                                        ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                                    } catch (_: android.content.ActivityNotFoundException) { issue = "Couldn’t open Grok Bot." }
+                                })
                                 if (webhook) DropdownMenuItem(text = { Text("Send to webhook") }, enabled = !working, onClick = {
                                     menu = false; working = true
                                     scope.launch { try { jotringAgent.send(entry.id, entry.text, null) }
@@ -231,7 +243,13 @@ internal data class SavedCaptureSections(
             }
             if (clip != null) PlayRecording(entry.id, playback)
             if (working) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            if (issue.isNotEmpty() || delivery.isNotEmpty()) Text(issue.ifEmpty { delivery }, style = MaterialTheme.typography.bodySmall)
+            val session = remember(entry.id, revision) { jotringAgent.sessionUrl(entry.id) }
+            if (issue.isEmpty() && delivery == "Sent to Claude Code" && session != null) {
+                val handler = androidx.compose.ui.platform.LocalUriHandler.current
+                TextButton(onClick = { handler.openUri(session) }) { Text("Open Claude Code session") }
+            } else if (issue.isNotEmpty() || delivery.isNotEmpty()) {
+                Text(issue.ifEmpty { delivery }, style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
     if (confirmDiscard) AlertDialog(onDismissRequest = { confirmDiscard = false },

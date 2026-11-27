@@ -53,6 +53,8 @@ class IndexAgent {
     @Throws(Exception::class) suspend fun removeWebhook() = service.disconnect()
     @Throws(Exception::class) suspend fun setAskGesture(scope: String?) = service.setAskGesture(scope)
     @Throws(Exception::class) suspend fun setWebhookGesture(enabled: Boolean) = service.setGesture(enabled)
+    fun grokDraftUrl(text: String) = service.grokDraftUrl(text)
+    fun sessionUrl(id: String) = service.sessionUrl(id)
     fun status(id: String) = service.status(id)
     @Throws(Exception::class) suspend fun send(id: String, text: String, target: String?) = service.send(id, text, target)
 }

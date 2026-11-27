@@ -862,6 +862,18 @@ struct AgentSettings: View {
                         }
                     }.listRowBackground(IndexStyle.surface)
                 }
+                if editing {
+                    Section("Connect a personal agent") {
+                        DisclosureGroup("Grok Bot") {
+                            Text("On desktop, ask your bot to create a webhook routine that acts on the text field. Paste its POST to URL and key here. Read the result in your bot’s chat.")
+                            Link("Grok Bot setup", destination: URL(string: "https://docs.x.ai/grok-bot/skills-routines-and-automations#webhooks")!)
+                        }
+                        DisclosureGroup("Claude Code") {
+                            Text("Add an API trigger to a Claude Code routine. In its instructions, say how to use the incoming text. Paste its trigger URL and token here. Open the resulting Claude session from the note.")
+                            Link("Claude Code setup", destination: URL(string: "https://code.claude.com/docs/en/routines#add-an-api-trigger")!)
+                        }
+                    }.listRowBackground(IndexStyle.surface)
+                }
                 if !savedAddress.isEmpty {
                     Section {
                         Button("Remove webhook", role: .destructive) { confirmingRemoval = true }

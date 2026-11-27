@@ -408,7 +408,11 @@ struct NotebookEditor: View {
                         ProgressView("Transcribing…").font(.subheadline)
                     }
                     if sending { ProgressView("Sending…").font(.subheadline) }
-                    else if !deliveryStatus.isEmpty { Text(deliveryStatus).font(.caption).foregroundStyle(.secondary) }
+                    else if !deliveryStatus.isEmpty {
+                        if deliveryStatus == "Sent to Claude Code", let raw = IndexAgent().sessionUrl(id: entry.id), let url = URL(string: raw) {
+                            Link("Open Claude Code session", destination: url).font(.subheadline)
+                        } else { Text(deliveryStatus).font(.caption).foregroundStyle(.secondary) }
+                    }
                     if let issue { Text(issue).font(.callout).foregroundStyle(.red) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -448,6 +452,17 @@ struct NotebookEditor: View {
                                     } label: { Label("Summarize", systemImage: "text.alignleft") }.disabled(summarizing)
                                 }
                                 Button { sharing = true } label: { Label("Share text", systemImage: "square.and.arrow.up") }
+                                if UIApplication.shared.canOpenURL(URL(string: "grokbot://app/v1/prompt")!) {
+                                    Button {
+                                        guard let raw = IndexAgent().grokDraftUrl(text: entry.text), let url = URL(string: raw) else {
+                                            issue = "Grok Bot accepts drafts up to 1,000 characters."
+                                            return
+                                        }
+                                        UIApplication.shared.open(url) { opened in
+                                            if !opened { issue = "Couldn’t open Grok Bot." }
+                                        }
+                                    } label: { Label("Draft in Grok Bot", systemImage: "bubble.left") }
+                                }
                                 if webhookConfigured {
                                     Button(action: sendToWebhook) { Label("Send to webhook", systemImage: "paperplane") }
                                         .disabled(sending)

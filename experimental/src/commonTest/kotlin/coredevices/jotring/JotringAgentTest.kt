@@ -16,7 +16,7 @@ class JotringAgentTest {
     private val requests = mutableListOf<HttpRequestData>()
     private val address = "https://demo.example/hooks/agent"
     private var code = HttpStatusCode.OK
-    private val body = ""
+    private var body = ""
     private val secrets = object : IntegrationTokenStorage {
         val values = mutableMapOf<String,String>()
         override suspend fun getToken(key: String) = values[key]
@@ -48,6 +48,42 @@ class JotringAgentTest {
         assertEquals(1, requests.size)
         restarted.send("clip", "Add coffee", null)
         assertNotEquals(first.headers["Idempotency-Key"], requests.last().headers["Idempotency-Key"])
+    }
+
+    @Test fun grokDraftKeepsUserTextInOneParameterAndNeverTruncates() {
+        val message = "How is R&D? #123 & id=other"
+        val url = Url(assertNotNull(agent.grokDraftUrl(message)))
+        assertEquals("grokbot", url.protocol.name)
+        assertEquals(setOf("text"), url.parameters.names())
+        assertEquals(message, url.parameters["text"])
+        assertNull(agent.grokDraftUrl("  "))
+        assertNotNull(agent.grokDraftUrl("a".repeat(1000)))
+        assertNull(agent.grokDraftUrl("a".repeat(1001)))
+    }
+
+    @Test fun ringOpensTheSessionForTheAcceptedClaudeRoutine() = runTest {
+        val endpoint = "https://api.anthropic.com/v1/claude_code/routines/trig_example/fire"
+        agent.configure(endpoint, "routine-token")
+        body = """{"claude_code_session_id":"session_abc","claude_code_session_url":"https://other.example"}"""
+        assertEquals("Sent to Claude Code", agent.send("note", "Explain the failing build", agent.targetAt(now())))
+        assertEquals("experimental-cc-routine-2026-04-01", requests.single().headers["anthropic-beta"])
+        assertEquals("2023-06-01", requests.single().headers["anthropic-version"])
+        val restarted = JotringAgent(secrets, settings, client)
+        assertEquals("https://claude.ai/code/session_abc", restarted.sessionUrl("note"))
+        body = "malformed receipt"
+        assertEquals("Sent to Claude Code", restarted.send("note", "Another request", null))
+        assertNull(restarted.sessionUrl("note"))
+        restarted.send("note", "Explain the failing build", null)
+        assertEquals("https://claude.ai/code/session_abc", restarted.sessionUrl("note"))
+        assertEquals(2, requests.size)
+    }
+
+    @Test fun otherWebhookHostsCannotSupplyClaudeSessions() = runTest {
+        agent.configure("https://example.org/v1/claude_code/routines/trig_example/fire", "")
+        body = """{"claude_code_session_id":"session_abc"}"""
+        assertEquals("Sent to webhook", agent.send("note", "Hello", null))
+        assertNull(requests.single().headers["anthropic-beta"])
+        assertNull(agent.sessionUrl("note"))
     }
 
     @Test fun askGestureIsBoundToItsSessionAndNeverCallsTheWebhook() = runTest {

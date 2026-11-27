@@ -5,6 +5,7 @@ import coredevices.util.integrations.IntegrationTokenStorage
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.*
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.*
 import io.ktor.util.sha1
 import kotlinx.coroutines.CancellationException
@@ -20,6 +21,10 @@ import kotlin.uuid.Uuid
 
 @Serializable
 private data class AgentConnection(val endpoint: String, val token: String, val generation: String, val since: Long, val gesture: Boolean, val agentId: String, val kind: String = "openclaw", val title: String = "OpenClaw")
+
+// Match only the documented Anthropic trigger. Other endpoints keep the generic webhook contract.
+private val claudeRoutine = Regex("https://api[.]anthropic[.]com/v1/claude_code/routines/trig_[A-Za-z0-9_-]+/fire")
+private val claudeSessionId = Regex("session_[A-Za-z0-9_-]{1,128}")
 
 val jotringAgent by lazy {
     val dependencies = KoinPlatform.getKoin()
@@ -113,6 +118,16 @@ class JotringAgent internal constructor(
 
     fun status(id: String): String = settings.getString("jotring.agent.status.$id", "")
 
+    fun grokDraftUrl(text: String): String? {
+        val draft = text.trim()
+        if (draft.isEmpty() || draft.length > 1000) return null
+        return "grokbot://app/v1/prompt?text=" + draft.encodeURLParameter()
+    }
+
+    fun sessionUrl(id: String): String? = settings.getStringOrNull("jotring.agent.delivery.$id")
+        ?.let { settings.getStringOrNull("jotring.agent.accepted.$it.session") }
+        ?.takeIf(claudeSessionId::matches)?.let { "https://claude.ai/code/$it" }
+
     suspend fun send(id: String, text: String, boundTarget: String?): String = lock.withLock {
         val statusKey = "jotring.agent.status.$id"
         val message = text.trim()
@@ -126,13 +141,17 @@ class JotringAgent internal constructor(
                     val key = sha1(listOf(config.generation, id, message).joinToString("\u0000").encodeToByteArray()).toHexString()
                     val accepted = "jotring.agent.accepted.$key"
                     val attempted = "jotring.agent.attempted.$key"
-                    val success = "Sent to webhook"
+                    val isRoutine = claudeRoutine.matches(config.endpoint)
+                    val success = if (isRoutine) "Sent to Claude Code" else "Sent to webhook"
+                    settings.putString("jotring.agent.delivery.$id", key)
                     if (settings.getBoolean(accepted, false)) success
                     else if (boundTarget != null && settings.getBoolean(attempted, false))
                         "Delivery unconfirmed. Open the note before sending again."
                     else {
                         settings.putBoolean(attempted, true)
-                        val result = post(config, message, key, success)
+                        val result = post(config, message, key, success, isRoutine) { session ->
+                            settings.putString("$accepted.session", session)
+                        }
                         if (result == success) settings.putBoolean(accepted, true)
                         result
                     }
@@ -145,16 +164,31 @@ class JotringAgent internal constructor(
         result
     }
 
-    private suspend fun post(config: AgentConnection, message: String, key: String, success: String): String {
+    private suspend fun post(config: AgentConnection, message: String, key: String, success: String, isRoutine: Boolean, saveSession: (String) -> Unit): String {
         val payload = buildJsonObject { put("text", message) }
         val response = client.post(config.endpoint) {
             if (config.token.isNotEmpty()) bearerAuth(config.token)
+            if (isRoutine) {
+                header("anthropic-version", "2023-06-01")
+                header("anthropic-beta", "experimental-cc-routine-2026-04-01")
+            }
             header("Idempotency-Key", key)
             contentType(ContentType.Application.Json)
             setBody(payload.toString())
         }
         return when (response.status.value) {
-            in 200..299 -> success
+            in 200..299 -> {
+                if (isRoutine) {
+                    // The trigger has already accepted the request even if its receipt is unreadable.
+                    try {
+                        val receipt = Json.parseToJsonElement(response.bodyAsText()).jsonObject
+                        (receipt["claude_code_session_id"] as? JsonPrimitive)?.content
+                            ?.takeIf(claudeSessionId::matches)?.let(saveSession)
+                    } catch (cancel: CancellationException) { throw cancel }
+                    catch (_: Exception) { /* Keep the successful delivery receipt. */ }
+                }
+                success
+            }
             401, 403 -> "Webhook rejected the request. Check the token in Settings."
             404 -> "Webhook not found. Check the URL in Settings."
             else -> "Webhook returned HTTP ${response.status.value}. Review this note and retry."
