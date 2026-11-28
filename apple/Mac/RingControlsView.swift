@@ -45,6 +45,7 @@ struct RingControlsView: View {
                         Text("Save for later").font(.headline)
                         Text("Selected text is saved as a passage. With no selection, the window image syncs to your notebook and is analyzed for Recall. If you assigned another action to double-click, triple-click to highlight Save for later, then double-click to save.")
                             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        MacScreenRecordingAccess().font(.callout).buttonStyle(.link)
                     }
                 }
                 Divider()

@@ -380,6 +380,23 @@ struct NotebookView<Settings: View, Ring: View>: View {
                     ScreenshotSearchResult(match: match, cacheKey: session.generation + "/" + item.id) {
                         try await WindowImageTransfer.read(id: item.id, origin: session.origin, token: session.token, session: CloudTransport.shared.session)
                     }.id(session.generation + item.id)
+                } else if item.id.hasPrefix("saved-image-"), let session = account.session, notebook.cloudScope == session.scope {
+                    HStack(spacing: 12) {
+                        if let capture = SavedCaptureNote(id: item.id, text: text) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(capture.title).font(.headline).lineLimit(2)
+                                Text(capture.annotation.isEmpty ? capture.source : capture.annotation)
+                                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                            }
+                            .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                        } else {
+                            preview(text, matching: inSearch ? query : "").lineLimit(4)
+                                .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        ScreenshotThumbnail(cacheKey: session.generation + "/" + item.id, size: CGSize(width: 80, height: 60)) {
+                            try await WindowImageTransfer.read(id: item.id, origin: session.origin, token: session.token, session: CloudTransport.shared.session)
+                        }.id(session.generation + item.id)
+                    }
                 } else {
                     preview(text, matching: inSearch ? query : "").font(.body).lineSpacing(3).multilineTextAlignment(.leading)
                         .lineLimit(typeSize.isAccessibilitySize ? nil : 4)
@@ -391,7 +408,7 @@ struct NotebookView<Settings: View, Ring: View>: View {
             .shadow(color: .black.opacity(0.035), radius: 6, y: 3)
             .contentShape(Rectangle())
         }
-        .accessibilityLabel([match?.title, match?.phrase ?? text, time, length].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel([item.id.hasPrefix("saved-image-") ? "Screenshot" : nil, match?.title, match?.phrase ?? text, time, length].compactMap { $0 }.joined(separator: ", "))
         .task(id: audioOnly ? item.id : "") {
             guard audioOnly, recordingLengths[item.id] == nil,
                   let path = try? await IndexNoteAudio().recordingPath(id: item.id),

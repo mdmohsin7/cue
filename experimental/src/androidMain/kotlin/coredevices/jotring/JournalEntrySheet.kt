@@ -10,6 +10,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -284,23 +287,30 @@ internal data class SavedCaptureSections(
         return
     }
     Image(image, "Open saved screenshot", Modifier.fillMaxWidth().heightIn(max = 320.dp).clickable { expanded = true })
-    if (expanded) Dialog(onDismissRequest = { expanded = false }) {
-        Surface(shape = MaterialTheme.shapes.large) {
+    if (expanded) Dialog(onDismissRequest = { expanded = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize()) {
             Column(horizontalAlignment = Alignment.End) {
                 TextButton(onClick = { expanded = false }) { Text("Done") }
                 var zoom by remember { mutableFloatStateOf(1f) }
                 var offset by remember { mutableStateOf(Offset.Zero) }
-                Box(Modifier.fillMaxWidth().heightIn(max = 540.dp).clipToBounds().pointerInput(Unit) {
-                    detectTransformGestures { _, pan, scale, _ ->
-                        zoom = (zoom * scale).coerceIn(1f, 6f)
-                        val x = size.width * (zoom - 1) / 2
-                        val y = size.height * (zoom - 1) / 2
-                        offset = Offset((offset.x + pan.x).coerceIn(-x, x), (offset.y + pan.y).coerceIn(-y, y))
+                Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().onSizeChanged {
+                    zoom = 1f
+                    offset = Offset.Zero
+                }.pointerInput(image.width, image.height) {
+                    detectTransformGestures { centroid, pan, scale, _ ->
+                        val next = (zoom * scale).coerceIn(1f, 6f)
+                        val fit = minOf(size.width.toFloat() / image.width, size.height.toFloat() / image.height)
+                        val x = ((image.width * fit * next - size.width) / 2).coerceAtLeast(0f)
+                        val y = ((image.height * fit * next - size.height) / 2).coerceAtLeast(0f)
+                        val focus = centroid - Offset(size.width / 2f, size.height / 2f)
+                        val translation = focus + (offset - focus) * (next / zoom) + pan
+                        offset = Offset(translation.x.coerceIn(-x, x), translation.y.coerceIn(-y, y))
+                        zoom = next
                     }
                 }) {
-                    Image(image, "Saved screenshot", Modifier.fillMaxWidth().graphicsLayer {
+                    Image(image, "Saved screenshot", Modifier.fillMaxSize().graphicsLayer {
                         scaleX = zoom; scaleY = zoom; translationX = offset.x; translationY = offset.y
-                    })
+                    }, contentScale = ContentScale.Fit)
                 }
             }
         }

@@ -277,6 +277,36 @@ struct MacAccessibilityButton: View {
     }
 }
 
+struct MacScreenRecordingAccess: View {
+    @State private var granted = false
+    @AppStorage("JotringMacScreenRecordingRequested") private var requested = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if granted {
+                Label("Screen Recording enabled", systemImage: "checkmark.circle")
+                    .foregroundStyle(.secondary)
+            } else {
+                Button(requested ? "Open Screen Recording Settings…" : "Allow Screen Recording…") {
+                    if requested {
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    } else {
+                        requested = true
+                        _ = CGRequestScreenCaptureAccess()
+                    }
+                    granted = CGPreflightScreenCaptureAccess()
+                }.deskPointer()
+            }
+        }
+        .onAppear { granted = CGPreflightScreenCaptureAccess() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            granted = CGPreflightScreenCaptureAccess()
+        }
+    }
+}
+
 struct DeskNotebook: View {
     @ObservedObject var inbox: Inbox
     @ObservedObject var account: DeskAccount
@@ -284,7 +314,7 @@ struct DeskNotebook: View {
     @State private var selectedItem: String?
     @State private var chatDraft = ""
     @AppStorage("JotringAccountWelcomeComplete") private var welcomeComplete = false
-    @AppStorage("JotringMacAccessSetupPending") private var accessSetupPending = false
+    @AppStorage("JotringMacCaptureSetupComplete") private var accessSetupComplete = false
     @State private var reading: DeskEntry.ID?
     @State private var devicesOpen = false
     @State private var pairing = false
@@ -305,21 +335,37 @@ struct DeskNotebook: View {
     var body: some View {
         Group {
             if welcomeComplete || account.session != nil || !inbox.phones.isEmpty || !inbox.notebooks.isEmpty {
-                if accessSetupPending {
-                    VStack(alignment: .leading, spacing: 16) {
-                        Text("Use your ring in other apps").font(.title.bold())
-                        Text("Allow Accessibility so Jotring can type dictation at your cursor and send keyboard shortcuts to the app you’re using.")
-                        if inbox.accessibilityGranted {
-                            Label("Accessibility is enabled", systemImage: "checkmark.circle.fill").foregroundStyle(.secondary)
-                            Button("Continue") { accessSetupPending = false }.buttonStyle(.borderedProminent).deskPointer()
-                        } else {
-                            HStack {
-                                MacAccessibilityButton().buttonStyle(.borderedProminent).deskPointer()
-                                Button("Skip for now") { accessSetupPending = false }.deskPointer()
+                if !accessSetupComplete {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 20) {
+                            Text("Use your ring on this Mac").font(.title.bold())
+                            VStack(alignment: .leading, spacing: 7) {
+                                Label("Dictate and run shortcuts", systemImage: "keyboard").font(.headline)
+                                Text("Accessibility lets Jotring type at your cursor, run keyboard shortcuts, and save selected text.")
+                                    .foregroundStyle(.secondary)
+                                if inbox.accessibilityGranted {
+                                    Label("Accessibility enabled", systemImage: "checkmark.circle").foregroundStyle(.secondary)
+                                } else {
+                                    MacAccessibilityButton().deskPointer()
+                                }
                             }
-                        }
-                    }.frame(maxWidth: 370, alignment: .leading).padding(32)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity).background(DeskStyle.page)
+                            Divider()
+                            VStack(alignment: .leading, spacing: 7) {
+                                Label("Save a window with the ring", systemImage: "macwindow").font(.headline)
+                                Text("With no text selected, double-click the ring to save a screenshot of the front window. macOS calls this permission Screen Recording.")
+                                    .foregroundStyle(.secondary)
+                                MacScreenRecordingAccess()
+                            }
+                            Divider()
+                            HStack {
+                                Text("You can change these later in Ring controls.").font(.callout).foregroundStyle(.secondary)
+                                Spacer()
+                                Button("Continue") { accessSetupComplete = true }
+                                    .buttonStyle(DeskActionButton(prominent: true))
+                            }
+                        }.frame(maxWidth: 450, alignment: .leading).padding(32)
+                         .frame(maxWidth: .infinity)
+                    }.frame(minWidth: 560, minHeight: 370).background(DeskStyle.page)
                 } else {
                     notebook
                 }
@@ -335,7 +381,6 @@ struct DeskNotebook: View {
                     }.frame(maxWidth: 360, alignment: .leading).padding(32)
                         .frame(maxWidth: .infinity)
                 }.frame(minWidth: 560, minHeight: 368).background(DeskStyle.page)
-                .onAppear { accessSetupPending = true }
             }
         }.onReceive(NotificationCenter.default.publisher(for: ReminderDelegate.opened)) { _ in
             openReminder()

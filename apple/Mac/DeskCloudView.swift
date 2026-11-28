@@ -139,13 +139,29 @@ struct DeskCloudView: View {
                                         .accessibilityAddTraits(.isHeader).padding(.top, 18).padding(.bottom, 6)
                                     ForEach(grouped[day] ?? []) { note in
                                         Button { reading = note.id } label: {
-                                            let isImage = !query.isEmpty && (note.id.hasPrefix("saved-image-") || account.windowImage(for: note.id) != nil)
+                                            let file = account.windowImage(for: note.id)
+                                            let isImage = note.id.hasPrefix("saved-image-") || file != nil
                                             HStack(alignment: isImage ? .center : .firstTextBaseline, spacing: 12) {
-                                                if isImage, let scope = account.notebookScope,
-                                                   let match = ScreenshotSearchMatch(text: note.text, description: note.image_description, query: query) {
-                                                    ScreenshotSearchResult(match: match, cacheKey: scope + "/" + note.id, localFile: account.windowImage(for: note.id)) {
-                                                        try await account.fetchWindowImage(note.id)
-                                                    }.id(scope + note.id)
+                                                if isImage, let scope = account.notebookScope {
+                                                    let imageKey = scope + "/" + note.id
+                                                    if !query.isEmpty, let match = ScreenshotSearchMatch(text: note.text, description: note.image_description, query: query) {
+                                                        ScreenshotSearchResult(match: match, cacheKey: imageKey, localFile: file) {
+                                                            try await account.fetchWindowImage(note.id)
+                                                        }.id(imageKey)
+                                                    } else {
+                                                        VStack(alignment: .leading, spacing: 3) {
+                                                            if let capture = SavedCaptureNote(id: note.id, text: note.text) {
+                                                                Text(capture.title).font(.headline).lineLimit(2)
+                                                                Text(capture.annotation.isEmpty ? capture.source : capture.annotation)
+                                                                    .font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                                                            } else {
+                                                                Text(note.text).lineLimit(2)
+                                                            }
+                                                        }.frame(maxWidth: .infinity, alignment: .leading)
+                                                        ScreenshotThumbnail(cacheKey: imageKey, localFile: file, size: CGSize(width: 80, height: 60)) {
+                                                            try await account.fetchWindowImage(note.id)
+                                                        }.id(imageKey)
+                                                    }
                                                 } else {
                                                     Text(note.text).font(.system(size: 15)).lineSpacing(2)
                                                         .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)

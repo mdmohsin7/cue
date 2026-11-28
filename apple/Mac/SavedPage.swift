@@ -23,8 +23,7 @@ extension SavedCaptureNote {
         var note = try await metadata(in: app)
         guard note.excerpt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return note }
         guard CGPreflightScreenCaptureAccess() else {
-            _ = CGRequestScreenCaptureAccess()
-            throw RingActionError("Allow Screen Recording for Jotring in System Settings, then save this window again.")
+            throw RingActionError("To save a screenshot, enable Screen Recording in Jotring → Ring controls, then double-click again.")
         }
         func isOriginalWindow() -> Bool {
             originalWindow != nil && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid && frontWindowID(pid) == originalWindow

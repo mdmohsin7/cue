@@ -55,6 +55,20 @@ private object Thumbnails : LruCache<String, Bitmap>(6 * 1024 * 1024) {
 }
 
 @Composable internal fun ScreenshotSearchResult(match: ScreenshotMatch, account: CloudAccount, id: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        ScreenshotThumbnail(account, id, Modifier.size(58.dp, 44.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            match.title?.let { Text(it, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            Text(buildAnnotatedString {
+                append(match.before)
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(match.hit) }
+                append(match.after)
+            }, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable internal fun ScreenshotThumbnail(account: CloudAccount, id: String, modifier: Modifier) {
     val key = account.owner + "/" + id
     val bitmap by produceState(Thumbnails.get(key), key) {
         if (value != null) return@produceState
@@ -65,20 +79,10 @@ private object Thumbnails : LruCache<String, Bitmap>(6 * 1024 * 1024) {
             value = thumbnail
         } catch (_: IOException) { /* Keep the matching phrase readable offline. */ }
     }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.size(58.dp, 44.dp).clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
-            contentAlignment = Alignment.Center) {
-            val image = bitmap
-            if (image != null) Image(image.asImageBitmap(), null, Modifier.fillMaxSize())
-            else Icon(Icons.Outlined.Image, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            match.title?.let { Text(it, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            Text(buildAnnotatedString {
-                append(match.before)
-                withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(match.hit) }
-                append(match.after)
-            }, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
-        }
+    Box(modifier.clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center) {
+        val image = bitmap
+        if (image != null) Image(image.asImageBitmap(), "Screenshot", Modifier.fillMaxSize())
+        else Icon(Icons.Outlined.Image, "Screenshot", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

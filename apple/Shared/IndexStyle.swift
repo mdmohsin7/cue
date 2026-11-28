@@ -88,13 +88,6 @@ struct ScreenshotSearchResult: View {
     let cacheKey: String
     var localFile: URL? = nil
     let load: () async throws -> Data
-    @State private var thumbnail: CGImage?
-    private static let cache: NSCache<NSString, CGImage> = {
-        let cache = NSCache<NSString, CGImage>()
-        cache.totalCostLimit = 6 * 1024 * 1024
-        return cache
-    }()
-
     private var highlighted: AttributedString {
         var phrase = AttributedString(match.before)
         var hit = AttributedString(match.hit)
@@ -106,28 +99,45 @@ struct ScreenshotSearchResult: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 6).fill(IndexStyle.rule.opacity(0.32))
-                if let thumbnail {
-                    Image(decorative: thumbnail, scale: 1).resizable().scaledToFit()
-                } else {
-                    Image(systemName: "photo").foregroundStyle(.secondary)
-                }
-            }
-            .frame(width: 58, height: 44)
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(IndexStyle.rule.opacity(0.6), lineWidth: 0.5) }
-            .accessibilityHidden(true)
+            ScreenshotThumbnail(cacheKey: cacheKey, localFile: localFile, load: load)
             VStack(alignment: .leading, spacing: 3) {
                 if let title = match.title { Text(title).font(.subheadline.weight(.medium)).lineLimit(1) }
                 Text(highlighted).font(.subheadline).lineLimit(3)
             }.multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+}
+
+struct ScreenshotThumbnail: View {
+    let cacheKey: String
+    var localFile: URL? = nil
+    var size = CGSize(width: 58, height: 44)
+    let load: () async throws -> Data
+    @State private var thumbnail: CGImage?
+    private static let cache: NSCache<NSString, CGImage> = {
+        let cache = NSCache<NSString, CGImage>()
+        cache.totalCostLimit = 6 * 1024 * 1024
+        return cache
+    }()
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 6).fill(IndexStyle.rule.opacity(0.32))
+            if let thumbnail {
+                Image(decorative: thumbnail, scale: 1).resizable().scaledToFit()
+            } else {
+                Image(systemName: "photo").foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(IndexStyle.rule.opacity(0.6), lineWidth: 0.5) }
+        .accessibilityHidden(true)
         .task(id: cacheKey) {
             thumbnail = Self.cache.object(forKey: cacheKey as NSString)
             guard thumbnail == nil else { return }
             do {
-                // Let rapid typing settle before starting a private image request.
+                // Skip requests for rows that scroll offscreen immediately.
                 try await Task.sleep(nanoseconds: 150_000_000)
                 let data = localFile == nil ? try await load() : nil
                 try Task.checkCancellation()
@@ -156,16 +166,24 @@ struct ScreenshotSearchResult: View {
 
 struct WindowImagePreview: View {
     let load: () async throws -> Data
-    @State private var image: Image?
-    @State private var size: CGSize = .zero
+    #if os(macOS)
+    @State private var bitmap: NSImage?
+    #else
+    @State private var bitmap: UIImage?
+    #endif
     @State private var failed = false
     @State private var attempt = 0
     @State private var expanded = false
 
     var body: some View {
         Group {
-            if let image {
+            if let bitmap {
                 Button { expanded = true } label: {
+                    #if os(macOS)
+                    let image = Image(nsImage: bitmap)
+                    #else
+                    let image = Image(uiImage: bitmap)
+                    #endif
                     image.resizable().scaledToFit().frame(maxHeight: 360).clipShape(RoundedRectangle(cornerRadius: 8))
                 }.buttonStyle(.plain).accessibilityLabel("Open saved screenshot")
             } else if failed {
@@ -181,24 +199,86 @@ struct WindowImagePreview: View {
                 try Task.checkCancellation()
                 #if os(macOS)
                 guard let bitmap = NSImage(data: data) else { throw URLError(.cannotDecodeContentData) }
-                image = Image(nsImage: bitmap)
                 #else
                 guard let bitmap = UIImage(data: data) else { throw URLError(.cannotDecodeContentData) }
-                image = Image(uiImage: bitmap)
                 #endif
-                size = bitmap.size
+                self.bitmap = bitmap
             } catch { if !Task.isCancelled { failed = true } }
         }
+        #if os(macOS)
         .sheet(isPresented: $expanded) {
             VStack(alignment: .trailing) {
                 Button("Done") { expanded = false }.padding()
                 ScrollView([.horizontal, .vertical]) {
-                    image?.resizable().frame(width: size.width, height: size.height)
+                    if let bitmap { Image(nsImage: bitmap).resizable().frame(width: bitmap.size.width, height: bitmap.size.height) }
                 }
             }
-            #if os(macOS)
             .frame(minWidth: 580, minHeight: 420)
-            #endif
         }
+        #else
+        .fullScreenCover(isPresented: $expanded) {
+            VStack(spacing: 0) {
+                HStack {
+                    Spacer()
+                    Button("Done") { expanded = false }.padding()
+                }
+                if let bitmap { FittedScreenshot(image: bitmap) }
+            }
+            .background(Color(uiColor: .systemBackground))
+        }
+        #endif
     }
 }
+
+#if os(iOS)
+private struct FittedScreenshot: UIViewRepresentable {
+    let image: UIImage
+
+    func makeUIView(context: Context) -> ScreenshotScrollView { ScreenshotScrollView(image: image) }
+    func updateUIView(_ view: ScreenshotScrollView, context: Context) {}
+}
+
+private final class ScreenshotScrollView: UIScrollView, UIScrollViewDelegate {
+    private let photo: UIImageView
+    private var fittedViewport = CGSize.zero
+
+    init(image: UIImage) {
+        photo = UIImageView(image: image)
+        super.init(frame: .zero)
+        delegate = self
+        maximumZoomScale = 6
+        contentInsetAdjustmentBehavior = .never
+        showsHorizontalScrollIndicator = false
+        showsVerticalScrollIndicator = false
+        photo.contentMode = .scaleAspectFit
+        photo.isAccessibilityElement = true
+        photo.accessibilityLabel = "Saved screenshot"
+        addSubview(photo)
+    }
+
+    required init?(coder: NSCoder) { fatalError("Use init(image:)") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let viewport = bounds.size
+        guard viewport.width > 0, viewport.height > 0, viewport != fittedViewport,
+              let size = photo.image?.size, size.width > 0, size.height > 0 else { return }
+        fittedViewport = viewport
+        setZoomScale(1, animated: false)
+        let fit = min(viewport.width / size.width, viewport.height / size.height)
+        photo.frame = CGRect(origin: .zero, size: CGSize(width: size.width * fit, height: size.height * fit))
+        contentSize = photo.frame.size
+        centerPhoto()
+        contentOffset = CGPoint(x: -contentInset.left, y: -contentInset.top)
+    }
+
+    func viewForZooming(in scrollView: UIScrollView) -> UIView? { photo }
+    func scrollViewDidZoom(_ scrollView: UIScrollView) { centerPhoto() }
+
+    private func centerPhoto() {
+        let x = max(0, (bounds.width - photo.frame.width) / 2)
+        let y = max(0, (bounds.height - photo.frame.height) / 2)
+        contentInset = UIEdgeInsets(top: y, left: x, bottom: y, right: x)
+    }
+}
+#endif

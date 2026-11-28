@@ -17,7 +17,7 @@ import java.text.DateFormat
 import java.util.Date
 
 @Composable internal fun JournalHome(entries: List<Entry>, search: String, searchChanged: (String) -> Unit,
-    searchAccount: CloudAccount?, paired: Boolean, activity: String, needsKey: Boolean, transcription: () -> Unit,
+    notebookAccount: CloudAccount?, paired: Boolean, activity: String, needsKey: Boolean, transcription: () -> Unit,
     ring: () -> Unit, settings: () -> Unit, note: (String) -> Unit, chat: () -> Unit,
     tab: HomeTab, select: (HomeTab) -> Unit, collection: @Composable () -> Unit) {
     val prefs = androidx.compose.ui.platform.LocalContext.current.book()
@@ -77,13 +77,27 @@ import java.util.Date
                         colors = CardDefaults.cardColors(containerColor = colors.surfaceContainer)) {
                         Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            val sourceId = if (searchAccount != null && prefs.getString("cloud.owner." + entry.id, null) == searchAccount.owner)
+                            val sourceId = if (notebookAccount != null && prefs.getString("cloud.owner." + entry.id, null) == notebookAccount.owner)
                                 prefs.getString("cloud.id." + entry.id, entry.id) else null
                             val match = remember(entry, search, sourceId) {
                                 if (sourceId?.startsWith("saved-image-") == true) screenshotMatch(entry.text, entry.imageDescription, search.trim()) else null
                             }
-                            if (match != null && searchAccount != null && sourceId != null) {
-                                key(searchAccount.owner, sourceId) { ScreenshotSearchResult(match, searchAccount, sourceId) }
+                            if (match != null && notebookAccount != null && sourceId != null) {
+                                key(notebookAccount.owner, sourceId) { ScreenshotSearchResult(match, notebookAccount, sourceId) }
+                            } else if (sourceId?.startsWith("saved-image-") == true && notebookAccount != null) {
+                                val capture = remember(sourceId, entry.text) { SavedCaptureSections.read(sourceId, entry.text) }
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text(capture?.title ?: entry.text, style = MaterialTheme.typography.titleMedium,
+                                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        if (capture != null) Text(capture.annotation.ifBlank { capture.source },
+                                            style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
+                                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    key(notebookAccount.owner, sourceId) {
+                                        ScreenshotThumbnail(notebookAccount, sourceId, Modifier.size(80.dp, 60.dp))
+                                    }
+                                }
                             } else {
                                 Text(entry.text.ifBlank { "Voice note" }, maxLines = 4,
                                     overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
