@@ -4,9 +4,12 @@ import android.content.Context
 import coredevices.jotring.MacLink
 import org.koin.mp.KoinPlatform
 
-internal actual fun routeMacClickPreview(observed: Long, hint: RingClickHint) {
-    MacLink.previewClicks(KoinPlatform.getKoin().get<Context>(), observed, hint)
+internal actual fun routeMacClickPreview(observed: Long, hint: RingClickHint, collection: Int?) {
+    MacLink.previewClicks(KoinPlatform.getKoin().get<Context>(), observed, hint, collection)
 }
 
-internal actual fun routeMacClicks(count: Int, released: Long): Boolean =
-    MacLink.routeClicks(KoinPlatform.getKoin().get<Context>(), count, released)
+internal actual fun routeMacCommand(command: MacRingCommand, released: Long, collectionStart: Int?): Boolean =
+    MacLink.routeCommand(KoinPlatform.getKoin().get<Context>(), command, released, collectionStart)
+
+actual fun macPickerOpen(released: Long): Boolean =
+    MacLink.pickerOpen(KoinPlatform.getKoin().get<Context>(), released)

@@ -172,7 +172,7 @@ struct RingConsole: View {
                     if mac.credential != nil {
                         Divider()
                         Toggle(isOn: $macRingControls) {
-                            gestureRow("Mac ring controls", "Send double and triple clicks to your paired Mac", "desktopcomputer")
+                            gestureRow("Mac ring controls", "Double-tap to choose an action, tap to cycle, then double-tap to run", "desktopcomputer")
                         }
                         .tint(IndexStyle.toggleOn)
                         .onChange(of: macRingControls) { _ in mac.check() }
@@ -182,7 +182,7 @@ struct RingConsole: View {
                     } else {
                         Divider()
                         NavigationLink(destination: Form { PairMacSection() }.indexFormSurface().navigationTitle("Mac connection")) {
-                            gestureRow("Set up Mac ring controls", "Pair a Mac to send it double and triple clicks", "desktopcomputer")
+                            gestureRow("Set up Mac ring controls", "Pair a Mac to control app actions with the ring", "desktopcomputer")
                         }.buttonStyle(.plain)
                     }
                 }

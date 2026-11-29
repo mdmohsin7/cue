@@ -83,44 +83,130 @@ final class PairedMac: ObservableObject {
         return context
     }
 
+    #if DEBUG
+    private var clickReceipts: [Int: (count: Int, time: TimeInterval)] = [:]
+    #endif
+
+    private var preparedClick: NWConnection?
+
+    func prepareClickConnection() {
+        guard preparedClick == nil, prefs.bool(forKey: "mac.ringControls"), let credential,
+              ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue else { return }
+        let connection = NWConnection(to: MacService.endpoint(MacService.name(for: credential)), using: .tcp)
+        preparedClick = connection
+        connection.start(queue: .main)
+        // The Mac closes an unused exchange after eight seconds. Keep one ready
+        // while a confirmed picker is open, renewing before the server timeout.
+        let remaining = prefs.double(forKey: "mac.pickerUntil") / 1000 - Date().timeIntervalSince1970
+        let lifetime = remaining > 0 ? min(6, remaining) : 1.5
+        DispatchQueue.main.asyncAfter(deadline: .now() + lifetime) { [weak self] in
+            guard self?.preparedClick === connection else { return }
+            self?.preparedClick = nil
+            connection.cancel()
+            if let self, UIApplication.shared.applicationState == .active,
+               self.prefs.double(forKey: "mac.pickerUntil") / 1000 > Date().timeIntervalSince1970 {
+                self.prepareClickConnection()
+            }
+        }
+    }
+
+    func receivedRingBroadcast(count: Int, index: Int) {
+        guard prefs.bool(forKey: "mac.ringControls"), let key = credential else { return }
+        let start = ProcessInfo.processInfo.systemUptime
+        let observed = Date().timeIntervalSince1970
+        let packet: [String: Any] = ["type": "ring.firmwareClicks", "wantsPageReceipt": true, "collectionCount": count,
+                                     "collectionStart": index, "observed": observed]
+        guard let data = try? JSONSerialization.data(withJSONObject: packet) else { return }
+        #if DEBUG
+        clickReceipts[index] = (count, start)
+        NSLog("JotringPicker radio clicks=%d end=%d", count, index)
+        #endif
+        let connection = preparedClick
+        preparedClick = nil
+        send(data, credential: key, startedConnection: connection) { reply in
+            guard self.credential == key else { return }
+            let receipt = reply.flatMap { try? JSONDecoder().decode(PageGestureReply.self, from: $0) }
+            if let receipt, receipt.accepted { self.updatePicker(receipt, at: observed) }
+            #if DEBUG
+            let accepted = receipt?.accepted ?? reply.flatMap { try? JSONDecoder().decode(Bool.self, from: $0) }
+            NSLog("JotringPicker radioAck clicks=%d end=%d ms=%d result=%@", count, index,
+                  Int((ProcessInfo.processInfo.systemUptime - start) * 1000), String(describing: accepted))
+            #endif
+        }
+    }
+
+    private func updatePicker(_ receipt: PageGestureReply, at seconds: Double) {
+        let milliseconds = seconds * 1000
+        guard milliseconds >= prefs.double(forKey: "mac.pickerGesture") else { return }
+        prefs.set(milliseconds, forKey: "mac.pickerGesture")
+        prefs.set((receipt.pickerUntil ?? 0) * 1000, forKey: "mac.pickerUntil")
+        if let until = receipt.pickerUntil, until > Date().timeIntervalSince1970,
+           UIApplication.shared.applicationState == .active {
+            prepareClickConnection()
+        } else {
+            preparedClick?.cancel()
+            preparedClick = nil
+        }
+    }
+
     private var requestID = UUID()
 
     private var notebookSubscription: AnyCancellable?
 
     @Published private(set) var clickStatus = ""
     private var previewSubscription: AnyCancellable?
+    private var commandTail: Task<Void, Never>?
     private var clickSubscription: AnyCancellable?
     init() {
         loadPairing()
         previewSubscription = NotificationCenter.default.publisher(for: Notification.Name("JotringMacClickPreview"))
             .receive(on: DispatchQueue.main).sink { [weak self] note in
                 guard let self, self.prefs.bool(forKey: "mac.ringControls"), let key = self.credential,
-                      let observed = note.object as? NSNumber, let type = note.userInfo?["type"] as? String,
-                      let data = try? JSONSerialization.data(withJSONObject: [
-                        "type": type, "observed": observed.doubleValue / 1000, "wantsPageReceipt": type == "ring.twoPresses"
-                      ]) else { return }
-                self.send(data, credential: key) { reply in
-                    if self.credential == key, type == "ring.twoPresses", let reply,
-                       (try? JSONDecoder().decode(PageGestureReply.self, from: reply))?.savingPage == true {
-                        self.rememberGesture(released: observed.doubleValue / 1000, saving: true)
-                    }
-                }
+                      let observed = note.object as? NSNumber, let type = note.userInfo?["type"] as? String else { return }
+                if type == "ring.pickerStep" || type == "ring.broadcastStep",
+                   Bundle.main.object(forInfoDictionaryKey: "JotringClickBroadcastFirmware") as? String == "YES" { return }
+                var packet: [String: Any] = ["type": type, "observed": observed.doubleValue / 1000]
+                packet["collectionStart"] = note.userInfo?["collectionStart"]
+                guard let data = try? JSONSerialization.data(withJSONObject: packet) else { return }
+                self.send(data, credential: key) { _ in }
             }
         clickSubscription = NotificationCenter.default.publisher(for: Notification.Name("JotringMacClicks"))
             .receive(on: DispatchQueue.main).sink { [weak self] note in
                 guard let self, self.prefs.bool(forKey: "mac.ringControls"), let key = self.credential,
-                      let count = note.userInfo?["count"] as? NSNumber, let released = note.object as? NSNumber,
-                      let data = try? JSONSerialization.data(withJSONObject: [
-                        "type": "ring.clicks", "count": count, "released": released.doubleValue / 1000, "wantsPageReceipt": count.intValue == 2
-                      ]) else { return }
-                if count.intValue == 2, self.prefs.bool(forKey: "voice.pageRecovery") {
-                    self.rememberGesture(released: released.doubleValue / 1000, saving: true)
-                }
-                self.clickStatus = "Sending ring clicks to " + self.computerName + "…"
-                self.send(data, credential: key) { reply in
+                      let command = note.userInfo?["command"] as? String, let released = note.object as? NSNumber else { return }
+                let collection = note.userInfo?["collectionStart"] as? NSNumber
+                let previous = self.commandTail
+                self.commandTail = Task { @MainActor in
+                    await previous?.value
+                    guard self.credential == key, self.prefs.bool(forKey: "mac.ringControls"),
+                          Date().timeIntervalSince1970 - released.doubleValue / 1000 <= 6 else { return }
+                    var packet: [String: Any] = ["type": "ring.command", "command": command,
+                                                 "released": released.doubleValue / 1000, "sentAt": Date().timeIntervalSince1970, "wantsPageReceipt": true]
+                    packet["collectionStart"] = collection
+                    guard let data = try? JSONSerialization.data(withJSONObject: packet) else { return }
+                    if command == "activate", self.prefs.bool(forKey: "voice.pageRecovery") {
+                        self.rememberGesture(released: released.doubleValue / 1000, saving: true)
+                    }
+                    self.clickStatus = "Sending ring clicks to " + self.computerName + "…"
+                    let reply: Data? = await withCheckedContinuation { continuation in
+                        self.send(data, credential: key) { continuation.resume(returning: $0) }
+                    }
                     guard self.credential == key else { return }
                     if let reply, let result = try? JSONDecoder().decode(PageGestureReply.self, from: reply) {
-                        self.rememberGesture(released: released.doubleValue / 1000, saving: result.savingPage)
+                        #if DEBUG
+                        if let collection, let sample = self.clickReceipts[collection.intValue & 255],
+                           ["cycle": 1, "activate": 2, "favorite": 3][command] == sample.count {
+                            let elapsed = Int((ProcessInfo.processInfo.systemUptime - sample.time) * 1000)
+                            if (0..<6000).contains(elapsed) {
+                                NSLog("JotringPicker commandAck %@ collection=%d radioToAckMs=%d accepted=%d",
+                                      command, collection.intValue, elapsed, result.accepted ? 1 : 0)
+                            }
+                        }
+                        #endif
+                        if command != "cycle" {
+                            self.rememberGesture(released: released.doubleValue / 1000, saving: result.savingPage)
+                        }
+                        self.updatePicker(result, at: released.doubleValue / 1000)
                     }
                     if let reply, let accepted = (try? JSONDecoder().decode(PageGestureReply.self, from: reply))?.accepted ?? (try? JSONDecoder().decode(Bool.self, from: reply)) {
                         self.clickStatus = accepted ? "Mac received the gesture." : "Mac received the gesture. Check Ring controls on the Mac."
@@ -261,8 +347,12 @@ final class PairedMac: ObservableObject {
     }
 
     private func resetPeer() {
+        preparedClick?.cancel()
+        preparedClick = nil
         clickStatus = ""
         prefs.removeObject(forKey: gestureKey)
+        prefs.removeObject(forKey: "mac.pickerGesture")
+        prefs.removeObject(forKey: "mac.pickerUntil")
         prefs.removeObject(forKey: "voice.pageRecovery")
         prefs.removeObject(forKey: "mac.ringControls")
         if let credential, let key = Envelope.key(credential),
@@ -315,11 +405,11 @@ final class PairedMac: ObservableObject {
     }
 
     // Preserve delivery to a pre-Bonjour receiver until the updated Mac answers its first challenge.
-    func send(_ data: Data, credential: String, completion: @escaping (Data?) -> Void) {
+    func send(_ data: Data, credential: String, startedConnection: NWConnection? = nil, completion: @escaping (Data?) -> Void) {
         guard let key = Envelope.key(credential) else { completion(nil); return }
         let data = identified(data)
         let endpoint = MacService.endpoint(MacService.name(for: credential))
-        MacExchange.send(data, to: endpoint, key: key) { reply in
+        MacExchange.send(data, to: endpoint, key: key, startedConnection: startedConnection) { reply in
             guard reply == nil, self.credential == credential, let host = self.prefs.string(forKey: "voice.host"),
                   !host.isEmpty else { completion(reply); return }
             MacExchange.send(data, to: .hostPort(host: NWEndpoint.Host(host), port: 47391), key: key, completion: completion)

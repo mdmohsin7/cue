@@ -62,6 +62,7 @@ internal object CaptureState : KoinComponent {
                 fun matches(other: String) = other.replace(":", "").equals(id.replace(":", ""), true)
                 val evidence = RingCaptureEvidence()
                 val clickPreview = coredevices.ring.service.RingClickPreview()
+                val pickerBroadcasts = coredevices.ring.service.RingPickerBroadcasts()
                 fun publish() {
                     val activePress = evidence.pressedAt.takeUnless { evidence.receiving }
                     if (press.value != activePress) {
@@ -81,7 +82,8 @@ internal object CaptureState : KoinComponent {
                     val now = System.currentTimeMillis()
                     when (signal) {
                         is Signal.Packet -> {
-                            clickPreview.packet(signal.held, signal.count, signal.time, now)
+                            clickPreview.packet(signal.held, signal.time, now)
+                            pickerBroadcasts.packet(signal.held, signal.count, signal.time, now)
                             evidence.packet(signal.held, signal.count, signal.time, signal.direct, now)
                         }
                         is Signal.Audio -> evidence.audio(signal.time, now)

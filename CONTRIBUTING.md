@@ -1,3 +1,11 @@
+# Contributing to Jotring
+
+Open a [Jotring issue or pull request](https://github.com/mdmohsin7/jotring). For a code change, describe what changed, which platforms it affects, and how you tested it.
+
+## Contributing upstream
+
+The guidance below comes from Core Devices and applies when submitting changes to its libpebble3 project.
+
 ### Contributing code to libpebble3
 
 Everyone is welcome to contribute code to libpebble3, provided that they are willing to license their contributions to Core Devices under a [Contributor License Agreement](https://cla-assistant.io/coredevices/libpebble3) (CLA). This ensures that their contribution will be made available under an OSI-approved open-source license, currently licensed under GNU GPLv3.

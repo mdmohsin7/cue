@@ -136,9 +136,9 @@ enum MacCredential {
 // The receiver accepts one length-prefixed encrypted request and returns an encrypted reply to EOF.
 enum MacExchange {
     static func send(_ data: Data, to endpoint: NWEndpoint, key: SymmetricKey,
-                     timeout: TimeInterval = 3, completion: @escaping (Data?) -> Void) {
+                     startedConnection: NWConnection? = nil, timeout: TimeInterval = 3, completion: @escaping (Data?) -> Void) {
         guard let body = try? Envelope.seal(data, key: key), body.count <= 131072 else { completion(nil); return }
-        let connection = NWConnection(to: endpoint, using: .tcp)
+        let connection = startedConnection ?? NWConnection(to: endpoint, using: .tcp)
         var finished = false
         func finish(_ data: Data?) {
             guard !finished else { return }
@@ -160,7 +160,7 @@ enum MacExchange {
         var length = UInt32(body.count).bigEndian
         let frame = withUnsafeBytes(of: &length) { Data($0) } + body
         connection.stateUpdateHandler = { if case .failed = $0 { finish(nil) } }
-        connection.start(queue: .main)
+        if startedConnection == nil { connection.start(queue: .main) }
         connection.send(content: frame, completion: .contentProcessed { error in
             if error == nil { read() } else { finish(nil) }
         })

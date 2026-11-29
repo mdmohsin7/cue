@@ -1,5 +1,7 @@
 package coredevices.jotring
 
+import coredevices.ring.service.MacRingCommand
+import kotlinx.coroutines.channels.Channel
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
@@ -44,28 +46,49 @@ internal object MacLink {
         prefs.edit().putStringSet("mac.pageGestures", updated.distinct().sorted().takeLast(256).map(Long::toString).toSet()).apply()
     }
 
-    fun previewClicks(ctx: Context, observed: Long, hint: coredevices.ring.service.RingClickHint) {
+    @Synchronized private fun rememberPicker(ctx: Context, key: String, released: Long, until: Long) {
+        val prefs = ctx.book()
+        if (Secrets.read(ctx, "mac") == key && released >= prefs.getLong("mac.pickerGesture", 0L)) {
+            prefs.edit().putLong("mac.pickerGesture", released).putLong("mac.pickerUntil", until).apply()
+        }
+    }
+
+    fun pickerOpen(ctx: Context, released: Long): Boolean = with(ctx.book()) {
+        getBoolean("mac.ringControls", false) && released >= getLong("mac.pickerGesture", 0L) && released <= getLong("mac.pickerUntil", 0L)
+    }
+
+    fun previewClicks(ctx: Context, observed: Long, hint: coredevices.ring.service.RingClickHint, collection: Int?) {
         if (!ctx.book().getBoolean("mac.ringControls", false)) return
         scope.launch {
             val key = Secrets.read(ctx, "mac") ?: return@launch
             runCatching {
-                val reply = exchange(ctx, serviceName(key), key, JSONObject().put("type", hint.wireType)
-                    .put("observed", observed / 1000.0).put("wantsPageReceipt", hint.wireType == "ring.twoPresses"))
-                if (hint.wireType == "ring.twoPresses" && reply.startsWith("{") && JSONObject(reply).optBoolean("savingPage")) rememberPage(ctx, key, observed, true)
+                exchange(ctx, serviceName(key), key, JSONObject().put("type", hint.wireType)
+                    .put("observed", observed / 1000.0).putOpt("collectionStart", collection))
             }
         }
     }
 
-    fun routeClicks(ctx: Context, count: Int, released: Long): Boolean {
+    private val commands = Channel<() -> Unit>(Channel.UNLIMITED)
+    init {
+        scope.launch { for (send in commands) send() }
+    }
+
+    fun routeCommand(ctx: Context, command: MacRingCommand, released: Long, collectionStart: Int?): Boolean {
         if (!ctx.book().getBoolean("mac.ringControls", false)) return false
         val key = Secrets.read(ctx, "mac") ?: return false
         if (System.currentTimeMillis() - released in -250L..12_000L) {
-            scope.launch {
+            commands.trySend {
+                if (Secrets.read(ctx, "mac") != key || !ctx.book().getBoolean("mac.ringControls", false) ||
+                    System.currentTimeMillis() - released !in -250L..6000L) return@trySend
                 runCatching {
-                    if (count == 2 && ctx.book().getBoolean("mac.pageRecovery", false)) rememberPage(ctx, key, released, true)
-                    val reply = exchange(ctx, serviceName(key), key, JSONObject().put("type", "ring.clicks")
-                        .put("count", count).put("released", released / 1000.0).put("wantsPageReceipt", count == 2))
-                    if (count == 2 && reply.startsWith("{")) rememberPage(ctx, key, released, JSONObject(reply).optBoolean("savingPage"))
+                    if (command == MacRingCommand.Activate && ctx.book().getBoolean("mac.pageRecovery", false)) rememberPage(ctx, key, released, true)
+                    val reply = exchange(ctx, serviceName(key), key, JSONObject().put("type", "ring.command")
+                        .put("sentAt", System.currentTimeMillis() / 1000.0).put("command", command.wire).put("collectionStart", collectionStart).put("released", released / 1000.0).put("wantsPageReceipt", true))
+                    if (reply.startsWith("{")) {
+                        val result = JSONObject(reply)
+                        if (command != MacRingCommand.Cycle) rememberPage(ctx, key, released, result.optBoolean("savingPage"))
+                        rememberPicker(ctx, key, released, (result.optDouble("pickerUntil", 0.0) * 1000).toLong())
+                    }
                 }
             }
         }
@@ -78,7 +101,7 @@ internal object MacLink {
             check(ctx.getSharedPreferences("jotring.credentials", Context.MODE_PRIVATE).edit().remove("mac").commit())
             ctx.getSharedPreferences("jotring.device", Context.MODE_PRIVATE).edit().remove("macName").apply()
             val prefs = ctx.book()
-            val edit = prefs.edit().remove("mac.ringControls").remove("mac.pageGestures").remove("mac.pageRecovery")
+            val edit = prefs.edit().remove("mac.ringControls").remove("mac.pageGestures").remove("mac.pageRecovery").remove("mac.pickerGesture").remove("mac.pickerUntil")
             prefs.all.keys.filter { it.startsWith("mac.field.") }.forEach(edit::remove)
             edit.apply()
             delivered.value = null
@@ -188,7 +211,7 @@ internal object MacLink {
         val reply = JSONObject(exchange(ctx, name, invite.getString("secret"), JSONObject().put("claim", nonce)))
         val key = reply.getString("credential")
         require(reply.getString("claim").equals(nonce, true) && Base64.decode(key, Base64.DEFAULT).size == 32 && serviceName(key) == name)
-        if (Secrets.read(ctx, "mac") != key) ctx.book().edit().remove("mac.ringControls").remove("mac.pageGestures").remove("mac.pageRecovery").apply()
+        if (Secrets.read(ctx, "mac") != key) ctx.book().edit().remove("mac.ringControls").remove("mac.pageGestures").remove("mac.pageRecovery").remove("mac.pickerGesture").remove("mac.pickerUntil").apply()
         Secrets.save(ctx, "mac", key)
     }
 

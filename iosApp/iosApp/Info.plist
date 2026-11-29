@@ -4,6 +4,7 @@
 <dict>
 	<key>LSApplicationQueriesSchemes</key>
 	<array><string>grokbot</string></array>
+	<key>JotringClickBroadcastFirmware</key><string>$(JOTRING_CLICK_BROADCAST_FIRMWARE)</string>
 	<key>JotringAppleSignIn</key><string>$(JOTRING_APPLE_SIGN_IN)</string>
 	<key>JotringServerURL</key>
 	<string>$(JOTRING_SERVER_URL)</string>

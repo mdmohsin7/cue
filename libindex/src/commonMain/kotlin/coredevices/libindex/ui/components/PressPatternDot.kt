@@ -30,11 +30,10 @@ import kotlinx.coroutines.delay
 enum class Press(val durationMs: Long, val mic: Boolean = false) {
     Short(140),
     Long(650),
-    HoldAndSpeak(1600, true),
-    Rest(200);
+    HoldAndSpeak(1600, true);
 
     companion object {
-        val SOS = listOf(Short, Short, Short, Rest, Long, Long, Long, Rest, Short, Short, Short)
+        val SOS = listOf(Short, Short, Short, Long, Long, Long, Short, Short, Short)
     }
 }
 
@@ -56,10 +55,6 @@ fun PressPatternDot(
         if (pattern.isEmpty()) return@LaunchedEffect
         while (true) {
             pattern.forEachIndexed { index, press ->
-                if (press == Press.Rest) {
-                    delay(press.durationMs)
-                    return@forEachIndexed
-                }
                 pressed = true
                 if (press.mic) {
                     delay(micOffsetMs)

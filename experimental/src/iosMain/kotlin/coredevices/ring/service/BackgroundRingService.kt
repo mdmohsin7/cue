@@ -11,10 +11,22 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.launch
 import kotlin.time.Instant
+
+// startScanning itself requests a bonded transfer, even with no pending collections.
+object RingScanStartup {
+    private val waiting = MutableStateFlow(false)
+    val isWaiting get() = waiting.value
+    fun setWaiting(value: Boolean) { waiting.value = value }
+    suspend fun awaitRadio() {
+        if (waiting.value) Logger.withTag("PickerStartup").i { "Listening before initial transfer" }
+        waiting.first { !it }
+    }
+}
 
 class BackgroundRingService(
     private val ringSync: RingSync,
@@ -45,11 +57,12 @@ class BackgroundRingService(
             firstRun = false
             recordingProcessingQueue.resumePendingTasks()
         }
-        ringSync.startSyncJob(satelliteManager)
+        ringSync.startSyncJob(satelliteManager, RingScanStartup::awaitRadio)
         startRecordingDebugNotificationJob()
     }
 
     fun restartPreemptiveTransfer() {
+        if (RingScanStartup.isWaiting) return
         logger.i { "Restarting preemptive transfer" }
         satelliteManager.restartPreemptiveTransfer()
     }

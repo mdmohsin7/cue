@@ -3,15 +3,31 @@ import OSLog
 import ApplicationServices
 import CryptoKit
 import Network
+import QuartzCore
 import SwiftUI
 import UniformTypeIdentifiers
+
+enum MacRingCommand: String, Decodable {
+    case cycle, activate, favorite
+
+    var clickCount: Int {
+        switch self {
+        case .cycle: return 1
+        case .activate: return 2
+        case .favorite: return 3
+        }
+    }
+}
 
 struct MacClicks: Decodable {
     let type: String
     let phone: PhoneIdentity
     var wantsPageReceipt: Bool? = nil
-    let count: Int
+    var count: Int? = nil // Older phones send the confirmed count.
+    var command: MacRingCommand? = nil
     let released: Double
+    var collectionStart: Int? = nil
+    var sentAt: Double? = nil
 }
 
 struct RingActivityPreview: Decodable {
@@ -19,6 +35,10 @@ struct RingActivityPreview: Decodable {
     let phone: PhoneIdentity
     var wantsPageReceipt: Bool? = nil
     let observed: Double
+    var collectionStart: Int? = nil
+    var evidence: String? = nil
+    var collectionCount: Int? = nil
+    var sentAt: Double? = nil
 }
 
 private struct LegacyShortcutBinding: Codable, Identifiable {
@@ -38,17 +58,19 @@ struct EdgeStatus {
 }
 
 final class RingControls: ObservableObject {
+    var sendPreset: (RingPreset, NSRunningApplication) throws -> Void = { try $0.perform(in: $1) }
     var capturePage: (NSRunningApplication) async throws -> MacCapture = MacCapture.capture(in:)
     var savePage: ((MacCapture) throws -> String)?
     var hasRingPhone = false { didSet { if oldValue != hasRingPhone { refreshEdge() } } }
-    private let universalSave = RingAction(kind: .preset(.savePage))
+    private let universalSave = RingAction(id: UUID(uuidString: "26E10F3D-C86B-405C-B973-42BA6DB13EC8")!, kind: .preset(.savePage))
 
     func actions(for id: String, name: String) -> AppActions {
         var group = bindings.first { $0.id == id } ?? AppActions(id: id, appName: name, actions: [])
-        let save = group.actions.first { $0.kind == .preset(.savePage) } ?? universalSave
-        let primaryIsSave = group.actions.first?.kind == save.kind
-        group.actions.removeAll { $0.kind == save.kind }
-        group.actions.insert(save, at: group.actions.isEmpty || primaryIsSave ? 0 : 1)
+        if let save = group.actions.first(where: { $0.kind == .preset(.savePage) }) {
+            group.actions.removeAll { $0.kind == save.kind && $0.id != save.id }
+        } else {
+            group.actions.append(universalSave)
+        }
         return group
     }
     enum CommentResult { case added, unavailable, retry }
@@ -61,6 +83,9 @@ final class RingControls: ObservableObject {
     }
     func isSaving(phone: UUID, gesture: Double) -> Bool { savingGesture[phone] == gesture }
     func forgetOffers(from phone: UUID) {
+        receipts.removeValue(forKey: phone)
+        lastCollection.removeValue(forKey: phone)
+        seen.removeValue(forKey: phone)
         savingGesture.removeValue(forKey: phone)
         offers = offers.filter { $0.value.phone != phone }
     }
@@ -73,23 +98,54 @@ final class RingControls: ObservableObject {
     private var messageID = UUID()
     private var captureEpoch = UUID()
     private var capturingPage = false
-    private var readingClicks: (phone: UUID, version: UUID)?
     private let gestureLog = Logger(subsystem: "app.jotring.mac", category: "RingGesture")
     private var contactPulse: UUID?
     private var contactOffer: UUID?
-    private var earlySave: [UUID: Double] = [:]
-    private var lastSingle: [UUID: Double] = [:]
-    private var lastGestureReceipt: [UUID: Double] = [:]
-
-    private var canPreviewSave: Bool {
+    private var canExplainSingle: Bool {
         guard sessionAwake, Self.unlocked, !approvals.hasRequest, selection == nil,
               !capturingPage, !(activeOffer != nil && edgeMessage != nil && stage != .offered),
               let app = NSWorkspace.shared.frontmostApplication, let id = app.bundleIdentifier else { return false }
-        return actions(for: id, name: app.localizedName ?? id).actions.first?.kind == .preset(.savePage)
+        let group = actions(for: id, name: app.localizedName ?? id)
+        return group.actions.count == 1 && group.actions[0].kind == .preset(.savePage)
     }
 
     func previewClicks(_ activity: RingActivityPreview, now: Date = Date()) -> Bool {
         let phone = activity.phone.id
+        if activity.type == "ring.firmwareClicks" {
+            guard let count = activity.collectionCount, (1...3).contains(count),
+                  let end = activity.collectionStart, (0...255).contains(end),
+                  (-0.25...2).contains(now.timeIntervalSince1970 - activity.observed),
+                  activity.observed >= focusSince.timeIntervalSince1970,
+                  sessionAwake, Self.unlocked, !approvals.hasRequest else { return false }
+            let clicks = MacClicks(type: "ring.clicks", phone: activity.phone, count: count,
+                                  released: activity.observed, collectionStart: end)
+            return accept(clicks, now: now, fromRadio: true)
+        }
+        if activity.type == "ring.pickerStep" || activity.type == "ring.broadcastStep" {
+            guard sessionAwake, Self.unlocked, !approvals.hasRequest,
+                  var active = selection, !active.usesFinalCounts, active.phone == phone, active.expires > now,
+                  palette.visible, NSWorkspace.shared.frontmostApplication?.processIdentifier == active.pid,
+                  (-0.25...6).contains(now.timeIntervalSince1970 - activity.observed),
+                  let previous = seen[phone], activity.observed >= previous,
+                  let last = lastCollection[phone], let reported = activity.collectionStart else { return false }
+            let expected = ((active.previewCollections.last ?? last) + 1) & 65535
+            // The advertisement carries only the low byte. It must describe exactly
+            // the next collection after a confirmed command or a contiguous preview.
+            let broadcast = activity.type == "ring.broadcastStep"
+            guard reported == (broadcast ? expected & 255 : expected),
+                  active.previewCollections.count < 8 else { return false }
+            active.previewCollections.append(expected)
+            selection = active
+            renderEdge()
+            gestureLog.info("Picker highlight from \(activity.type, privacy: .public) for collection \(expected, privacy: .public)")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+                guard let self, self.selection?.phone == phone,
+                      self.selection?.previewCollections.contains(expected) == true else { return }
+                self.selection?.previewCollections.removeAll()
+                self.renderEdge()
+            }
+            return true
+        }
         if activity.type == "ring.followUpAudio" {
             guard sessionAwake, Self.unlocked, !approvals.hasRequest, let activeOffer,
                   let offer = offers[activeOffer], offer.phone == phone, stage.rawValue <= AnnotationStage.recording.rawValue,
@@ -100,57 +156,27 @@ final class RingControls: ObservableObject {
             showStage(stage == .recording ? .recording : .incomingAudio)
             return true
         }
-        let annotationContact = activity.type == "ring.contact" && stage == .offered &&
-            activeOffer.flatMap { offers[$0] }?.accepts(activity.observed, from: phone) == true
-        guard (-0.25...6).contains(now.timeIntervalSince1970 - activity.observed),
-              activity.observed > lastGestureReceipt[phone, default: 0],
-              activity.observed >= focusSince.timeIntervalSince1970,
-              canPreviewSave || (annotationContact && sessionAwake && Self.unlocked && !approvals.hasRequest) else { return false }
-        switch activity.type {
-        case "ring.contact":
-            guard readingClicks == nil else { return true }
-            let pulse = UUID()
-            contactPulse = pulse
-            contactOffer = annotationContact ? activeOffer : nil
-            gestureLog.info("Showing first ring contact")
-            refreshEdge()
-            DispatchQueue.main.asyncAfter(deadline: .now() + (annotationContact ? 3.25 : 0.75)) { [weak self] in
-                guard let self, self.contactPulse == pulse else { return }
-                self.contactPulse = nil
-                self.refreshEdge()
-            }
-            return true
-        case "ring.twoPresses":
-            // A shortcut, palette choice or permission decision must use the final gesture.
-            guard !approvalsEnabled, !inspecting, savePage != nil,
-                  let front = NSWorkspace.shared.frontmostApplication, let id = front.bundleIdentifier,
-                  actions(for: id, name: front.localizedName ?? id).actions.count == 1 else { return false }
-            let clicks = MacClicks(type: "ring.clicks", phone: activity.phone, count: 2, released: activity.observed)
-            guard accept(clicks, now: now) else { return false }
-            earlySave[phone] = clicks.released
-            gestureLog.info("Started sole save action on second press")
-            return true
-        case "ring.activity": break
-        default: return false
-        }
-        if let readingClicks { return readingClicks.phone == phone }
-        let version = UUID()
-        gestureLog.info("Showing ring activity")
-        readingClicks = (phone, version)
+        guard activity.type == "ring.contact", stage == .offered, let activeOffer,
+              offers[activeOffer]?.accepts(activity.observed, from: phone) == true,
+              (-0.25...6).contains(now.timeIntervalSince1970 - activity.observed),
+              activity.observed >= focusSince.timeIntervalSince1970, sessionAwake,
+              Self.unlocked, !approvals.hasRequest else { return false }
+        let pulse = UUID()
+        contactPulse = pulse
+        contactOffer = activeOffer
         refreshEdge()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
-            guard let self, self.readingClicks?.version == version else { return }
-            self.readingClicks = nil
-            self.showMessage("Double-click wasn’t confirmed. Try again.", seconds: 3)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.25) { [weak self] in
+            guard let self, self.contactPulse == pulse else { return }
+            self.contactPulse = nil
+            self.refreshEdge()
         }
         return true
     }
 
-    func clearPageOffers() { contactPulse = nil; readingClicks = nil; captureEpoch = UUID(); savingGesture.removeAll(); offers.removeAll(); activeOffer = nil; edgeMessage = nil; refreshEdge() }
+    func clearPageOffers() { contactPulse = nil; captureEpoch = UUID(); savingGesture.removeAll(); offers.removeAll(); activeOffer = nil; edgeMessage = nil; refreshEdge() }
 
     private func endPagePrompt() {
         contactPulse = nil
-        readingClicks = nil
         let now = Date().timeIntervalSince1970
         for (token, offer) in offers where offer.closed == nil { offers[token]?.closed = now }
         activeOffer = nil
@@ -179,7 +205,6 @@ final class RingControls: ObservableObject {
 
     private func showStage(_ next: AnnotationStage) {
         guard next.rawValue >= stage.rawValue else { return }
-        readingClicks = nil
         contactPulse = nil
         if stage != next { gestureLog.info("Annotation stage \(next.rawValue, privacy: .public)") }
         stage = next
@@ -194,10 +219,6 @@ final class RingControls: ObservableObject {
 
     func annotationActivity(_ update: CaptureUpdate, from phone: UUID) {
         let now = Date().timeIntervalSince1970
-        if update.activity != .idle, abs(now - update.sentAt) < CaptureUpdate.lifetime, readingClicks?.phone == phone {
-            readingClicks = nil
-            refreshEdge()
-        }
         guard let activeOffer, let offer = offers[activeOffer], offer.phone == phone,
               update.sentAt >= offer.opened, abs(now - update.sentAt) < CaptureUpdate.lifetime,
               update.sentAt > latestActivity else { return }
@@ -289,6 +310,7 @@ final class RingControls: ObservableObject {
     private let approvals = AgentApprovalServer()
     private var focusSince = Date()
     private var seen: [UUID: Double] = [:]
+    private var lastCollection: [UUID: Int] = [:]
     private var observations: [(NotificationCenter, NSObjectProtocol)] = []
     private var inspecting = false
     private var edgeRefreshPending = false
@@ -297,7 +319,32 @@ final class RingControls: ObservableObject {
         didSet { defaults.set(showsEdge, forKey: "ring.showsEdge"); closePalette() }
     }
     private let palette = RingPalette()
-    private var selection: (app: String, pid: pid_t, phone: UUID, index: Int, opened: Date, expires: Date)?
+    private struct PickerSelection {
+        let app: String
+        let pid: pid_t
+        let phone: UUID
+        let index: Int
+        var expires: Date
+        var presentedAt: Date?
+        var previewCollections: [Int] = []
+        var usesFinalCounts = false
+        var awaitingBondedConfirmation: Set<Int> = []
+    }
+    // The radio reports the low byte of the same collection the transfer reports
+    // in full. It cannot wrap in this short interval with a 350 ms gesture gap.
+    private struct ClickReceipt {
+        let end: Int
+        let count: Int
+        let radio: Bool
+        let at: Date
+        let accepted: Bool
+    }
+    private var receipts: [UUID: [ClickReceipt]] = [:]
+    private var selection: PickerSelection?
+    #if JOTRING_MAC_CHECK
+    var presentedPickerIndex: Int? { palette.visible && selection?.presentedAt != nil ? selection?.index : nil }
+    var visiblePickerIndex: Int? { palette.displayedIndex }
+    #endif
     private var paletteExpiry: DispatchWorkItem?
     private var paletteClosed = Date.distantPast
     @Published private(set) var bindings: [AppActions]
@@ -360,6 +407,7 @@ final class RingControls: ObservableObject {
     func resetFocus(awake: Bool = true) { if !awake { endPagePrompt() }; sessionAwake = awake; focusSince = Date(); closePalette(); approvals.dismiss() }
     func save(app: String, name: String, action: RingAction) {
         if let i = bindings.firstIndex(where: { $0.id == app }) {
+            if action.kind == .preset(.savePage), bindings[i].tripleTap == universalSave.id { bindings[i].tripleTap = action.id }
             if let j = bindings[i].actions.firstIndex(where: { $0.id == action.id }) { bindings[i].actions[j] = action }
             else { bindings[i].actions.append(action) }
         } else {
@@ -370,6 +418,7 @@ final class RingControls: ObservableObject {
     }
     func remove(_ app: String, action: UUID) {
         guard let i = bindings.firstIndex(where: { $0.id == app }) else { return }
+        if bindings[i].tripleTap == action { bindings[i].tripleTap = nil }
         bindings[i].actions.removeAll { $0.id == action }
         if bindings[i].actions.isEmpty { bindings.remove(at: i) }
         persist()
@@ -381,6 +430,17 @@ final class RingControls: ObservableObject {
         bindings[i].actions.insert(item, at: 0)
         persist()
     }
+    func setTripleTap(_ app: String, action: UUID?) {
+        guard let i = bindings.firstIndex(where: { $0.id == app }) else { return }
+        bindings[i].tripleTap = action
+        persist()
+    }
+
+    func pickerDeadline(for phone: UUID) -> Double? {
+        guard let selection, selection.phone == phone else { return nil }
+        return selection.expires.timeIntervalSince1970
+    }
+
     private func persist() {
         closePalette()
         if let data = try? JSONEncoder().encode(bindings) { defaults.set(data, forKey: "ring.actions") }
@@ -410,11 +470,11 @@ final class RingControls: ObservableObject {
         guard selection != nil || (showsEdge && (hasRingPhone || !bindings.isEmpty || edgeMessage != nil)) else { palette.close(); return }
         let pid = app.processIdentifier
         let message: EdgeStatus?
-        if readingClicks != nil { message = EdgeStatus(text: "Reading ring…", style: .progress) }
-        else if contactPulse != nil, activeOffer != nil, contactOffer == activeOffer, stage == .offered {
+        if contactPulse != nil, activeOffer != nil, contactOffer == activeOffer, stage == .offered {
             message = EdgeStatus(text: "Ring active…", style: .progress)
         } else { message = edgeMessage }
-        palette.show(group, selected: selection?.index, expanded: inspecting || selection != nil, message: message, contact: contactPulse != nil, toggle: { [weak self] in
+        let highlighted = selection.map { ($0.index + $0.previewCollections.count) % group.actions.count }
+        palette.show(group, selected: highlighted, expanded: inspecting || selection != nil, message: message, contact: contactPulse != nil, toggle: { [weak self] in
             guard let self, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return }
             if self.selection != nil { self.closePalette() }
             else { self.inspecting.toggle(); self.refreshEdge() }
@@ -425,40 +485,91 @@ final class RingControls: ObservableObject {
             self.closePalette()
             _ = self.perform(saved.kind, in: front)
         })
+        if selection?.pid == pid, palette.orderedOnScreen, selection?.presentedAt == nil {
+            selection?.presentedAt = Date()
+        }
     }
     static var unlocked: Bool {
         guard let session = CGSessionCopyCurrentDictionary() as? [String: Any],
               session["kCGSSessionOnConsoleKey"] as? Bool == true else { return false }
         return session["CGSSessionScreenIsLocked"] as? Bool != true
     }
-    func accept(_ clicks: MacClicks, now: Date = Date()) -> Bool {
+    func accept(_ clicks: MacClicks, now: Date = Date(), fromRadio: Bool = false) -> Bool {
         let release = Date(timeIntervalSince1970: clicks.released)
         let maximumAge: TimeInterval = approvals.hasRequest ? 4 : 6
         let age = now.timeIntervalSince(release)
         let phone = clicks.phone.id
-        if clicks.count == 2 && earlySave[phone] == clicks.released && (-0.25...12).contains(age) { return true }
-        guard (1...3).contains(clicks.count), (-0.25...12).contains(age),
-              clicks.released > seen[phone, default: 0] else { return false }
-        if clicks.count == 1 && clicks.released <= lastSingle[phone, default: 0] { return false }
-        gestureLog.info("Confirmed click count \(clicks.count, privacy: .public), release age \(Int(age * 1000), privacy: .public) ms")
-        let wasReading = readingClicks?.phone == phone
-        if wasReading { readingClicks = nil; refreshEdge() }
-        lastGestureReceipt[phone] = now.timeIntervalSince1970
-        guard age <= maximumAge else {
-            if wasReading || (clicks.count == 2 && release >= focusSince && canPreviewSave) {
-                showMessage("Gesture arrived too late. Double-click again.", seconds: 4)
+        let command: MacRingCommand
+        switch (clicks.type, clicks.command, clicks.count) {
+        case ("ring.command", let explicit?, nil): command = explicit
+        case ("ring.clicks", nil, 1): command = .cycle
+        case ("ring.clicks", nil, 2): command = .activate
+        case ("ring.clicks", nil, 3): command = .favorite
+        default: return false
+        }
+        let collection = clicks.collectionStart.flatMap { (0...65535).contains($0) ? $0 : nil }
+        var recent = (receipts[phone] ?? []).filter { now.timeIntervalSince($0.at) < 12 }
+        if let collection, let prior = recent.last(where: { $0.end == (collection & 255) }) {
+            if prior.radio || fromRadio {
+                guard prior.radio, !fromRadio, prior.count == command.clickCount, prior.accepted else { return false }
+                if selection?.phone == phone { selection?.awaitingBondedConfirmation.remove(prior.end) }
+                return true
             }
+        }
+        if fromRadio {
+            guard !approvals.hasRequest, let collection else { return false }
+            if let prior = recent.last {
+                let distance = (collection - prior.end) & 255
+                guard (1..<128).contains(distance) else { return false }
+            }
+            // The advertisement identifies the bonded peripheral but does not
+            // authenticate its contents. Privileged actions use the bonded transfer.
+            guard radioCanHandle(command, phone: phone) else { return false }
+        } else if let collection, let prior = recent.last, prior.radio,
+                  ((collection - prior.end) & 255) >= 128 {
             return false
         }
-        if clicks.count == 1 {
-            guard release >= focusSince, canPreviewSave else { return false }
-            lastSingle[phone] = clicks.released
-            showMessage("One click received. Double-click to save.", seconds: 3)
-            return true
+        guard (-0.25...maximumAge).contains(age), sessionAwake, Self.unlocked, release > paletteClosed else { return false }
+        let handled = apply(command, clicks: clicks, fromRadio: fromRadio, now: now)
+        if let collection, handled || seen[phone] == clicks.released {
+            recent.append(ClickReceipt(end: collection & 255, count: command.clickCount, radio: fromRadio,
+                                       at: now, accepted: handled))
+            receipts[phone] = recent
         }
-        seen[clicks.phone.id] = clicks.released
-        guard Self.unlocked, release > paletteClosed else { return false }
-        if let handled = approvals.handle(count: clicks.count, released: release) { return handled }
+        return handled
+    }
+
+    private func radioCanHandle(_ command: MacRingCommand, phone: UUID) -> Bool {
+        guard let front = NSWorkspace.shared.frontmostApplication, let id = front.bundleIdentifier else { return false }
+        let group = actions(for: id, name: front.localizedName ?? id)
+        switch command {
+        case .cycle: return selection?.phone == phone
+        case .activate:
+            if selection == nil && group.actions.count > 1 { return true }
+            let index = selection?.index ?? 0
+            guard group.actions.indices.contains(index) else { return false }
+            return group.actions[index].kind.allowsRadioGesture
+        case .favorite:
+            return group.actions.first(where: { $0.id == group.tripleTap })?.kind.allowsRadioGesture == true
+        }
+    }
+
+    private func apply(_ command: MacRingCommand, clicks: MacClicks, fromRadio: Bool, now: Date) -> Bool {
+        let phone = clicks.phone.id
+        let release = Date(timeIntervalSince1970: clicks.released)
+        let age = now.timeIntervalSince(release)
+        if let previous = seen[phone] {
+            guard clicks.released >= previous else { return false }
+            if clicks.released == previous {
+                // The ring sometimes reports releases with whole-second precision.
+                guard let last = lastCollection[phone], let next = clicks.collectionStart,
+                      (0...65535).contains(next), (1..<32768).contains((next - last) & 65535) else { return false }
+            }
+        }
+        seen[phone] = clicks.released
+        lastCollection[phone] = clicks.collectionStart.flatMap { (0...65535).contains($0) ? $0 : nil }
+        gestureLog.info("Phone command radio=\(fromRadio, privacy: .public) \(command.rawValue, privacy: .public), release age \(Int(age * 1000), privacy: .public) ms")
+        if !fromRadio, let handled = approvals.handle(count: command.clickCount, released: release) { return handled }
         guard release >= focusSince, let front = NSWorkspace.shared.frontmostApplication,
               let id = front.bundleIdentifier else {
             showMessage("The active app changed. Double-click again.", seconds: 4)
@@ -466,24 +577,70 @@ final class RingControls: ObservableObject {
         }
         let group = actions(for: id, name: front.localizedName ?? id)
         if let active = selection {
-            guard active.phone == clicks.phone.id, active.pid == front.processIdentifier, active.app == id,
-                  release >= active.opened, now < active.expires, palette.visible else { return false }
-            if clicks.count == 2 {
-                closePalette()
-                return perform(group.actions[active.index].kind, in: front, phone: clicks.phone.id, gesture: clicks.released)
+            guard active.phone == phone, active.pid == front.processIdentifier, active.app == id,
+                  now < active.expires, palette.visible else { return false }
+        }
+        let index: Int
+        switch command {
+        case .cycle:
+            guard let active = selection else {
+                guard canExplainSingle else { return false }
+                showMessage("One click received. Double-click to save.", seconds: 3)
+                return true
             }
-        } else if clicks.count == 2 { if inspecting { closePalette() }; return perform(group.actions[0].kind, in: front, phone: clicks.phone.id, gesture: clicks.released) }
-        guard group.actions.count > 1 else { return false }
-        let index = ((selection?.index ?? 0) + 1) % group.actions.count
-        selection = (id, front.processIdentifier, clicks.phone.id, index, now, now.addingTimeInterval(10))
-        refreshEdge()
-        paletteExpiry?.cancel()
-        let expiry = DispatchWorkItem { [weak self] in self?.closePalette() }
-        paletteExpiry = expiry
-        DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: expiry)
+            index = (active.index + 1) % group.actions.count
+        case .activate:
+            if let active = selection {
+                guard let shown = active.presentedAt else { return false }
+                // Some rings round releases to the second. Reject only releases
+                // that are known to predate this highlight.
+                let latestRelease = clicks.released.rounded(.down) == clicks.released
+                    ? release.addingTimeInterval(1) : release
+                let action = group.actions[active.index]
+                guard latestRelease >= shown,
+                      action.kind.allowsRadioGesture || active.awaitingBondedConfirmation.isEmpty else { return false }
+                closePalette()
+                let handled = perform(action.kind, in: front, phone: phone, gesture: clicks.released, fromRadio: fromRadio)
+                gestureLog.info("Picker dispatched index=\(active.index, privacy: .public) collection=\(clicks.collectionStart ?? -1, privacy: .public) handled=\(handled, privacy: .public)")
+                return handled
+            }
+            if group.actions.count == 1 {
+                if inspecting { closePalette() }
+                return perform(group.actions[0].kind, in: front, phone: phone, gesture: clicks.released, fromRadio: fromRadio)
+            }
+            index = 0
+        case .favorite:
+            guard let action = group.actions.first(where: { $0.id == group.tripleTap }) else { return false }
+            closePalette()
+            return perform(action.kind, in: front, phone: phone, gesture: clicks.released, fromRadio: fromRadio)
+        }
+        var remaining: [Int] = []
+        if command == .cycle, let confirmed = clicks.collectionStart,
+           let previews = selection?.previewCollections, let match = previews.firstIndex(of: confirmed) {
+            remaining = Array(previews.suffix(from: match + 1))
+        }
+        let usesFinalCounts = fromRadio || selection?.usesFinalCounts == true
+        var awaiting = selection?.awaitingBondedConfirmation ?? []
+        if fromRadio, let end = clicks.collectionStart { awaiting.insert(end & 255) }
+        selection = PickerSelection(app: id, pid: front.processIdentifier, phone: phone, index: index,
+                                    expires: now.addingTimeInterval(10), previewCollections: remaining,
+                                    usesFinalCounts: usesFinalCounts, awaitingBondedConfirmation: awaiting)
+        renderEdge()
+        renewPickerDeadline(now: now)
         return true
     }
-    private func perform(_ action: RingActionKind, in app: NSRunningApplication, phone: UUID? = nil, gesture: Double? = nil) -> Bool {
+    private func renewPickerDeadline(now: Date) {
+        selection?.expires = now.addingTimeInterval(10)
+        paletteExpiry?.cancel()
+        let expiry = DispatchWorkItem { [weak self] in
+            self?.gestureLog.info("Picker closed after ten seconds of inactivity")
+            self?.closePalette()
+        }
+        paletteExpiry = expiry
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: expiry)
+    }
+    private func perform(_ action: RingActionKind, in app: NSRunningApplication, phone: UUID? = nil, gesture: Double? = nil, fromRadio: Bool = false) -> Bool {
+        guard !fromRadio || action.allowsRadioGesture else { return false }
         do {
             switch action {
             case .preset(.savePage):
@@ -506,7 +663,7 @@ final class RingControls: ObservableObject {
                     } catch { showMessage(error.localizedDescription, seconds: 6) }
                 }
                 return true
-            case .preset(let preset): try preset.perform(in: app)
+            case .preset(let preset): try sendPreset(preset, app)
             case .keyboard(let key): try RingKey.send(code: key.code, flags: key.flags, to: app)
             case .appleShortcut(let name): return runAppleShortcut(name)
             case .script(_, let source):
@@ -542,7 +699,6 @@ final class RingControls: ObservableObject {
 private final class EdgePanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
-    override func animationResizeTime(_ newFrame: NSRect) -> TimeInterval { 0.14 }
 }
 
 private final class EdgeHost: NSHostingView<RingEdgeView> {
@@ -551,8 +707,11 @@ private final class EdgeHost: NSHostingView<RingEdgeView> {
 
 private final class RingPalette {
     private var panel: EdgePanel?
-    var visible: Bool { panel?.isVisible == true && panel?.occlusionState.contains(.visible) == true }
-    func close() { panel?.orderOut(nil); panel = nil }
+    private var expandedLastTime = false
+    private(set) var displayedIndex: Int?
+    var orderedOnScreen: Bool { panel?.isVisible == true }
+    var visible: Bool { orderedOnScreen && panel?.occlusionState.contains(.visible) == true }
+    func close() { panel?.orderOut(nil); panel = nil; expandedLastTime = false; displayedIndex = nil }
     deinit { panel?.orderOut(nil) }
 
     func show(_ group: AppActions, selected: Int?, expanded: Bool, message: EdgeStatus?, contact: Bool,
@@ -581,9 +740,19 @@ private final class RingPalette {
             window.contentView = view
         }
         let size = view.fittingSize
-        window.setFrame(NSRect(x: rect.maxX - size.width - 4, y: (rect.midY - size.height / 2).rounded(),
-                               width: size.width, height: size.height), display: true,
-                        animate: message == nil && window.isVisible && window.frame.size != size && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        let frame = NSRect(x: rect.maxX - size.width - 4, y: (rect.midY - size.height / 2).rounded(),
+                           width: size.width, height: size.height)
+        if frame != window.frame { window.setFrame(frame, display: true) }
+        if expanded && !expandedLastTime && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            view.wantsLayer = true
+            let reveal = CABasicAnimation(keyPath: "opacity")
+            reveal.fromValue = 0.35
+            reveal.toValue = 1
+            reveal.duration = 0.12
+            view.layer?.add(reveal, forKey: "openPicker")
+        }
+        displayedIndex = expanded ? selected : nil
+        expandedLastTime = expanded
         panel = window
         window.orderFrontRegardless()
     }
@@ -647,9 +816,10 @@ struct RingEdgeView: View {
                                 }.padding(5)
                             }.frame(height: CGFloat(min(6, group.actions.count)) * 36 + 10)
                             .onAppear { if let i = selected { proxy.scrollTo(group.actions[i].id, anchor: .center) } }
+                            .onChange(of: selected) { i in if let i { proxy.scrollTo(group.actions[i].id, anchor: .center) } }
                         }
                         Divider()
-                        Text(group.actions.count > 1 ? "2 clicks to run   ·   3 to cycle" : "2 clicks to run")
+                        Text(group.actions.count > 1 ? "Tap for next · Double-tap to run" : "2 clicks to run")
                             .font(.caption).foregroundStyle(.secondary).padding(10)
                     }
                 }.frame(width: 224)

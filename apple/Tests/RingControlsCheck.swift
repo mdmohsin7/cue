@@ -39,8 +39,8 @@ import Foundation
         defaults.set(try JSONEncoder().encode(old), forKey: "ring.shortcuts")
         let controls = RingControls(defaults: defaults, shortcutsTool: tool)
         let phone = PhoneIdentity(id: UUID(), name: "Fixture", platform: "ios")
-        func click(_ count: Int, _ date: Date = Date()) -> MacClicks {
-            MacClicks(type: "ring.clicks", phone: phone, count: count, released: date.timeIntervalSince1970)
+        func click(_ count: Int, _ date: Date = Date(), collection: Int? = nil) -> MacClicks {
+            MacClicks(type: "ring.clicks", phone: phone, count: count, released: date.timeIntervalSince1970, collectionStart: collection)
         }
         let pending = click(2)
         let primary = controls.bindings[0].actions[0]
@@ -56,6 +56,16 @@ import Foundation
         until { edgeWindow() != nil }
         precondition(edgeWindow()?.canBecomeKey == false && edgeWindow()!.frame.width < 48)
         precondition(NSWorkspace.shared.frontmostApplication?.bundleIdentifier == id)
+        let contact = RingActivityPreview(type: "ring.contact", phone: phone, observed: Date().timeIntervalSince1970)
+        precondition(!controls.previewClicks(contact))
+        precondition(edgeWindow()!.frame.width < 48)
+        precondition(controls.pickerDeadline(for: phone.id) == nil && !FileManager.default.fileExists(atPath: invocation.path))
+        let firstCounter = Date().timeIntervalSince1970
+        for stamp in [firstCounter, firstCounter, firstCounter + 0.10] {
+            precondition(!controls.previewClicks(.init(type: "ring.activity", phone: phone, observed: stamp, evidence: "collection")))
+        }
+        precondition(edgeWindow()!.frame.width < 48)
+        precondition(controls.pickerDeadline(for: phone.id) == nil && !FileManager.default.fileExists(atPath: invocation.path))
         controls.resetFocus(awake: false)
         until { edgeWindow() == nil }
         controls.resetFocus()
@@ -67,6 +77,9 @@ import Foundation
         let delayedReceipt = Date(timeIntervalSince1970: valid.released + 4.16)
         precondition(!controls.accept(valid, now: delayedReceipt.addingTimeInterval(2)))
         precondition(controls.accept(valid, now: delayedReceipt) && !controls.accept(valid, now: delayedReceipt))
+        precondition(!FileManager.default.fileExists(atPath: invocation.path))
+        until { edgeWindow()?.occlusionState.contains(.visible) == true }
+        precondition(controls.accept(click(2)))
         until { controls.feedback.hasPrefix("Ran") }
         let args = try String(contentsOf: invocation, encoding: .utf8)
         precondition(args == "run\nA shortcut with spaces\n")
@@ -74,23 +87,87 @@ import Foundation
         let third = RingAction(kind: .appleShortcut("Third action"))
         controls.save(app: id, name: "Fixture", action: extra)
         controls.save(app: id, name: "Fixture", action: third)
-        precondition(controls.accept(click(3)))
-        until { NSApp.windows.contains { $0.isVisible && $0.occlusionState.contains(.visible) && $0.level == .floating } }
-        let otherClick = MacClicks(type: "ring.clicks", phone: .init(id: UUID(), name: "Other", platform: "android"), count: 2, released: Date().timeIntervalSince1970)
+        precondition(!controls.accept(click(3))) // No triple-tap assigned yet.
+        precondition(controls.accept(click(2)))
+        until { edgeWindow()?.occlusionState.contains(.visible) == true }
+        let otherClick = MacClicks(type: "ring.clicks", phone: .init(id: UUID(), name: "Other", platform: "android"), count: 1, released: Date().timeIntervalSince1970)
         precondition(!controls.accept(otherClick))
-        precondition(controls.accept(click(3)))
-        precondition(controls.accept(click(2)))
-        until { controls.feedback.contains("Fixture script") }
-        precondition(controls.accept(click(3)))
-        until { NSApp.windows.contains { $0.isVisible && $0.occlusionState.contains(.visible) && $0.level == .floating } }
-        precondition(controls.accept(click(3)))
-        until { NSApp.windows.contains { $0.isVisible && $0.occlusionState.contains(.visible) && $0.level == .floating } }
-        precondition(controls.accept(click(3)))
-        precondition(controls.accept(click(2)))
+        func command(_ action: MacRingCommand, at time: Date = Date(), collection: Int? = nil) -> MacClicks {
+            MacClicks(type: "ring.command", phone: phone, command: action, released: time.timeIntervalSince1970, collectionStart: collection)
+        }
+        controls.capturePage = { _ in fatalError("Navigation started a screenshot") }
+        for type in ["ring.activity", "ring.twoPresses", "ring.contact"] {
+            precondition(!controls.previewClicks(.init(type: type, phone: phone, observed: Date().timeIntervalSince1970)))
+        }
+        precondition(controls.visiblePickerIndex == 0)
+        let timestamp = Date()
+        let first = command(.cycle, at: timestamp, collection: 65535)
+        let second = command(.cycle, at: timestamp, collection: 0)
+        precondition(controls.accept(first) && !controls.accept(first))
+        let preview = RingActivityPreview(type: "ring.pickerStep", phone: phone, observed: timestamp.timeIntervalSince1970, collectionStart: 0)
+        precondition(controls.previewClicks(preview))
+        precondition(!controls.previewClicks(preview))
+        precondition(controls.presentedPickerIndex == 1 && controls.visiblePickerIndex == 2)
+        precondition(controls.accept(second) && !controls.accept(first))
+        precondition(!controls.previewClicks(preview))
+        until { controls.visiblePickerIndex == 2 }
+        for count in [4, 5, 7, 8, 11, 13] {
+            precondition(!controls.accept(click(count, collection: 1090 + count)))
+        }
+        precondition(controls.visiblePickerIndex == 2)
+        let firstTapOfDouble = RingActivityPreview(type: "ring.broadcastStep", phone: phone, observed: Date().timeIntervalSince1970, collectionStart: 1)
+        precondition(controls.previewClicks(firstTapOfDouble))
+        precondition(controls.visiblePickerIndex == 3 && controls.presentedPickerIndex == 2)
+        let run = command(.activate, collection: 2)
+        precondition(controls.accept(run) && !controls.accept(run))
         until { controls.feedback.contains("Third action") }
+        controls.setTripleTap(id, action: third.id)
+        func radio(_ count: Int, _ end: Int) -> Bool {
+            controls.previewClicks(.init(type: "ring.firmwareClicks", phone: phone, observed: Date().timeIntervalSince1970,
+                                         collectionStart: end, collectionCount: count))
+        }
+        controls.forgetOffers(from: phone.id)
+        let find = RingAction(kind: .preset(.find))
+        controls.save(app: id, name: "Fixture", action: find)
+        var sent: [RingPreset] = []
+        controls.sendPreset = { preset, _ in sent.append(preset) }
+        precondition(!radio(3, 252) && radio(2, 253) && !radio(2, 253))
+        until { controls.presentedPickerIndex == 0 }
+        precondition(controls.pickerDeadline(for: phone.id) != nil)
+        precondition(radio(1, 254) && !radio(1, 254) && controls.presentedPickerIndex == 1)
+        precondition(controls.accept(command(.activate, collection: 253)))
+        precondition(controls.presentedPickerIndex == 1)
+        precondition(radio(1, 255) && radio(1, 0) && controls.presentedPickerIndex == 3)
+        precondition(radio(2, 2) && sent == [.find] && controls.pickerDeadline(for: phone.id) == nil)
+        precondition(!radio(2, 2))
+        for (action, end) in [(MacRingCommand.cycle, 254), (.cycle, 255), (.cycle, 256), (.activate, 258)] {
+            precondition(controls.accept(command(action, collection: end)))
+        }
+        precondition(controls.pickerDeadline(for: phone.id) == nil && sent == [.find])
+        precondition(controls.accept(command(.activate, collection: 260)))
+        until { controls.presentedPickerIndex == 0 }
+        precondition(!radio(2, 4) && controls.presentedPickerIndex == 0)
+        // This row runs a user script/shortcut and requires the bonded transfer.
+        precondition(!radio(2, 6))
+        precondition(controls.accept(command(.activate, collection: 262)))
+        until { controls.feedback.contains("A shortcut with spaces") }
+        controls.remove(id, action: find.id)
+        precondition(controls.accept(command(.favorite)))
+        until { controls.feedback.contains("Third action") }
+        precondition(controls.accept(command(.activate)))
+        until { controls.presentedPickerIndex == 0 }
+        let cycle = command(.cycle)
+        let releasedBeforeHighlight = command(.activate)
+        precondition(controls.accept(cycle))
+        precondition(!controls.accept(releasedBeforeHighlight))
+        until { controls.visiblePickerIndex == 1 }
+        precondition(controls.accept(command(.activate)))
+        until { controls.feedback.contains("Fixture script") }
+        print("Confirmed singles cycle, doubles run the visible row, triples run the assigned action. Firmware singles committed the highlight and a firmware double dispatched Find before transfer. Replayed packets did not run actions.")
         controls.makeFirst(id, action: third.id)
         let restored = RingControls(defaults: defaults, shortcutsTool: tool)
         precondition(restored.bindings[0].actions == [third, primary, extra])
+        precondition(restored.bindings[0].tripleTap == third.id)
         let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .shift],
                                      timestamp: 1, windowNumber: 0, context: nil, characters: "T",
                                      charactersIgnoringModifiers: "T", isARepeat: false, keyCode: 17)!

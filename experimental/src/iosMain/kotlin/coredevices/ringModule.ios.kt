@@ -58,6 +58,7 @@ actual val platformRingModule = module {
     single {
         val prefs = get<Preferences>()
         val ringOTA = get<RingOta>()
+        val customFirmware = platform.Foundation.NSBundle.mainBundle.objectForInfoDictionaryKey("JotringClickBroadcastFirmware") == "YES"
         KMPHaversineSatelliteManager(
             pairedSatelliteIdProvider = { prefs.ringPaired.value },
             debugDelegate = get(),
@@ -65,7 +66,7 @@ actual val platformRingModule = module {
             collectionIndexStorage = get(),
             hwVersion = RingSync.SATELLITE_HW_VER,
             scope = CoroutineScope(Dispatchers.Default),
-            updateJsonProvider = { it?.let { ringOTA.getLatestFirmware(it) } }
+            updateJsonProvider = { ring -> if (customFirmware) null else ring?.let { ringOTA.getLatestFirmware(it) } }
         )
     }
     single {

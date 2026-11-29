@@ -432,7 +432,7 @@ private enum class Screen(val title: String) {
                     Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("Mac ring controls", fontWeight = FontWeight.Medium)
-                            Text("Send double and triple clicks to your paired Mac",
+                            Text("Double-tap to choose an action, tap to cycle, then double-tap to run",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(checked = enabled, onCheckedChange = {

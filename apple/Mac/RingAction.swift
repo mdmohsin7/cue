@@ -99,6 +99,13 @@ enum RingPreset: String, Codable, CaseIterable {
 
 enum RingActionKind: Codable, Equatable {
     case preset(RingPreset), keyboard(RingKey), appleShortcut(String), script(title: String, source: String)
+    var allowsRadioGesture: Bool {
+        switch self {
+        case .preset(.newTab), .preset(.address), .preset(.find), .preset(.newWindow),
+             .preset(.newDocument), .preset(.newNote), .preset(.folder), .preset(.info): return true
+        default: return false
+        }
+    }
     var title: String {
         switch self {
         case .preset(let p): return p.rawValue
@@ -126,6 +133,7 @@ struct AppActions: Codable, Identifiable {
     let id: String
     let appName: String
     var actions: [RingAction]
+    var tripleTap: UUID?
 }
 
 enum ActionProgram {

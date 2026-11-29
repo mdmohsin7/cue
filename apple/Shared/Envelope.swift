@@ -303,6 +303,7 @@ struct PageCommentPacket: Codable {
 struct PageGestureReply: Codable {
     let accepted: Bool
     let savingPage: Bool
+    var pickerUntil: Double? = nil
 }
 
 struct SavedCaptureContext: Codable {

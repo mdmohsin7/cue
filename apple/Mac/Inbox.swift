@@ -319,20 +319,21 @@ final class Inbox: ObservableObject {
                     self.respond(notice, key: key, to: conn)
                     return
                 }
-                if let activity = try? JSONDecoder().decode(RingActivityPreview.self, from: plain), ["ring.activity", "ring.contact", "ring.twoPresses", "ring.followUpAudio"].contains(activity.type) {
+                if let activity = try? JSONDecoder().decode(RingActivityPreview.self, from: plain), ["ring.activity", "ring.contact", "ring.twoPresses", "ring.followUpAudio", "ring.pickerStep", "ring.broadcastStep", "ring.firmwareClicks"].contains(activity.type) {
                     let ready = self.phones.contains { $0.id == activity.phone.id && $0.disconnectedAt == nil && $0.ringControlsEnabled == true }
                     let accepted = ready && self.awake && self.ringControls.previewClicks(activity)
-                    if activity.wantsPageReceipt == true && activity.type == "ring.twoPresses" {
-                        self.respond(PageGestureReply(accepted: accepted, savingPage: self.ringControls.isSaving(phone: activity.phone.id, gesture: activity.observed)), key: key, to: conn)
+                    if activity.wantsPageReceipt == true && ["ring.twoPresses", "ring.firmwareClicks"].contains(activity.type) {
+                        self.respond(PageGestureReply(accepted: accepted, savingPage: self.ringControls.isSaving(phone: activity.phone.id, gesture: activity.observed),
+                                                     pickerUntil: self.ringControls.pickerDeadline(for: activity.phone.id)), key: key, to: conn)
                     } else { self.respond(accepted, key: key, to: conn) }
                     return
                 }
-                if let clicks = try? JSONDecoder().decode(MacClicks.self, from: plain), clicks.type == "ring.clicks" {
+                if let clicks = try? JSONDecoder().decode(MacClicks.self, from: plain), ["ring.command", "ring.clicks"].contains(clicks.type) {
                     let paired = self.phones.contains { $0.id == clicks.phone.id && $0.disconnectedAt == nil }
                     if !paired { self.ringControls.feedback = "Pair this phone with Jotring before using ring controls." }
                     let handled = paired && self.awake && self.ringControls.accept(clicks)
-                    if clicks.wantsPageReceipt == true && clicks.count == 2 {
-                        self.respond(PageGestureReply(accepted: handled, savingPage: self.ringControls.isSaving(phone: clicks.phone.id, gesture: clicks.released)), key: key, to: conn)
+                    if clicks.wantsPageReceipt == true {
+                        self.respond(PageGestureReply(accepted: handled, savingPage: self.ringControls.isSaving(phone: clicks.phone.id, gesture: clicks.released), pickerUntil: self.ringControls.pickerDeadline(for: clicks.phone.id)), key: key, to: conn)
                     } else { self.respond(handled, key: key, to: conn) }
                     return
                 }

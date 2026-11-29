@@ -110,6 +110,130 @@ struct RingDetailsScreen: View {
     }
 }
 
+/// Observe completed groups for the paired ring independently of GATT transfers.
+private final class RingClickRadio: NSObject, CBCentralManagerDelegate {
+    let ring: UUID
+    private var central: CBCentralManager!
+    private var startupDeadline: DispatchWorkItem?
+    private var lastCounter: UInt8?
+    private var lastHeld = false
+    private let startupPacket: (Bool, Int, Double) -> Bool
+    private var settingsObserver: NSObjectProtocol?
+    private var thermalObserver: NSObjectProtocol?
+    private var scanningInForeground: Bool?
+    private var controlsEnabled = UserDefaults.standard.bool(forKey: "mac.ringControls")
+    private var sampled = false
+    private var lastEpoch: UInt8?
+
+    private var foreground: Bool
+    private let published: (Int, Double) -> Void
+
+    init(ring: UUID, foreground: Bool, startupPacket: @escaping (Bool, Int, Double) -> Bool, published: @escaping (Int, Double) -> Void) {
+        self.foreground = foreground
+        self.published = published
+        self.startupPacket = startupPacket
+        self.ring = ring
+        super.init()
+        central = CBCentralManager(delegate: self, queue: .main)
+        settingsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,
+            object: UserDefaults.standard, queue: nil) { [weak self] _ in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    let enabled = UserDefaults.standard.bool(forKey: "mac.ringControls")
+                    guard enabled != self.controlsEnabled else { return }
+                    self.controlsEnabled = enabled
+                    self.scan()
+                }
+            }
+        thermalObserver = NotificationCenter.default.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification,
+            object: nil, queue: .main) { [weak self] _ in self?.scan() }
+    }
+
+    func stop() {
+        central.stopScan()
+        central.delegate = nil
+        if let thermalObserver { NotificationCenter.default.removeObserver(thermalObserver) }
+        allowTransfer("scanner stopped")
+        if let settingsObserver { NotificationCenter.default.removeObserver(settingsObserver) }
+    }
+
+    func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        if [.unauthorized, .unsupported, .poweredOff].contains(central.state) { allowTransfer("Bluetooth unavailable") }
+        scanningInForeground = nil
+        sampled = false
+        lastEpoch = nil
+        scan()
+    }
+
+    func setForeground(_ active: Bool) {
+        if !active { allowTransfer("left foreground") }
+        guard active != foreground else { return }
+        foreground = active
+        scan()
+    }
+
+    private func allowTransfer(_ reason: String) {
+        startupDeadline?.cancel()
+        startupDeadline = nil
+        if IndexRadioStartup.shared.isWaiting { IndexRadioStartup.shared.setWaiting(waiting: false, reason: reason) }
+    }
+
+    private func scan() {
+        guard central.state == .poweredOn else { return }
+        guard controlsEnabled, ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue else {
+            if central.isScanning { central.stopScan() }
+            scanningInForeground = nil
+            sampled = false
+            lastEpoch = nil
+            allowTransfer("click scanner paused")
+            return
+        }
+        guard scanningInForeground != foreground || !central.isScanning else { return }
+        scanningInForeground = foreground
+        if central.isScanning { central.stopScan() }
+        let services = foreground ? nil : [CBUUID(string: "607B5C9B-3700-4E94-F44A-2DF900BCB0C3")]
+        central.scanForPeripherals(withServices: services,
+                                   options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
+    }
+
+    func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
+                        advertisementData: [String: Any], rssi RSSI: NSNumber) {
+        guard peripheral.identifier == ring,
+              let bytes = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data,
+              bytes.count == 8, bytes[0] == 0xea, bytes[1] == 0x0e else { return }
+        let count = Int(bytes[7] & 3)
+        let epoch = bytes[7] & 4
+        let wasListening = sampled
+        sampled = true
+        let observed = Date().timeIntervalSince1970
+        let held = bytes[7] & 0x20 != 0
+        let changed = lastCounter != bytes[6] || lastHeld != held
+        if foreground && count == 0 && changed && (held || lastCounter != nil) {
+            PairedMac.shared.prepareClickConnection()
+        }
+        lastCounter = bytes[6]
+        lastHeld = held
+        if IndexRadioStartup.shared.isWaiting {
+            let pending = startupPacket(held, Int(bytes[6]), observed)
+            if changed {
+                startupDeadline?.cancel()
+                if held || pending {
+                    let fallback = DispatchWorkItem { [weak self] in self?.allowTransfer("transfer fallback") }
+                    startupDeadline = fallback
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.60, execute: fallback)
+                }
+            }
+        }
+        if count == 0 { lastEpoch = nil; return }
+        guard epoch != lastEpoch else { return }
+        lastEpoch = epoch
+        defer { allowTransfer("final click broadcast") }
+        guard wasListening else { return }
+        published(Int(bytes[6]), observed)
+        PairedMac.shared.receivedRingBroadcast(count: count, index: (Int(bytes[6]) + 255) & 255)
+    }
+}
+
 final class RingHold: ObservableObject {
     static let shared = RingHold()
     private var transcribing = false
@@ -155,6 +279,7 @@ final class RingHold: ObservableObject {
             .map { _ in true }
             .merge(with: NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification).map { _ in false })
             .sink { [weak self] active in
+                self?.updateClickRadio(active: active)
                 self?.monitor?.setForeground(active: active)
                 self?.refresh()
             }
@@ -195,6 +320,25 @@ final class RingHold: ObservableObject {
     private var lastPublishedHold: TimeInterval?
     private var lastPublishedDeadline: TimeInterval?
     @Published private(set) var capture = IndexCaptureActivity.idle
+    private var clickRadio: RingClickRadio?
+    private func updateClickRadio(active: Bool) {
+        guard Bundle.main.object(forInfoDictionaryKey: "JotringClickBroadcastFirmware") as? String == "YES",
+              let ring = observedID.flatMap(UUID.init(uuidString:)) else {
+            clickRadio?.stop()
+            clickRadio = nil
+            return
+        }
+        if clickRadio?.ring != ring {
+            clickRadio?.stop()
+            clickRadio = RingClickRadio(ring: ring, foreground: active, startupPacket: { [weak self] held, counter, observed in
+                self?.monitor?.startupPacket(held: held, nextCounter: Int32(counter), observed: observed) ?? true
+            }) { [weak self] counter, observed in
+                self?.monitor?.receivedRadioResult(nextCounter: Int32(counter), observed: observed)
+            }
+        } else {
+            clickRadio?.setForeground(active)
+        }
+    }
     private var monitor: IndexCaptureMonitor?
     private var observedID: String?
     private var expiry: DispatchWorkItem?
@@ -206,6 +350,7 @@ final class RingHold: ObservableObject {
         monitor?.close()
         monitor = nil
         observedID = id
+        updateClickRadio(active: UIApplication.shared.applicationState == .active)
         evidence = RingButtonEvidence()
         refresh()
         guard let id, !id.isEmpty else { return }

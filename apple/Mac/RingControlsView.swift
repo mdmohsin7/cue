@@ -43,7 +43,7 @@ struct RingControlsView: View {
                     Image(systemName: "bookmark").foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Save for later").font(.headline)
-                        Text("Selected text is saved as a passage. With no selection, the window image syncs to your notebook and is analyzed for Recall. If you assigned another action to double-click, triple-click to highlight Save for later, then double-click to save.")
+                        Text("Selected text is saved as a passage. With no selection, the window image syncs to your notebook and is analyzed for Recall. With multiple actions, double-tap to open the list, tap to move, then double-tap to run.")
                             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         MacScreenRecordingAccess().font(.callout).buttonStyle(.link)
                     }
@@ -58,7 +58,8 @@ struct RingControlsView: View {
                 if controls.bindings.isEmpty {
                     Text("Add an app to customize its ring actions.").foregroundStyle(.secondary)
                 }
-                ForEach(controls.bindings) { group in
+                ForEach(controls.bindings) { binding in
+                    let group = controls.actions(for: binding.id, name: binding.appName)
                     VStack(alignment: .leading, spacing: 7) {
                         HStack(spacing: 8) {
                             AppActionIcon(id: group.id, size: 28)
@@ -70,6 +71,7 @@ struct RingControlsView: View {
                         }.padding(.horizontal, 2).padding(.vertical, 4)
                         VStack(spacing: 0) {
                             ForEach(group.actions) { action in
+                                let stored = binding.actions.contains { $0.id == action.id }
                                 HStack(spacing: 10) {
                                     Button { editor = .init(app: group.id, name: group.appName, existing: action) } label: {
                                         HStack(spacing: 10) {
@@ -79,15 +81,22 @@ struct RingControlsView: View {
                                                 Text(action.kind.typeName).font(.caption).foregroundStyle(.secondary)
                                             }
                                             Spacer()
-                                            if group.actions.first?.id == action.id { Label("Double-click", systemImage: "hand.tap").font(.caption).foregroundStyle(.secondary) }
+                                            if group.tripleTap == action.id { Text("Triple-tap").font(.caption).foregroundStyle(.secondary) }
+                                            if group.actions.first?.id == action.id { Text(group.actions.count == 1 ? "Double-tap" : "First").font(.caption).foregroundStyle(.secondary) }
                                         }.padding(.horizontal, 6).padding(.vertical, 7).contentShape(Rectangle())
-                                    }.buttonStyle(DeskRowStyle()).help("Edit " + action.kind.title)
+                                    }.buttonStyle(DeskRowStyle()).disabled(!stored).help(stored ? "Edit " + action.kind.title : "Available in every app")
                                     Menu {
-                                        Button("Edit…") { editor = .init(app: group.id, name: group.appName, existing: action) }
-                                        if group.actions.first?.id != action.id {
-                                            Button("Make first action") { controls.makeFirst(group.id, action: action.id) }
+                                        if stored { Button("Edit…") { editor = .init(app: group.id, name: group.appName, existing: action) } }
+                                        Button(group.tripleTap == action.id ? "Clear triple-tap" : "Assign to triple-tap") {
+                                            controls.setTripleTap(group.id, action: group.tripleTap == action.id ? nil : action.id)
                                         }
-                                        Button("Remove", role: .destructive) { controls.remove(group.id, action: action.id) }
+                                        if group.actions.first?.id != action.id {
+                                            Button("Make first action") {
+                                                if !stored { controls.save(app: group.id, name: group.appName, action: action) }
+                                                controls.makeFirst(group.id, action: action.id)
+                                            }
+                                        }
+                                        if stored { Button("Remove", role: .destructive) { controls.remove(group.id, action: action.id) } }
                                     } label: { Image(systemName: "ellipsis") }
                                     .menuStyle(.borderlessButton).deskPointer().menuIndicator(.hidden).fixedSize().accessibilityLabel("Options for " + action.kind.title)
                                 }.padding(.leading, 6).padding(.trailing, 14).padding(.vertical, 4)

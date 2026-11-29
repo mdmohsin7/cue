@@ -87,15 +87,15 @@ import ScreenCaptureKit
         precondition(try! !accepted(unknown))
         _ = try await exchange(["challenge": UUID().uuidString, "ringControlsEnabled":true], from: phone)
         let firstPreview = try await exchange(preview, from: phone)
-        precondition(try! accepted(firstPreview))
+        precondition(try! !accepted(firstPreview))
         try await Task.sleep(nanoseconds: 150_000_000)
-        precondition(edge.frame.width > anchor.width && pages.isEmpty)
+        precondition(edge.frame == anchor && pages.isEmpty)
         let single = try await exchange(["type":"ring.clicks", "count":1, "released":observed], from: phone)
         precondition(try! accepted(single))
         precondition(controls.feedback.contains("One click received") && pages.isEmpty)
         let late = try await exchange(preview, from: phone)
         precondition(try! !accepted(late))
-        print("Paired activity expanded the edge before confirmation. A single click explained the miss and a late preview did not restart progress.")
+        print("An unconfirmed press kept the edge in place. A single click explained the miss and a late preview was ignored.")
         let front = NSWorkspace.shared.frontmostApplication!.bundleIdentifier!
         controls.capturePage = { _ in clip }
         var writes = 0
@@ -109,10 +109,12 @@ import ScreenCaptureKit
         precondition(writes == 0)
         controls.remove(front, action: shortcut.id)
         let sole = try await exchange(early, from: phone)
-        precondition(try! accepted(sole))
-        let confirmed = try await exchange(["type":"ring.clicks", "count":2, "released":second], from: phone)
+        precondition(try! !accepted(sole))
+        precondition(writes == 0)
+        let final: [String: Any] = ["type":"ring.command", "command":"activate", "released":second]
+        let confirmed = try await exchange(final, from: phone)
         precondition(try! accepted(confirmed))
-        let repeated = try await exchange(early, from: phone)
+        let repeated = try await exchange(final, from: phone)
         precondition(try! !accepted(repeated))
         precondition(writes == 1)
         let chunk: [String: Any] = ["type":"ring.followUpAudio", "observed":second]
@@ -143,7 +145,7 @@ import ScreenCaptureKit
         let mismatch = try await exchange(["type":"ring.followUpAudio", "observed":second - 2], from: phone)
         precondition(try! !accepted(mismatch))
         controls.clearPageOffers()
-        print("The sole save ran on two presses, the confirmed double did not write twice, and multiple choices waited.")
+        print("The confirmed double saved once. Partial signals and a retransmission caused no writes.")
         controls.offerAnnotation(noteID: "web-first", phone: phone)
         let press = Date().timeIntervalSince1970
         let probe: [String: Any] = ["nonce": UUID().uuidString, "pressedAt": press, "annotationIntent": "claim"]

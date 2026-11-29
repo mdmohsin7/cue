@@ -11,23 +11,50 @@ import kotlin.test.assertNull
 
 class IndexButtonActionHandlerTest {
     @Test
-    fun onlyFreshReleasedCounterAdvancesPreviewAGesture() {
-        val previews = mutableListOf<Pair<Long, RingClickHint>>()
-        val ring = RingClickPreview { at, hint -> previews.add(at to hint) }
-        fun packet(count: Int, time: Long, held: Boolean = false, now: Long = time) =
-            ring.packet(held, count, time, now)
-        packet(255, 1000)
-        packet(1, 1500)
-        packet(1, 1500)
-        packet(2, 1400)
-        packet(2, 1800, held = true)
-        packet(2, 1801, held = true)
-        packet(3, 2000)
-        packet(5, 2100, now = 6000)
-        packet(19, 7000)
-        packet(20, 100000)
-        packet(21, 100100)
-        assertEquals(listOf(1500L to RingClickHint.Reading, 1800L to RingClickHint.Contact, 100100L to RingClickHint.Reading), previews)
+    fun confirmedIndexSequencesMapLiterally() {
+        assertEquals(MacRingCommand.Cycle, MacRingCommand.fromSequence("short"))
+        assertEquals(MacRingCommand.Activate, MacRingCommand.fromSequence("short short"))
+        assertEquals(MacRingCommand.Favorite, MacRingCommand.fromSequence("short short short"))
+        for (other in listOf("", "long", "short long", "short unknown", "short short short short")) {
+            assertNull(MacRingCommand.fromSequence(other))
+        }
+    }
+
+    @Test
+    fun advertisementsOnlyReportFreshContact() {
+        val hints = mutableListOf<RingClickHint>()
+        val ring = RingClickPreview { _, hint -> hints.add(hint) }
+        ring.packet(false, 1000, 1000)
+        ring.packet(true, 1200, 1200)
+        ring.packet(true, 1250, 1250)
+        ring.packet(false, 1300, 1300)
+        ring.packet(true, 1100, 1310)
+        ring.packet(true, 1350, 5000)
+        assertEquals(listOf(RingClickHint.Contact), hints)
+    }
+
+    @Test
+    fun pickerPreviewsFirstReleaseImmediately() {
+        val hints = mutableListOf<Int>()
+        var open = true
+        val picker = RingPickerBroadcasts({ open }) { _, index -> hints.add(index) }
+        fun packet(held: Boolean, count: Int, time: Long) = picker.packet(held, count, time, time)
+
+        packet(false, 255, 1000)
+        packet(true, 255, 1100)
+        packet(false, 0, 1200)
+        assertEquals(listOf(255), hints)
+        packet(false, 0, 1200)
+        packet(false, 1, 2000)
+        assertEquals(listOf(255, 0), hints)
+        packet(true, 1, 2150)
+        packet(false, 2, 2230) // The second tap should not advance the preview again.
+        packet(true, 2, 3000)
+        packet(false, 3, 3600) // Held to record.
+        packet(false, 5, 4400) // Missed packets.
+        open = false
+        packet(false, 6, 5000)
+        assertEquals(listOf(255, 0), hints)
     }
 
     @Test

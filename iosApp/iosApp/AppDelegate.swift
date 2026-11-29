@@ -7,6 +7,21 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey : Any]? = nil) -> Bool {
         UIImagePickerController.hideCameraSource()
         AlarmKitBridge.register()
+        // Arm before the SDK's launch and scene-resume handlers can request a connection.
+        let prefs = UserDefaults.standard
+        let listenFirst = Bundle.main.object(forInfoDictionaryKey: "JotringClickBroadcastFirmware") as? String == "YES"
+            && prefs.bool(forKey: "mac.ringControls")
+            && UUID(uuidString: prefs.string(forKey: "ring_paired") ?? "") != nil
+        IndexRadioStartup.shared.setWaiting(waiting: listenFirst, reason: "launch")
+        // UIKit can report .background during a user-initiated cold launch, before
+        // the foreground scene connects. Keep real background launches syncing.
+        if listenFirst && application.applicationState == .background {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                if application.applicationState == .background {
+                    IndexRadioStartup.shared.setWaiting(waiting: false, reason: "background launch")
+                }
+            }
+        }
         let res = IOSDelegate.shared.didFinishLaunching(application: application,
             logAnalyticsEvent: { _, _ in }, addGlobalAnalyticsProperty: { _, _ in },
             setAnalyticsEnabled: { _ in })

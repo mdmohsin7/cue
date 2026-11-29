@@ -20,6 +20,9 @@ import coredevices.ring.service.RingSync
 import coredevices.ring.battery.RingBatteryLifeState
 import coredevices.ring.battery.RingBatteryLifeStore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
@@ -186,6 +189,16 @@ class IndexRingPanel : KoinComponent {
     }
 }
 
+object IndexRadioStartup {
+    fun setWaiting(waiting: Boolean, reason: String) {
+        if (waiting != isWaiting) {
+            co.touchlab.kermit.Logger.withTag("PickerStartup").i { "waiting=$waiting reason=$reason" }
+            coredevices.ring.service.RingScanStartup.setWaiting(waiting)
+        }
+    }
+    val isWaiting get() = coredevices.ring.service.RingScanStartup.isWaiting
+}
+
 // Both sources carry the event time, so a delayed download from an earlier
 // hold can't clear a new hold. Cached satellite state has no such timestamp.
 @OptIn(ExperimentalForeignApi::class)
@@ -202,13 +215,88 @@ class IndexCaptureMonitor : KoinComponent {
     private var packetListener: HaversineSatelliteManagerListenerProtocol? = null
 
     private val clickPreview = coredevices.ring.service.RingClickPreview()
+    private val pickerBroadcasts = if (platform.Foundation.NSBundle.mainBundle.objectForInfoDictionaryKey("JotringClickBroadcastFirmware") == "YES") null
+        else coredevices.ring.service.RingPickerBroadcasts()
+    private val publishedResult = kotlinx.coroutines.flow.MutableStateFlow<Pair<Int, Double>?>(null)
+    private var previousCounter = -1
+    private var previousHeld = false
+    private val prefs: BasePreferences by inject()
+    private val fallbackLog = co.touchlab.kermit.Logger.withTag("PickerFallback")
+    private var deadlineJob: Job? = null
+    private var transferInFlight: CompletableDeferred<Unit>? = null
+    private var listenUntil = 0.0
+
+    fun startupPacket(held: Boolean, nextCounter: Int, observed: Double): Boolean {
+        receiver?.invoke(held, observed, nextCounter)
+        return needsTransfer(nextCounter)
+    }
+
+    fun receivedRadioResult(nextCounter: Int, observed: Double) {
+        publishedResult.value = nextCounter to observed
+    }
+
+    private fun controlsEnabled() = platform.Foundation.NSUserDefaults.standardUserDefaults.boolForKey("mac.ringControls")
+
+    private fun needsTransfer(counter: Int): Boolean =
+        prefs.lastSyncIndex.value?.let { ((it + 1) and 255) != counter } ?: true
+
+    // A bonded transfer temporarily stops advertisements. Give the final count
+    // a short head start, but request the transfer even if the radio goes quiet.
+    private fun scheduleFallback(packet: HaversineAdvertisement, counter: Int, deadline: Double) {
+        deadlineJob?.cancel()
+        deadlineJob = scope.launch {
+            val wait = deadline * 1000 - kotlin.time.Clock.System.now().toEpochMilliseconds()
+            delay(kotlin.math.ceil(wait).toLong().coerceAtLeast(0))
+            transferInFlight?.await()
+            val permissions = originalDelegate ?: return@launch
+            if (!foreground.value || !controlsEnabled() || previousHeld || previousCounter != counter ||
+                !needsTransfer(counter) || !packet.id().UUIDString.equals(ringId, ignoreCase = true) ||
+                !permissions.shouldHandleAdvertisement(packet)) return@launch
+            val satellite = manager.wrap.retrieveSatelliteForId(packet.id()) ?: return@launch
+            if (!permissions.shouldHandleSatellite(satellite) || !permissions.shouldTransferCollectionsOn(satellite)) return@launch
+            val finished = CompletableDeferred<Unit>()
+            transferInFlight = finished
+            val elapsed = kotlin.time.Clock.System.now().toEpochMilliseconds() - (packet.date().timeIntervalSince1970 * 1000).toLong()
+            fallbackLog.i { "Requesting counter=$counter after ${elapsed}ms" }
+            satellite.transferCollectionsWithCompletionHandler { error ->
+                if (error != null) fallbackLog.w { "Transfer failed for counter=$counter: ${error.localizedDescription}" }
+                finished.complete(Unit)
+            }
+        }
+    }
+
+    private fun waitingForClickResult(packet: HaversineAdvertisement, allowed: Boolean): Boolean {
+        val time = packet.date().timeIntervalSince1970
+        val count = packet.truncatedCollectionCount().toInt()
+        val held = packet.inCollectionState()
+        if (count != previousCounter || held != previousHeld) {
+            deadlineJob?.cancel()
+            previousCounter = count
+            previousHeld = held
+            listenUntil = time + 0.60
+            if (!held && allowed && needsTransfer(count)) scheduleFallback(packet, count, listenUntil)
+        }
+        val result = publishedResult.value
+        if (!held && result != null && result.first == count && time - result.second in -0.1..0.8) {
+            listenUntil = 0.0
+        }
+        if (transferInFlight?.isActive == true) return true
+        if (time < listenUntil) return true
+        // The SDK can take this packet normally. It now owns the transfer.
+        if (allowed) deadlineJob?.cancel()
+        return false
+    }
+
     private fun reportPacket(packet: HaversineAdvertisement) {
         if (!packet.id().UUIDString.equals(ringId, ignoreCase = true)) return
         val held = packet.inCollectionState()
         val time = packet.date().timeIntervalSince1970
         val count = packet.truncatedCollectionCount().toInt()
         scope.launch(Dispatchers.Main.immediate) {
-            clickPreview.packet(held, count, (time * 1000).toLong(), kotlin.time.Clock.System.now().toEpochMilliseconds())
+            val now = kotlin.time.Clock.System.now().toEpochMilliseconds()
+            val observed = (time * 1000).toLong()
+            clickPreview.packet(held, observed, now)
+            pickerBroadcasts?.packet(held, count, observed, now)
             receiver?.invoke(held, time, count)
         }
     }
@@ -217,6 +305,7 @@ class IndexCaptureMonitor : KoinComponent {
     fun setForeground(active: Boolean) {
         val environment = manager.wrap.environment()
         foreground.value = active
+        if (!active) { deadlineJob?.cancel(); previousCounter = -1 }
         if (captureDelegate != null && environment.permissionsDelegate() == captureDelegate) return
         val id = ringId ?: return
         val original = environment.permissionsDelegate() ?: return
@@ -230,9 +319,15 @@ class IndexCaptureMonitor : KoinComponent {
                 val held = advertisement.inCollectionState()
                 reportPacket(advertisement)
                 val allowed = original.shouldHandleAdvertisement(advertisement)
-                // Connecting mid-hold can hide the release advertisement until the
-                // audio backlog drains. Let the released packet start normal sync.
-                return allowed && !(held && (foreground.value || keyboardVisible?.invoke() == true))
+                if (pickerBroadcasts == null && foreground.value &&
+                    controlsEnabled() && waitingForClickResult(advertisement, allowed)) return false
+                if (!allowed || !held) return allowed
+                // Dictation needs release advertisements. In the Mac action picker let the
+                // SDK service the ring on contact so click metadata can arrive sooner.
+                if (keyboardVisible?.invoke() == true) return false
+                return !foreground.value || coredevices.ring.service.macPickerOpen(
+                    (advertisement.date().timeIntervalSince1970 * 1000).toLong()
+                )
             }
 
             override fun shouldHandleSatellite(satellite: HaversineSatellite): Boolean =
