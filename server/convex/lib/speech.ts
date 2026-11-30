@@ -1,5 +1,12 @@
 type SpeechResult = { text: string } | { error: string; status: number };
 
+export async function hasWavHeader(audio: Blob): Promise<boolean> {
+  if (audio.size <= 44) return false;
+  const header = new DataView(await audio.slice(0, 12).arrayBuffer());
+  // Match the four-byte RIFF and WAVE tags. Bytes 4–7 are a binary length.
+  return header.getUint32(0) === 0x52494646 && header.getUint32(8) === 0x57415645;
+}
+
 export async function transcribeRecording(
   audio: Blob,
   env: Record<string, string | undefined>,

@@ -394,7 +394,11 @@ final class RingSpeech: ObservableObject {
     }
     private var observer: NSObjectProtocol?
     private var retryWork: DispatchWorkItem?
-    private var retryDelay: TimeInterval = 5
+    private var schedule = UserDefaults.standard.data(forKey: "voice.retrySchedule")
+        .flatMap { try? JSONDecoder().decode(RecordingRetrySchedule.self, from: $0) } ?? RecordingRetrySchedule()
+    private func persistSchedule() {
+        if let data = try? JSONEncoder().encode(schedule) { prefs.set(data, forKey: "voice.retrySchedule") }
+    }
     @Published private(set) var issue: String?
     @Published private(set) var isConfigured = TranscriptionProvider.selected.configured
     @Published var provider = TranscriptionProvider.selected {
@@ -405,7 +409,8 @@ final class RingSpeech: ObservableObject {
             issue = nil
             retryWork?.cancel()
             retryWork = nil
-            retryDelay = 5
+            schedule = RecordingRetrySchedule()
+            persistSchedule()
             drain()
         }
     }
@@ -438,6 +443,8 @@ final class RingSpeech: ObservableObject {
         }
         struct Reply: Decodable { let text: String; let receipt: CaptureReceipt?; let analysis_queued: Bool? }
         let reply = try JSONDecoder().decode(Reply.self, from: data)
+        let words = reply.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty else { throw TranscriptionFailure.noSpeech }
         if reply.analysis_queued == true {
             Task { @MainActor in
                 let cloud = JotringAccount.shared
@@ -460,8 +467,7 @@ final class RingSpeech: ObservableObject {
                 result: RecallAnswer(answer: receipt.answer, sources: [], mode: "model")), showChat: false)
             try? await cloud.reloadChat()
         }
-        guard !reply.text.isEmpty else { throw TranscriptionFailure.noSpeech }
-        return reply.text
+        return words
     }
 
     @MainActor func transcriptForReview(id: String) async throws -> String {
@@ -475,19 +481,10 @@ final class RingSpeech: ObservableObject {
         return Spelling.apply(rules, to: try await service.transcribeLocally(wav, vocabulary: rules))
     }
 
-    private func retryLater() {
-        guard retryWork == nil else { return }
-        let work = DispatchWorkItem { [weak self] in
-            self?.retryWork = nil
-            self?.drain()
-        }
-        retryWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + retryDelay, execute: work)
-        retryDelay = min(300, retryDelay * 2)
-    }
-
     func drain() {
         let pending = prefs.dictionaryRepresentation().keys.filter { $0.hasPrefix("voice.audio.") }
+        var available: [String: TimeInterval] = [:]
+        let now = Date().timeIntervalSince1970
         for slot in pending {
             let id = String(slot.dropFirst("voice.audio.".count))
             let ownerKey = "voice.recordingScope." + id
@@ -509,21 +506,39 @@ final class RingSpeech: ObservableObject {
                 }
                 continue
             }
-            if agent?.hasPrefix("ask:") == true { continue }
+            if agent?.hasPrefix("ask:") == true {
+                available[id] = pressed
+                continue
+            }
             let route = prefs.dictionary(forKey: routeKey)?["target"] as? String
             let target: DictationTarget? = (route == "mac" || route == "page") ? .mac : (route == "phone" ? .iphone : nil)
-            do { try Notebook.shared.notebook(for: scope, recording: id).saveRecording(id: id, pressedAt: pressed, target: target) }
-            catch {
+            do {
+                try Notebook.shared.notebook(for: scope, recording: id).saveRecording(id: id, pressedAt: pressed, target: target)
+            } catch {
                 Notebook.shared.issue = "Couldn’t save the recording to Notebook. Reopen Jotring to retry."
-                return
+                // Keep this WAV for retry without stopping unrelated recordings.
+                if schedule.ready(in: [id: pressed], now: now) != nil {
+                    schedule.deferRecording(id, now: now)
+                    persistSchedule()
+                }
             }
+            available[id] = pressed
         }
-        guard !isTranscribing, retryWork == nil else { return }
+        guard !isTranscribing else { return }
+        retryWork?.cancel()
+        retryWork = nil
         let service = provider
         isConfigured = service.configured
         guard isConfigured else { return }
-        guard let slot = pending.filter({ prefs.dictionary(forKey: "voice.captureRoute." + String($0.dropFirst("voice.audio.".count))) != nil }).min(by: { prefs.double(forKey: $0) < prefs.double(forKey: $1) }) else { return }
-        let id = String(slot.dropFirst("voice.audio.".count))
+        guard let id = schedule.ready(in: available, now: now) else {
+            if let next = schedule.nextRetry(for: available.keys) {
+                let work = DispatchWorkItem { [weak self] in self?.drain() }
+                retryWork = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + max(0, next - now), execute: work)
+            }
+            return
+        }
+        let slot = "voice.audio." + id
         let outcome = "voice.audioOutcome." + id
         let ownerKey = "voice.recordingScope." + id
         let scope = prefs.string(forKey: ownerKey).flatMap { $0.isEmpty ? nil : $0 }
@@ -531,6 +546,8 @@ final class RingSpeech: ObservableObject {
             prefs.removeObject(forKey: ownerKey)
             prefs.removeObject(forKey: "voice.captureRoute." + id)
             prefs.removeObject(forKey: slot)
+            schedule.remove(id)
+            persistSchedule()
             DispatchQueue.main.async { self.drain() }
             return
         }
@@ -563,17 +580,21 @@ final class RingSpeech: ObservableObject {
                     saveTranscript(text, id: id, slot: slot, hosted: service == .hosted, notebook: notebook)
                 } catch TranscriptionFailure.noSpeech {
                     guard provider == service else { finishPreparation(); return }
+                    let wasPhoneDictation = prefs.dictionary(forKey: "voice.captureRoute." + id)?["target"] as? String == "phone"
                     prefs.removeObject(forKey: "voice.captureRoute." + id)
                     prefs.set("noSpeech", forKey: outcome)
                     prefs.removeObject(forKey: slot)
-                    keyboardIssue(TranscriptionFailure.noSpeech.message)
+                    if wasPhoneDictation { keyboardIssue(TranscriptionFailure.noSpeech.message) }
                 }
                 finishPreparation()
             } catch {
                 guard provider == service else { finishPreparation(); return }
-                NSLog("Ring transcription failed (%@): %@", service.rawValue, error.localizedDescription)
+                let failure = error as NSError
+                let detail = failure.userInfo["WKJavaScriptExceptionMessage"] as? String ?? failure.localizedDescription
+                NSLog("Ring transcription failed (%@, clip %@): %@", service.rawValue, String(id.suffix(8)), detail)
                 issue = service == .hosted ? error.localizedDescription : "Recording saved. Transcription will retry automatically."
-                retryLater()
+                schedule.deferRecording(id, now: Date().timeIntervalSince1970)
+                persistSchedule()
                 finishPreparation()
             }
         }
@@ -609,11 +630,14 @@ final class RingSpeech: ObservableObject {
         prefs.removeObject(forKey: slot)
         prefs.removeObject(forKey: "voice.speechError." + id)
         issue = nil
-        retryDelay = 5
         VoiceDispatch.shared.drain()
     }
 
     private func finishPreparation() {
+        if let id = transcribingID, prefs.object(forKey: "voice.audio." + id) == nil {
+            schedule.remove(id)
+            persistSchedule()
+        }
         transcribingID = nil
         isTranscribing = false
         endUploadTime()

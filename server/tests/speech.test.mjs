@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { transcribeRecording } from "../convex/lib/speech.ts";
+import { hasWavHeader, transcribeRecording } from "../convex/lib/speech.ts";
 
 const audio = new Blob(["test audio"], { type: "audio/wav" });
 for (const provider of ["deepgram", "assemblyai"]) {
@@ -37,4 +37,15 @@ test("OpenAI speech receives bounded literal hints for saved spellings", async (
     return Response.json({ text: words[0] });
   }, words);
   assert.equal(result.text, words[0]);
+});
+
+test("WAV signatures use byte offsets independent of the binary length field", async () => {
+  const file = Buffer.alloc(36092);
+  file.write("RIFF", 0);
+  file.writeUInt32LE(file.length - 8, 4);
+  file.write("WAVE", 8);
+  assert.equal(await hasWavHeader(new Blob([file])), true);
+  assert.equal(await hasWavHeader(new Blob([file.subarray(0, 44)])), false);
+  file.write("JUNK", 8);
+  assert.equal(await hasWavHeader(new Blob([file])), false);
 });

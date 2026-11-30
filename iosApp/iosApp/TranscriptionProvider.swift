@@ -32,3 +32,32 @@ enum TranscriptionFailure: Error {
         }
     }
 }
+
+
+// Each saved WAV owns its retry deadline. Persisted deadlines survive backgrounding and relaunch.
+struct RecordingRetrySchedule: Codable {
+    private struct Retry: Codable {
+        let next: TimeInterval
+        let delay: TimeInterval
+    }
+
+    private var retries: [String: Retry] = [:]
+
+    mutating func deferRecording(_ id: String, now: TimeInterval) {
+        let delay = min((retries[id]?.delay ?? 2.5) * 2, 300)
+        retries[id] = Retry(next: now + delay, delay: delay)
+    }
+
+    mutating func remove(_ id: String) { retries.removeValue(forKey: id) }
+
+    func ready(in recordings: [String: TimeInterval], now: TimeInterval) -> String? {
+        let eligible = recordings.filter { (retries[$0.key]?.next ?? 0) <= now }
+        // Keep live dictation responsive even when older recordings are being recovered.
+        let live = eligible.filter { retries[$0.key] == nil && (0...60).contains(now - $0.value) }
+        return (live.isEmpty ? eligible : live).min { ($0.value, $0.key) < ($1.value, $1.key) }?.key
+    }
+
+    func nextRetry(for ids: Dictionary<String, TimeInterval>.Keys) -> TimeInterval? {
+        ids.compactMap { retries[$0]?.next }.min()
+    }
+}
