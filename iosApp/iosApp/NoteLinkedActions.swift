@@ -24,6 +24,7 @@ private struct ActionRows: View {
     @Environment(\.scenePhase) private var phase
     @ObservedObject private var account = JotringAccount.shared
     @State private var results: NoteActions?
+    @State private var answer = ""
     @State private var issue: String?
     @State private var refresh = UUID()
     @State private var updating: String?
@@ -56,6 +57,13 @@ private struct ActionRows: View {
                         ProgressView().controlSize(.small)
                         Text("Checking for actions…").font(.footnote).foregroundStyle(.secondary)
                     }.padding(.vertical, 8)
+                } else if let question = results.question {
+                    Text(question).font(.subheadline.weight(.medium))
+                    HStack {
+                        TextField("Your answer", text: $answer)
+                        Button("Submit") { retry(answer) }
+                            .disabled(updating != nil || answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || answer.utf8.count > 2000)
+                    }
                 } else if results.state == .failed {
                     HStack {
                         Text("Couldn’t finish checking this note.").font(.footnote).foregroundStyle(.secondary)
@@ -153,7 +161,7 @@ private struct ActionRows: View {
                 }
             }
         } catch {
-            if !Task.isCancelled, visible { issue = "Couldn’t refresh the linked actions." }
+            if !Task.isCancelled { issue = "Couldn’t refresh the linked actions." }
         }
     }
 
@@ -167,12 +175,12 @@ private struct ActionRows: View {
         }
     }
 
-    private func retry() {
+    private func retry(_ reply: String? = nil) {
         guard updating == nil else { return }
         updating = noteID
         Task { @MainActor in
             defer { updating = nil }
-            do { try await account.retryNoteActions(id: noteID); refresh = UUID() }
+            do { try await account.retryNoteActions(id: noteID, answer: reply); answer = ""; refresh = UUID() }
             catch { issue = error.localizedDescription }
         }
     }

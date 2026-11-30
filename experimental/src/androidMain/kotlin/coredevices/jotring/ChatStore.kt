@@ -103,10 +103,10 @@ internal object ChatStore {
         }
     }
 
-    suspend fun noteActions(ctx: Context, account: CloudAccount, id: String, retry: Boolean = false, receipt: Boolean = false): JSONObject = withContext(Dispatchers.IO) {
+    suspend fun noteActions(ctx: Context, account: CloudAccount, id: String, retry: Boolean = false, receipt: Boolean = false, answer: String? = null): JSONObject = withContext(Dispatchers.IO) {
         current(ctx, account)
         val body = JSONObject().put("id", id).put("receipt", receipt)
-        if (retry) CloudApi.request(account, "/v1/notes/actions/retry", body)
+        if (retry) CloudApi.request(account, "/v1/notes/actions/retry", JSONObject().put("id", id).put("answer", answer))
         current(ctx, account)
         val result = CloudApi.request(account, "/v1/notes/actions", body)
         current(ctx, account)

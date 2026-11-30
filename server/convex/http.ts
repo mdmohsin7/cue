@@ -155,12 +155,14 @@ for (const [path, retry] of [
   ["/v1/notes/actions", false],
   ["/v1/notes/actions/retry", true],
 ] as const) {
-  nativePost(path, async (ctx, owner, { id, receipt }) => {
+  nativePost(path, async (ctx, owner, { id, receipt, answer }) => {
     if (typeof id !== "string" || !id.trim() || id.length > 192)
       return json({ error: "Invalid note id" }, 400);
+    if (answer !== undefined && (!retry || typeof answer !== "string" || !answer.trim() || answer.length > 2000))
+      return json({ error: "Enter a clarification of up to 2,000 characters." }, 400);
     return json(
       retry
-        ? await ctx.runMutation(internal.capture.retry, { owner, id })
+        ? await ctx.runMutation(internal.capture.retry, { owner, id, answer: answer?.trim() })
         : await ctx.runMutation(internal.capture.snapshot, { owner, id, receipt: receipt === true }),
     );
   });

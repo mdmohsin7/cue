@@ -26,8 +26,8 @@ export const issue = internalAction({
 
 // Recreate the pending metadata written by deployments that predate job tracking.
 export const legacyCapture = internalMutation({
-  args: { owner: v.string(), id: v.string() },
-  handler: async (ctx, { owner, id }) => {
+  args: { owner: v.string(), id: v.string(), completed: v.optional(v.boolean()) },
+  handler: async (ctx, { owner, id, completed }) => {
     if (
       !["localhost", "127.0.0.1", "[::1]"].includes(
         new URL(process.env.CONVEX_SITE_URL!).hostname,
@@ -41,7 +41,7 @@ export const legacyCapture = internalMutation({
     if (!note || note.captureState)
       throw Error("Expected a plain fixture note");
     await ctx.db.patch(note._id, {
-      captureState: "pending",
+      captureState: completed ? "done" : "pending",
       captureZone: "UTC",
     });
   },

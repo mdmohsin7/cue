@@ -98,6 +98,7 @@ struct NoteActions: Decodable {
         let suggested_due: Int64?
     }
     let receipt: CaptureReceipt?
+    let question: String?
     let clarification: Clarification?
     enum State: String, Decodable { case none, pending, done, failed }
     let state: State

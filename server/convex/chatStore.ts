@@ -349,6 +349,8 @@ export const finishCapture = internalMutation({
     await cancelPending(ctx, note.captureJob);
     await ctx.db.patch(note._id, {
       captureState: "done",
+      captureQuestion: undefined,
+      captureReplies: undefined,
       captureLease: undefined,
       captureJob: undefined,
       captureTurn: turn?._id,

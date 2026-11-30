@@ -38,13 +38,13 @@ test("linked actions recover from real inference failures, validate ownership, a
         return;
       }
       if (f.gate) await f.gate;
-      value = f.plan ?? (f.missingTime ? { question: "What time?", reminder_title: f.title } : {
+      value = (input.clarification?.length && f.afterReply) || f.plan || (f.missingTime ? { question: "What time?", reminder_title: f.title } : {
         ops: [
           { action: "add", list: "Field", title: f.title, due_local: null },
         ],
       });
     } else if (system.startsWith("Verify each proposed action"))
-      value = { allowed: true };
+      value = { allowed: f?.allowed !== false || !!input.clarification?.length };
     else if (system.startsWith("Classify") && input.message === "At five tomorrow")
       value = { intent: "change", ops: [{ action: "add", title: "Reply to Eric", list: "Reminders",
         due_local: new Date(Date.now()+86400000).toISOString().slice(0,10)+"T17:00" }] };
@@ -201,6 +201,8 @@ test("linked actions recover from real inference failures, validate ownership, a
       assert.deepEqual((await state(n.id)).items, []);
     }
     const stale = make("Call the supplier");
+    stale.n.text = "Remind me to call the supplier";
+    fixtures.set(stale.n.text, stale.f);
     stale.f.missingTime = true;
     stale.f.fail = false;
     await sync(stale.n);
@@ -223,6 +225,8 @@ test("linked actions recover from real inference failures, validate ownership, a
 
     const dictated = make("XR comma regression").n;
     dictated.text = "Make a checklist for the demo, ring, charger and tripod.";
+    fixtures.set(dictated.text, {calls: 0, plan: { ops: ["Ring", "Charger", "Tripod"].map(title =>
+      ({ action: "add", title, list: "Demo", due_local: null })) }});
     await sync(dictated);
     const captured = await post("/v1/notes/actions", { id: dictated.id, receipt: true });
     assert.equal(captured.receipt.answer, "Added 3 items to Demo.");
@@ -234,6 +238,32 @@ test("linked actions recover from real inference failures, validate ownership, a
     fixtures.set(observation.n.text, { calls: 0, plan: { ops: [] } });
     await sync(observation.n);
     assert.deepEqual((await state(observation.n.id)).items, []);
+    const other = await session(site);
+    const lunch = ["Apples", "Mac and cheese"].map(title => ({ action: "add", title, list: "Lunch", due_local: null }));
+    for (const [initialPlan, allowed, expected] of [
+      [{ ops: [] }, true, "Which items should I add to your list?"],
+      [{ ops: lunch }, false, "Which items should I add to your list?"],
+      [{ ops: [{action:"add", title:"Apples", list:"", due_local:null}] }, true, "Which list should I add these items to?"],
+    ]) {
+      const n = make("Lunch").n;
+      n.text = "Make a checklist for lunch: apples, mac and cheese.";
+      const f = {calls:0, plan:initialPlan, allowed, afterReply:{ops:lunch}};
+      fixtures.set(n.text, f);
+      await sync(n, other.token);
+      const snapshot = await state(n.id, other.token);
+      assert.deepEqual(snapshot, {state:"failed", items:[], question:expected});
+      assert.equal((await post("/v1/notes/actions", {id:n.id,receipt:true}, other.token)).receipt.answer, expected);
+      const reply = {id:n.id, answer:"The list is Lunch. The two items are Apples and Mac and cheese."};
+      await post("/v1/notes/actions/retry", reply, other.token, 200);
+      const resolved = await until(async () => {
+        const r = await state(n.id, other.token);
+        return r.state === "done" && r;
+      });
+      assert.deepEqual(resolved.items.map(i => i.title), ["Apples", "Mac and cheese"]);
+      assert.equal(resolved.question, undefined);
+      assert.deepEqual(await post("/v1/notes/actions/retry", reply, other.token), resolved);
+      assert.equal(f.calls, 2);
+    }
     const legacy = make("Legacy fixture");
     legacy.f.fail = false;
     await sync({ ...legacy.n, capture_zone: undefined });
@@ -255,6 +285,17 @@ test("linked actions recover from real inference failures, validate ownership, a
     });
     assert.equal(legacy.f.calls, 1);
     assert.equal(source.items[0].title, "Legacy fixture");
+    const missed = { ...legacy.n, id: randomUUID(), text:"Make a checklist for camp: tent, rope, lamp." };
+    await sync({ ...missed, capture_zone: undefined }, other.token);
+    await admin.mutation(makeFunctionReference("sessionFixture:legacyCapture"),
+      { owner:other.user, id:missed.id, completed:true });
+    assert.equal((await state(missed.id, other.token)).state, "failed");
+    await retry(missed.id, other.token);
+    const restored = await until(async () => {
+      const s = await state(missed.id, other.token);
+      return s.state === "done" && s;
+    });
+    assert.deepEqual(restored.items.map(i=>i.title), ["Tent", "Rope", "Lamp"]);
   } finally {
     server.closeAllConnections();
     server.close();

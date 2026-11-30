@@ -49,6 +49,7 @@ import java.util.Date
     val prefs = ctx.book()
     val cache = "cloud.actions.${account.owner}.$local"
     var response by remember { mutableStateOf(prefs.getString(cache, null)?.let { runCatching { JSONObject(it) }.getOrNull() }) }
+    var answer by remember { mutableStateOf("") }
     var reload by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -77,6 +78,7 @@ import java.util.Date
                 error = null
                 val interval = when {
                     next.getString("state") == "pending" -> 3_000L
+                    next.getString("state") == "failed" -> 30_000L
                     next.has("clarification") -> 15_000L
                     next.getJSONArray("items").length() > 0 -> 30_000L
                     else -> break
@@ -85,7 +87,7 @@ import java.util.Date
             }
         }
     }
-    fun change(retry: Boolean, item: JSONObject? = null) {
+    fun change(retry: Boolean, item: JSONObject? = null, reply: String? = null) {
         if (busy) return
         busy = true
         error = null
@@ -93,7 +95,8 @@ import java.util.Date
         scope.launch {
             try {
                 if (item != null) ChatStore.setDone(ctx, account, item.getString("id"), !item.getBoolean("done"))
-                accept(ChatStore.noteActions(ctx, account, remote, retry = retry))
+                accept(ChatStore.noteActions(ctx, account, remote, retry = retry, answer = reply))
+                if (reply != null) answer = ""
             } catch (c: CancellationException) { throw c }
             catch (_: Exception) { mutationError = if (retry) "Couldn’t retry this note." else "Couldn’t update this item." }
             finally { busy = false }
@@ -112,6 +115,7 @@ import java.util.Date
             finally { busy = false; reload++ }
         }
     }
+    val question = response?.optString("question")?.takeIf { it.isNotBlank() }
     val draft = response?.optJSONObject("clarification")
     val items = response?.optJSONArray("items")?.records().orEmpty()
     val state = response?.optString("state")
@@ -160,7 +164,12 @@ import java.util.Date
                 CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                 Text(if (awaitingUpload) "Waiting for note sync…" else "Checking for actions…", style = MaterialTheme.typography.bodySmall)
             }
-            if (error != null || mutationError != null || state == "failed") Row(verticalAlignment = Alignment.CenterVertically) {
+            if (question != null) {
+                Text(question, style = MaterialTheme.typography.titleSmall)
+                OutlinedTextField(answer, { answer = it }, label = { Text("Your answer") }, enabled = !busy, modifier = Modifier.fillMaxWidth())
+                TextButton(onClick = { change(true, reply = answer) }, enabled = !busy && answer.isNotBlank() && answer.length <= 2000) { Text("Submit") }
+            }
+            if (error != null || mutationError != null || state == "failed" && question == null) Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(mutationError ?: error ?: "Couldn’t finish checking this note.", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                 TextButton(onClick = { if (state == "failed") change(true) else { error = null; mutationError = null; reload++ } }, enabled = !busy) {
                     Text(if (state == "failed") "Retry" else "Refresh")
