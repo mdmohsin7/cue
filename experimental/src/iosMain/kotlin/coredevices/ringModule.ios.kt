@@ -18,6 +18,7 @@ import coredevices.ring.encryption.EncryptionKeyManager
 import coredevices.ring.model.CactusModelProvider
 import coredevices.ring.service.BackgroundRingService
 import coredevices.ring.service.PlatformIndexNotificationManager
+import coredevices.ring.service.RingFirmwareUpdates
 import coredevices.ring.service.RingOta
 import coredevices.ring.service.RingSync
 import coredevices.ring.util.AudioPlayer
@@ -38,6 +39,7 @@ import platform.Foundation.NSFileManager
 import platform.Foundation.NSUserDomainMask
 
 actual val platformRingModule = module {
+    singleOf(::RingFirmwareUpdates)
     single<CactusModelPathProvider> { CactusModelProvider() }
     singleOf(::RingDelegate)
     singleOf(::ReminderScheduler)
@@ -58,6 +60,7 @@ actual val platformRingModule = module {
     single {
         val prefs = get<Preferences>()
         val ringOTA = get<RingOta>()
+        val updates = get<RingFirmwareUpdates>()
         val customFirmware = platform.Foundation.NSBundle.mainBundle.objectForInfoDictionaryKey("JotringClickBroadcastFirmware") == "YES"
         KMPHaversineSatelliteManager(
             pairedSatelliteIdProvider = { prefs.ringPaired.value },
@@ -66,7 +69,9 @@ actual val platformRingModule = module {
             collectionIndexStorage = get(),
             hwVersion = RingSync.SATELLITE_HW_VER,
             scope = CoroutineScope(Dispatchers.Default),
-            updateJsonProvider = { ring -> if (customFirmware) null else ring?.let { ringOTA.getLatestFirmware(it) } }
+            updateJsonProvider = { ring -> ring?.let { device ->
+                updates.approvedImage(device) ?: if (device.state.value?.isInFailsafeMode == true && !customFirmware) ringOTA.getLatestFirmware(device) else null
+            } }
         )
     }
     single {

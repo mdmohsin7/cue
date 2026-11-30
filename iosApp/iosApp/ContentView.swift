@@ -12,6 +12,7 @@ final class RingPanelModel: ObservableObject {
     @Published private(set) var signal: String?
     @Published private(set) var checkedAt: Date?
     @Published private(set) var message: String?
+    @Published private(set) var update: RingFirmwareReading?
     private var panel: IndexRingPanel?
 
     init() {
@@ -24,6 +25,7 @@ final class RingPanelModel: ObservableObject {
         IOSDelegate.shared.startRingServices()
         let bridge = IndexRingPanel()
         panel = bridge
+        bridge.observeFirmware { [weak self] in self?.update = $0 }
         bridge.observe { [weak self] state in
             guard let self else { return }
             let prefs = UserDefaults.standard
@@ -40,6 +42,14 @@ final class RingPanelModel: ObservableObject {
                                        firmware: cached["firmware"], serial: cached["serial"], battery: state.battery,
                                        scanning: state.scanning, nearby: state.nearby.map { NearbyRingRow(id: $0.id, name: $0.name) })
         }
+    }
+
+    @MainActor func firmwareAction(install: Bool) {
+        guard let id = reading.id else { return }
+        start()
+        let server = CloudSession.read()?.origin.absoluteString ?? JotringAccount.hostedOrigin
+        if install { panel?.installFirmware(id: id, server: server) }
+        else { panel?.checkFirmware(id: id, server: server) }
     }
 
     func close() { panel?.close(); panel = nil; measuring = false }
@@ -102,7 +112,9 @@ struct RingDetailsScreen: View {
             RingConsole(reading: model.reading, searching: model.searched, pairing: model.pairing,
                         measuring: model.measuring, signal: model.signal, checkedAt: model.checkedAt,
                         message: model.message, scan: model.scan, pair: model.pair, check: model.check,
-                        repairing: model.repairing, repair: model.repair, forget: model.forget)
+                        repairing: model.repairing, repair: model.repair, forget: model.forget,
+                        update: model.update?.ringId == model.reading.id ? model.update : nil,
+                        firmwareAction: { model.firmwareAction(install: $0) })
                 .navigationTitle("Your ring").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.disabled(model.pairing || model.repairing) } }
         }.navigationViewStyle(.stack).interactiveDismissDisabled(model.pairing || model.repairing)

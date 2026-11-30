@@ -152,6 +152,9 @@ struct RingConsole: View {
     @State private var gestureTitle = "…"
     @AppStorage("mac.ringControls") private var macRingControls = false
     @ObservedObject private var mac = PairedMac.shared
+    let update: RingFirmwareReading?
+    let firmwareAction: (Bool) -> Void
+    @State private var confirmingUpdate = false
     @State private var confirmingForget = false
 
     var body: some View {
@@ -193,6 +196,19 @@ struct RingConsole: View {
                         Text("Device").font(.title3.weight(.semibold)).padding(.bottom, 12)
                         detail("Bluetooth name", reading.name ?? "Index 01")
                         if let firmware = reading.firmware { detail("Firmware", firmware) }
+                        Button(update?.canInstall == true ? "Install firmware update" : "Check for firmware update") {
+                            if update?.canInstall == true { confirmingUpdate = true } else { firmwareAction(false) }
+                        }
+                        .frame(minHeight: 44).disabled(update?.busy == true)
+                        .alert("Update ring firmware?", isPresented: $confirmingUpdate) {
+                            Button("Cancel", role: .cancel) {}
+                            Button("Install") { firmwareAction(true) }
+                        } message: {
+                            Text((update?.message ?? "") + " Keep your ring near this iPhone until the update finishes.")
+                        }
+                        if let message = update?.message, !message.isEmpty {
+                            Text(message).font(.footnote).foregroundStyle(.secondary)
+                        }
                         if let serial = reading.serial { detail("Serial number", serial) }
                         detail("Battery estimate", reading.battery ?? "No estimate yet")
                         if reading.firmware == nil && reading.serial == nil {

@@ -37,6 +37,7 @@ Open **Chat** on a signed-in device. The ring and the app share one conversation
 - Choosing an on-device provider keeps speech recognition on the phone. **Find reminders on my server** optionally analyzes the synced transcript. When it is off, notebook captures use local transcription only.
 - Open the original note on iPhone, Android, or Mac to see the items it created. Select a reminder’s time to reschedule it, or check off a list item. If processing fails, **Retry** runs it again using the saved transcript.
 - Open **Lists** or **Reminders** from the phone’s home screen or the Mac sidebar. Use **Add** to create an item directly. In Lists, choose a list and check off items as you go. In Reminders, choose a date and time and allow notifications on the device where you want the alert.
+- For a checklist, say “Make a checklist for the demo: ring, charger, tripod.” Jotring adds three checkable items under **Demo** and confirms the count. A checklist with no topic uses **Checklist**. Simply mentioning several things in a note leaves the note as spoken.
 - You can also say “Add coffee and rice to my shopping list” or “Remind me tomorrow at 9 AM to send the invoice.” Chat uses the requesting device’s time zone and links its confirmation to the saved item.
 - Open a note and choose **Summarize** to read a shorter version. Its original text and recording stay in the notebook.
 - For ring replies, open **Settings → Spoken replies** on your phone. On iPhone, confirm your Bluetooth earbuds there. When a paired Mac editor has focus, its preview lets you copy or insert a reply. Click the ring once within 30 seconds to insert into the same field.
@@ -44,6 +45,10 @@ Open **Chat** on a signed-in device. The ring and the app share one conversation
 Reminders are scheduled by each device after it receives the list. A reminder already scheduled locally can fire offline. A device that has been offline must reconnect and sync to receive new reminders or cancellations from another device.
 
 Hosted Chat sends the question, relevant notebook excerpts, recent conversation context, and relevant list information to the configured model. Summarizing sends the selected note text. Ring audio is handled by the transcription provider you choose. Self-hosted deployments can choose their own [chat and embedding models](server/README.md).
+
+## Ring firmware
+
+On iPhone or Android, open **Your ring → Check for firmware update**. If your server offers a newer release for the paired ring’s hardware, choose **Install firmware update** and keep the ring nearby. The ring can keep its current firmware when the catalog is empty. Self-hosters can [configure the firmware catalog](server/README.md#ring-firmware-catalog).
 
 ## Build from source
 
