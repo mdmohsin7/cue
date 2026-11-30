@@ -5,6 +5,7 @@ import {
   type QueryCtx,
 } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
+import { explicitCaptureRequest } from "./lib/checklist";
 import { localTime } from "../recall/calendar";
 import { internal } from "./_generated/api";
 
@@ -22,7 +23,12 @@ async function view(ctx: QueryCtx, note: Doc<"notes"> | null, includeReceipt = f
   )
     return { state: "none" as const, items: [] };
   const state = note.captureState;
-  if (state !== "done") return { state, items: [] };
+  if (state !== "done") return {
+    state, items: [], ...(state === "failed" && note.captureQuestion && {
+      question: note.captureQuestion,
+      ...(includeReceipt && { receipt: { id: "capture-question-" + note._id + "-" + note.captureRun, question: note.text, answer: note.captureQuestion } }),
+    }),
+  };
   // Captures from older deployments already have the deterministic turn id.
   const id = "capture-" + note._id;
   const turn = note.captureTurn
@@ -31,6 +37,11 @@ async function view(ctx: QueryCtx, note: Doc<"notes"> | null, includeReceipt = f
         .query("chatTurns")
         .withIndex("by_owner_id", (q) => q.eq("owner", note.owner).eq("id", id))
         .unique();
+  if (!turn && !note.captureTurn && note.created_at === note.updated_at && explicitCaptureRequest(note.text)) {
+    // Older versions completed some explicit requests without creating a receipt.
+    // Let the owner retry on demand. Never recreate items from a completed turn.
+    return { state: "failed" as const, items: [] };
+  }
   if (!turn || turn.owner !== note.owner || turn.id !== id)
     return { state, items: [] };
   const ids = [
@@ -123,16 +134,15 @@ export async function cancelPending(
     await ctx.scheduler.cancel(job);
 }
 export const retry = internalMutation({
-  args: { owner: v.string(), id: v.string() },
-  handler: async (ctx, { owner, id }) => {
+  args: { owner: v.string(), id: v.string(), answer: v.optional(v.string()) },
+  handler: async (ctx, { owner, id, answer }) => {
     const note = await byWireID(ctx, owner, id);
-    if (
-      !note ||
-      note.deleted ||
-      note.captureState !== "failed" ||
-      !note.captureZone
-    )
+    if (!note || !note.captureZone || note.deleted || (answer !== undefined && !note.captureQuestion))
       return view(ctx, note);
+    if (note.captureState !== "failed") {
+      const previous = await view(ctx, note);
+      if (previous.state !== "failed") return previous;
+    }
     await cancelPending(ctx, note.captureJob);
     const run = (note.captureRun ?? 0) + 1;
     const job = await ctx.scheduler.runAfter(0, internal.chat.processCapture, {
@@ -142,6 +152,8 @@ export const retry = internalMutation({
     });
     await ctx.db.patch(note._id, {
       captureState: "pending",
+      captureQuestion: undefined,
+      ...(answer && note.captureQuestion && { captureReplies: [...(note.captureReplies ?? []).slice(-7), { question: note.captureQuestion, answer }] }),
       captureRun: run,
       captureLease: undefined,
       captureJob: job,
@@ -153,7 +165,7 @@ export const claim = internalMutation({
   args: { id: v.id("notes"), attempt: v.number(), run: v.optional(v.number()) },
   handler: async (ctx, { id, attempt, run }) => {
     const note = await ctx.db.get(id);
-    if (!note || note.deleted || !note.captureZone || note.captureLease)
+    if (!note || note.deleted || !note.captureZone || note.captureLease || note.captureQuestion)
       return null;
     const generation = note.captureRun ?? 0;
     // Previously scheduled jobs did not carry a generation. They may claim an
@@ -183,6 +195,7 @@ export const claim = internalMutation({
       .withIndex("by_owner_done_updated", q => q.eq("owner", note.owner).eq("done", false))
       .order("desc").take(100);
     return {
+      replies: note.captureReplies,
       lists: [...new Set(recentItems.filter(item => item.due_at === null).map(item => item.list))],
       owner: note.owner,
       text: note.text,
@@ -199,8 +212,9 @@ export const failed = internalMutation({
     run: v.number(),
     lease: v.string(),
     attempt: v.number(),
+    question: v.optional(v.string()),
   },
-  handler: async (ctx, { id, run, lease, attempt }) => {
+  handler: async (ctx, { id, run, lease, attempt, question }) => {
     const note = await ctx.db.get(id);
     if (
       !note ||
@@ -212,7 +226,7 @@ export const failed = internalMutation({
       return;
     await cancelPending(ctx, note.captureJob);
     const job =
-      attempt < 10
+      !question && attempt < 10
         ? await ctx.scheduler.runAfter(
             Math.min(3600000, 60000 * 2 ** attempt),
             internal.chat.processCapture,
@@ -221,8 +235,10 @@ export const failed = internalMutation({
         : undefined;
     await ctx.db.patch(id, {
       captureState: "failed",
+      captureQuestion: question,
       captureLease: undefined,
       captureJob: job,
     });
+    return question ? { id: "capture-question-" + id + "-" + run, question: note.text, answer: question } : null;
   },
 });

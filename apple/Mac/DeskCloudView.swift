@@ -127,7 +127,7 @@ struct DeskCloudView: View {
                                 } else {
                                     Text(note.text).font(.body).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                                 }
-                                LinkedNoteActions(account: account, noteID: note.id)
+                                LinkedNoteActions(account: account, noteID: note.id).id(note.id)
                             }
                         }
                     } else {
@@ -215,7 +215,7 @@ struct DeskCloudView: View {
                         if let note = account.mirror.notes[value.id], !note.deleted, note.text != value.text {
                             DisclosureGroup("Full note") { Text(note.text).textSelection(.enabled) }
                         }
-                        LinkedNoteActions(account: account, noteID: value.id)
+                        LinkedNoteActions(account: account, noteID: value.id).id(value.id)
                     }
                 }
             }.padding(22).frame(minWidth: 360, minHeight: 210)
@@ -613,6 +613,7 @@ private struct LinkedNoteActions: View {
     @ObservedObject var account: DeskAccount
     let noteID: String
     @State private var draftTime = Date().addingTimeInterval(3600)
+    @State private var answer = ""
     @State private var actions: NoteActions?
     @Environment(\.scenePhase) private var phase
     @State private var revision = 0
@@ -642,7 +643,18 @@ private struct LinkedNoteActions: View {
             } else {
                 ForEach(items, content: row)
             }
-            if actions?.state == .failed {
+            if let question = actions?.question {
+                Text(question).font(.headline)
+                HStack {
+                    TextField("Your answer", text: $answer)
+                    Button("Submit") {
+                        change {
+                            _ = try await account.noteActions(noteID, retry: true, answer: answer)
+                            answer = ""
+                        }
+                    }.deskPointer().disabled(working || answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || answer.utf8.count > 2000)
+                }
+            } else if actions?.state == .failed {
                 HStack {
                     Text("Couldn’t finish checking this note.")
                     Button("Retry") { change { _ = try await account.noteActions(noteID, retry: true) } }.deskPointer()
@@ -752,7 +764,7 @@ private struct AccountNoteEditor: View {
             Text(existing ? "Edit note" : "New note").font(.title3.weight(.semibold))
             TextEditor(text: $text).font(.body)
             if existing {
-                LinkedNoteActions(account: account, noteID: noteID)
+                LinkedNoteActions(account: account, noteID: noteID).id(noteID)
                 HStack {
                     Button("Summarize") {
                         let snapshot = text

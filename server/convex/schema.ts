@@ -51,6 +51,8 @@ export default defineSchema({
   notes: defineTable({ ...noteFields, owner: v.string(), revision: v.number(),
     windowImage: v.optional(v.id("_storage")), image_description: v.optional(v.string()),
     captureZone: v.optional(v.string()), captureState: v.optional(v.union(v.literal("pending"), v.literal("done"),v.literal("failed"),v.literal("cancelled"))),
+    captureQuestion: v.optional(v.string()),
+    captureReplies: v.optional(v.array(v.object({ question: v.string(), answer: v.string() }))),
     captureRun:v.optional(v.number()),captureLease:v.optional(v.string()),captureJob:v.optional(v.id("_scheduled_functions")),captureTurn:v.optional(v.id("chatTurns")),
   })
     .index("by_owner_id", ["owner", "id"])

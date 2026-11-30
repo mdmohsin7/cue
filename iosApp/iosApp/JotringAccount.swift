@@ -219,9 +219,11 @@ import UIKit
         try await reloadChat()
     }
 
-    func retryNoteActions(id: String) async throws {
+    func retryNoteActions(id: String, answer: String? = nil) async throws {
         guard let active = session else { throw CloudIssue.noAccount }
-        _ = try await authenticated("v1/notes/actions/retry", JSONEncoder().encode(["id": id]), account: active)
+        var body = ["id": id]
+        body["answer"] = answer
+        _ = try await authenticated("v1/notes/actions/retry", JSONEncoder().encode(body), account: active)
     }
 
     func openItem(_ item: ChatItem) {
