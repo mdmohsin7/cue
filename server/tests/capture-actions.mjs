@@ -210,7 +210,7 @@ test("linked actions recover from real inference failures, validate ownership, a
     await post("/v1/notes/reminder", { id: stale.n.id, title: stale.f.title, due: Date.now()+60000 }, a.token, 409);
     const checklist = make("checklist regression");
     fixtures.delete(checklist.n.text);
-    checklist.n.text = "Make a checklist for the demo: ring, charger, tripod";
+    checklist.n.text = "For the demo I need a checklist with the ring, charger and tripod.";
     fixtures.set(checklist.n.text, { calls: 0, plan: { ops: ["Ring", "Charger", "Tripod"].map((title, index) =>
       ({ action: "add", list: index === 1 ? "demo" : "Demo", title, due_local: null })) } });
     await sync(checklist.n);
@@ -221,6 +221,14 @@ test("linked actions recover from real inference failures, validate ownership, a
     await sync(checklist.n);
     assert.equal((await state(checklist.n.id)).items.length, 3);
 
+    const dictated = make("XR comma regression").n;
+    dictated.text = "Make a checklist for the demo, ring, charger and tripod.";
+    await sync(dictated);
+    const captured = await post("/v1/notes/actions", { id: dictated.id, receipt: true });
+    assert.equal(captured.receipt.answer, "Added 3 items to Demo.");
+    assert.deepEqual(captured.items.map(i => i.title), ["Ring", "Charger", "Tripod"]);
+    await sync(dictated);
+    assert.deepEqual((await state(dictated.id)).items, captured.items);
     const observation = make("no checklist intent");
     observation.n.text = "For the demo I used the ring, charger and tripod.";
     fixtures.set(observation.n.text, { calls: 0, plan: { ops: [] } });

@@ -3,6 +3,7 @@ import { internalAction, type ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { captureContext, itemChange, source } from "./schema";
+import { spokenChecklist } from "./lib/checklist";
 import { encode } from "../recall/encoder";
 import { terms, excerpt } from "../recall/passages";
 import { op } from "./chatStore";
@@ -175,6 +176,14 @@ export const processCapture = internalAction({
     });
     if (!claim) return null;
     try {
+      const checklist = spokenChecklist(claim.text);
+      if (checklist) {
+        const plan = operations(checklist, [], claim.zone, Date.now(), claim.lists);
+        if (plan) return await ctx.runMutation(internal.chatStore.finishCapture, {
+          id, run: claim.run, lease: claim.lease, text: claim.text, recordedAt: claim.created_at,
+          answer: plan.confirmation, operations: plan.ops, clarify: false,
+        });
+      }
       if (
         !(await ctx.runMutation(internal.notes.allowRecall, {
           owner: claim.owner,

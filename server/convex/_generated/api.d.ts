@@ -14,6 +14,7 @@ import type * as capture from "../capture.js";
 import type * as chat from "../chat.js";
 import type * as chatStore from "../chatStore.js";
 import type * as http from "../http.js";
+import type * as lib_checklist from "../lib/checklist.js";
 import type * as lib_firmware from "../lib/firmware.js";
 import type * as lib_speech from "../lib/speech.js";
 import type * as loginGrants from "../loginGrants.js";
@@ -35,6 +36,7 @@ declare const fullApi: ApiFromModules<{
   chat: typeof chat;
   chatStore: typeof chatStore;
   http: typeof http;
+  "lib/checklist": typeof lib_checklist;
   "lib/firmware": typeof lib_firmware;
   "lib/speech": typeof lib_speech;
   loginGrants: typeof loginGrants;
