@@ -89,6 +89,7 @@ dependencies {
     implementation(project(":cactus-native"))
     implementation(project(":composeApp"))
     // Components this module's manifest declares, so lint can resolve them.
+    implementation(project(":experimental"))
     implementation(project(":util"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.work)
@@ -103,7 +104,6 @@ dependencies {
     androidTestImplementation(libs.coroutines)
     androidTestImplementation(libs.kotlin.test)
     androidTestImplementation(libs.firebase.auth)
-    androidTestImplementation(project(":experimental"))
     androidTestImplementation(project(":libindex"))
     androidTestImplementation(project(":libpebble3"))
     androidTestImplementation(project(":index-ai"))
