@@ -1,7 +1,7 @@
 import { httpAction } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { createAuth } from "./auth";
-import { transcribeRecording } from "./lib/speech";
+import { hasWavHeader, transcribeRecording } from "./lib/speech";
 import { formatter } from "../recall/calendar";
 
 const limit = 16 * 1024 * 1024;
@@ -37,8 +37,7 @@ export const ingest = httpAction(async (ctx, req) => {
   if (!await ctx.runMutation(internal.notes.allowRecall, { owner })) return json({ error: "Try again in a minute" }, 429);
   const audio = await req.blob();
   if (audio.size > limit) return json({ error: "Recording exceeds 16 MiB" }, 413);
-  const header = await audio.slice(0, 12).text();
-  if (audio.size <= 44 || !header.startsWith("RIFF") || header.slice(8) !== "WAVE") return json({ error: "Unreadable WAV recording" }, 422);
+  if (!await hasWavHeader(audio)) return json({ error: "Unreadable WAV recording" }, 422);
   const rules = await ctx.runMutation(internal.notes.vocabulary, { owner, rules: [] });
   const hints = (rules ?? []).filter(r => r.spelling).sort((a, b) => b.updated - a.updated).map(r => r.spelling);
   const speech = await transcribeRecording(audio, process.env, fetch, hints);
