@@ -155,16 +155,17 @@ for (const [path, retry] of [
   ["/v1/notes/actions", false],
   ["/v1/notes/actions/retry", true],
 ] as const) {
-  nativePost(path, async (ctx, owner, { id, receipt, answer }) => {
+  nativePost(path, async (ctx, owner, { id, receipt, answer, question_id }) => {
     if (typeof id !== "string" || !id.trim() || id.length > 192)
       return json({ error: "Invalid note id" }, 400);
     if (answer !== undefined && (!retry || typeof answer !== "string" || !answer.trim() || answer.length > 2000))
       return json({ error: "Enter a clarification of up to 2,000 characters." }, 400);
-    return json(
-      retry
-        ? await ctx.runMutation(internal.capture.retry, { owner, id, answer: answer?.trim() })
-        : await ctx.runMutation(internal.capture.snapshot, { owner, id, receipt: receipt === true }),
-    );
+    if (!retry) return json(await ctx.runMutation(internal.capture.snapshot, { owner, id, receipt: receipt === true }));
+    if (answer !== undefined && (typeof question_id !== "string" || !question_id || question_id.length > 200))
+      return json({ error: "Refresh the note to answer its latest question. If this persists, update Jotring." }, 409);
+    const result = await ctx.runMutation(internal.capture.retry, { owner, id, answer: answer?.trim(), question_id: typeof question_id === "string" ? question_id : undefined });
+    if ("stale" in result) return json({ error: "The question changed. Check the latest question before answering." }, 409);
+    return json(result);
   });
 }
 

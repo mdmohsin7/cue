@@ -188,6 +188,11 @@ export const processCapture = internalAction({
     });
     if (!claim) return null;
     try {
+      if (claim.capacityPlan) {
+        return await ctx.runMutation(internal.chatStore.finishCapture, { id, run: claim.run, lease: claim.lease,
+          text: claim.text, recordedAt: claim.created_at, answer: claim.capacityPlan.answer,
+          operations: claim.capacityPlan.items, clarify: false });
+      }
       const checklist = !claim.replies?.length && spokenChecklist(claim.text);
       if (checklist) {
         const plan = operations(checklist, [], claim.zone, Date.now(), claim.lists);

@@ -459,9 +459,9 @@ enum DeskCredentials {
         }
     }
 
-    func noteActions(_ id: String, retry: Bool = false, answer: String? = nil) async throws -> NoteActions {
+    func noteActions(_ id: String, retry: Bool = false, answer: String? = nil, questionID: String? = nil) async throws -> NoteActions {
         guard let account = session else { throw AccountError.expired }
-        let actions = try await api.noteActions(id, retry: retry, answer: answer, account: account)
+        let actions = try await api.noteActions(id, retry: retry, answer: answer, questionID: questionID, account: account)
         guard session == account else { throw CancellationError() }
         return actions
     }

@@ -8,7 +8,7 @@ import {
 } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
-import {cancelPending} from "./capture";
+import { cancelPending, capacityMessage } from "./capture";
 import { chatMode, itemChange, source, reminderDraft } from "./schema";
 
 function item(row: Doc<"chatItems">) {
@@ -323,12 +323,15 @@ export const finishCapture = internalMutation({
         ...(input.clarify && { pending: note.text, reminderDraft: input.draft }),
       });
       if (!saved.reply) {
-        if (saved.error !== "capacity" && saved.error !== "past")
-          throw Error("Capture changed");
-        answer =
-          saved.error === "past"
-            ? "That time has passed. What future time should I use?"
-            : "Your notebook has 100 open items. Complete or remove some before adding more.";
+        if (saved.error === "capacity") {
+          const items = input.operations.filter(op => op.action === "add");
+          await cancelPending(ctx, note.captureJob);
+          await ctx.db.patch(note._id, { captureState: "failed", captureLease: undefined, captureJob: undefined,
+            capacityPlan: { items, answer } });
+          return { id: "capacity-" + note._id, question: note.text, answer: capacityMessage };
+        }
+        if (saved.error !== "past") throw Error("Capture changed");
+        answer = "That time has passed. What future time should I use?";
         const receipt = await ctx.runMutation(internal.chatStore.commit, {
           ...base,
           answer,
@@ -349,6 +352,7 @@ export const finishCapture = internalMutation({
     await cancelPending(ctx, note.captureJob);
     await ctx.db.patch(note._id, {
       captureState: "done",
+      capacityPlan: undefined,
       captureQuestion: undefined,
       captureReplies: undefined,
       captureLease: undefined,

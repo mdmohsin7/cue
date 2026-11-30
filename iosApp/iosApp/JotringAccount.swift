@@ -26,6 +26,8 @@ import UIKit
     private var lastChatRefresh = Date.distantPast
     private var chatRead = UUID()
     private var work: Task<Void, Error>?
+    private var deliveryWork: Task<Void, Never>?
+    private var deliveryGeneration: String?
     private var workID: UUID?
 
     func socialLogin(origin: URL, path: String, body: Data) async throws {
@@ -75,6 +77,7 @@ import UIKit
             try? Notebook.shared.openCloud(scope: active.scope, importing: false)
             throw error
         }
+        deliveryWork?.cancel(); deliveryWork = nil; deliveryGeneration = nil
         clearRingAnswer(active)
         clearChat()
         HeadphoneReply.shared.stop()
@@ -88,7 +91,8 @@ import UIKit
     }
 
     func refresh() async {
-        guard session != nil, !needsSignIn else { return }
+        guard let session, !needsSignIn else { return }
+        resumeCaptureDelivery(session)
         do {
             try await synchronize()
             if Date().timeIntervalSince(lastChatRefresh) >= 45 { try await reloadChat() }
@@ -113,14 +117,16 @@ import UIKit
                 let (data, _) = try await CloudTransport.shared.send(active.origin, path: "v1/sync", body: body, token: active.token)
                 guard self.session?.token == active.token else { throw CancellationError() }
                 let page = try JSONDecoder().decode(SyncPage.self, from: data)
+                for note in changes where note.capture_zone != nil && !note.deleted {
+                    trackCapture(note.id, account: active)
+                }
                 receipts += page.capture_replies ?? []
                 return page
             }
             guard self.session?.token == active.token else { throw CancellationError() }
             if !receipts.isEmpty {
                 for receipt in receipts {
-                    presentRingAnswer(RecallDisplay(turnID: receipt.id, question: receipt.question,
-                        result: RecallAnswer(answer: receipt.answer, sources: [], mode: "model")), showChat: false)
+                    deliverCapture(receipt, account: active)
                 }
                 try await reloadChat()
             }
@@ -204,6 +210,61 @@ import UIKit
         return display
     }
 
+    func deliverCapture(_ receipt: CaptureReceipt, account: CloudSession) {
+        guard session?.generation == account.generation,
+              CaptureDeliveryJournal(scope: account.scope).takeReceipt(receipt.id) else { return }
+        presentRingAnswer(RecallDisplay(turnID: receipt.id, question: receipt.question,
+            result: RecallAnswer(answer: receipt.answer, sources: [], mode: "model")), showChat: false)
+    }
+
+    func trackCapture(_ id: String, account: CloudSession, newAttempt: Bool = false) {
+        guard session?.generation == account.generation else { return }
+        CaptureDeliveryJournal(scope: account.scope).track(id, newAttempt: newAttempt)
+        resumeCaptureDelivery(account)
+    }
+
+    private func resumeCaptureDelivery(_ account: CloudSession) {
+        let journal = CaptureDeliveryJournal(scope: account.scope)
+        guard !journal.pending.isEmpty, deliveryGeneration != account.generation else { return }
+        deliveryWork?.cancel()
+        deliveryGeneration = account.generation
+        deliveryWork = Task {
+            defer {
+                if deliveryGeneration == account.generation {
+                    deliveryGeneration = nil
+                    deliveryWork = nil
+                }
+            }
+            var delay: UInt64 = 1
+            while !Task.isCancelled, session?.generation == account.generation, !needsSignIn {
+                let batch = journal.pending
+                if batch.isEmpty { return }
+                for (id, attempt) in batch {
+                    guard !Task.isCancelled, session?.generation == account.generation else { return }
+                    do {
+                        let actions = try await noteActions(id: id, includeReceipt: true)
+                        guard !Task.isCancelled, session?.generation == account.generation else { return }
+                        guard journal.pending[id] == attempt else { continue }
+                        if let receipt = actions.receipt {
+                            deliverCapture(receipt, account: account)
+                            lastChatRefresh = .distantPast
+                        }
+                        if !CaptureDeliveryJournal.shouldKeepChecking(state: actions.state.rawValue,
+                                retryScheduled: actions.retry_scheduled, hasReceipt: actions.receipt != nil) {
+                            journal.finish(id, attempt: attempt)
+                        }
+                    } catch {
+                        // Offline or temporarily unavailable. The next pass resumes this recording.
+                        if Task.isCancelled || needsSignIn { return }
+                    }
+                }
+                if journal.pending.isEmpty { return }
+                do { try await Task.sleep(nanoseconds: delay * 1_000_000_000) } catch { return }
+                delay = min(30, delay * 2)
+            }
+        }
+    }
+
     func noteActions(id: String, includeReceipt: Bool = false) async throws -> NoteActions {
         guard let active = session else { throw CloudIssue.noAccount }
         struct Request: Encodable { let id: String; let receipt: Bool }
@@ -219,11 +280,13 @@ import UIKit
         try await reloadChat()
     }
 
-    func retryNoteActions(id: String, answer: String? = nil) async throws {
+    func retryNoteActions(id: String, answer: String? = nil, questionID: String? = nil) async throws {
         guard let active = session else { throw CloudIssue.noAccount }
         var body = ["id": id]
         body["answer"] = answer
+        body["question_id"] = questionID
         _ = try await authenticated("v1/notes/actions/retry", JSONEncoder().encode(body), account: active)
+        trackCapture(id, account: active, newAttempt: true)
     }
 
     func openItem(_ item: ChatItem) {

@@ -9,6 +9,9 @@ import { explicitCaptureRequest } from "./lib/checklist";
 import { localTime } from "../recall/calendar";
 import { internal } from "./_generated/api";
 
+export const capacityMessage = "Adding these items would exceed the limit of 100 open items. Complete or remove some, then retry.";
+const oldCapacityMessage = "Your notebook has 100 open items. Complete or remove some before adding more.";
+const questionID = (note: Doc<"notes">) => "capture-question-" + note._id + "-" + note.captureRun;
 const byWireID = (ctx: QueryCtx, owner: string, id: string) =>
   ctx.db
     .query("notes")
@@ -23,10 +26,14 @@ async function view(ctx: QueryCtx, note: Doc<"notes"> | null, includeReceipt = f
   )
     return { state: "none" as const, items: [] };
   const state = note.captureState;
+  if (state === "failed" && note.capacityPlan && !note.captureQuestion && !note.captureJob) return {
+    state, items: [], problem: capacityMessage,
+    ...(includeReceipt && { receipt: { id: "capacity-" + note._id, question: note.text, answer: capacityMessage } }),
+  };
   if (state !== "done") return {
-    state, items: [], ...(state === "failed" && note.captureQuestion && {
-      question: note.captureQuestion,
-      ...(includeReceipt && { receipt: { id: "capture-question-" + note._id + "-" + note.captureRun, question: note.text, answer: note.captureQuestion } }),
+    state, items: [], ...(includeReceipt && state === "failed" && { retry_scheduled: !!note.captureJob }), ...(state === "failed" && note.captureQuestion && {
+      question: note.captureQuestion, question_id: questionID(note),
+      ...(includeReceipt && { receipt: { id: questionID(note), question: note.text, answer: note.captureQuestion } }),
     }),
   };
   // Captures from older deployments already have the deterministic turn id.
@@ -40,10 +47,13 @@ async function view(ctx: QueryCtx, note: Doc<"notes"> | null, includeReceipt = f
   if (!turn && !note.captureTurn && note.created_at === note.updated_at && explicitCaptureRequest(note.text)) {
     // Older versions completed some explicit requests without creating a receipt.
     // Let the owner retry on demand. Never recreate items from a completed turn.
-    return { state: "failed" as const, items: [] };
+    return { state: "failed" as const, items: [], ...(includeReceipt && { retry_scheduled: false }) };
   }
   if (!turn || turn.owner !== note.owner || turn.id !== id)
     return { state, items: [] };
+  if (turn.answer === oldCapacityMessage && !turn.item_changes?.length && turn.question === note.text)
+    return { state: "failed" as const, items: [], problem: capacityMessage,
+      ...(includeReceipt && { receipt: { id: "capacity-" + note._id, question: note.text, answer: capacityMessage } }) };
   const ids = [
     ...new Set(
       (turn.item_changes ?? []).filter((c) => !c.removed).map((c) => c.id),
@@ -134,14 +144,22 @@ export async function cancelPending(
     await ctx.scheduler.cancel(job);
 }
 export const retry = internalMutation({
-  args: { owner: v.string(), id: v.string(), answer: v.optional(v.string()) },
-  handler: async (ctx, { owner, id, answer }) => {
+  args: { owner: v.string(), id: v.string(), answer: v.optional(v.string()), question_id: v.optional(v.string()) },
+  handler: async (ctx, { owner, id, answer, question_id }) => {
     const note = await byWireID(ctx, owner, id);
-    if (!note || !note.captureZone || note.deleted || (answer !== undefined && !note.captureQuestion))
+    if (!note || !note.captureZone || note.deleted)
       return view(ctx, note);
+    if (answer !== undefined && (!note.captureQuestion || question_id !== questionID(note)))
+      return { stale: true as const };
     if (note.captureState !== "failed") {
       const previous = await view(ctx, note);
       if (previous.state !== "failed") return previous;
+      if ("problem" in previous && previous.problem) {
+        // Retain the historical failure in Chat and release the idempotency key for the actual result.
+        const old = await ctx.db.query("chatTurns").withIndex("by_owner_id", q =>
+          q.eq("owner", owner).eq("id", "capture-" + note._id)).unique();
+        if (old) await ctx.db.patch(old._id, { id: "capacity-" + note._id });
+      }
     }
     await cancelPending(ctx, note.captureJob);
     const run = (note.captureRun ?? 0) + 1;
@@ -153,6 +171,7 @@ export const retry = internalMutation({
     await ctx.db.patch(note._id, {
       captureState: "pending",
       captureQuestion: undefined,
+      captureTurn: undefined,
       ...(answer && note.captureQuestion && { captureReplies: [...(note.captureReplies ?? []).slice(-7), { question: note.captureQuestion, answer }] }),
       captureRun: run,
       captureLease: undefined,
@@ -175,7 +194,7 @@ export const claim = internalMutation({
     )
       return null;
     const auto =
-      note.captureState === "failed" && attempt > 0 && run !== undefined;
+      note.captureState === "failed" && !!note.captureJob && attempt > 0 && run !== undefined;
     if (note.captureState !== "pending" && !auto) return null;
     await cancelPending(ctx, note.captureJob);
     const lease = crypto.randomUUID();
@@ -185,7 +204,10 @@ export const claim = internalMutation({
       lease,
       attempt,
     });
+    const now = Date.now();
+    const planExpired = note.capacityPlan?.items.some(item => item.due_at !== null && item.due_at <= now);
     await ctx.db.patch(id, {
+      ...(planExpired && { capacityPlan: undefined }),
       captureRun: generation,
       captureState: "pending",
       captureLease: lease,
@@ -195,6 +217,7 @@ export const claim = internalMutation({
       .withIndex("by_owner_done_updated", q => q.eq("owner", note.owner).eq("done", false))
       .order("desc").take(100);
     return {
+      capacityPlan: planExpired ? undefined : note.capacityPlan,
       replies: note.captureReplies,
       lists: [...new Set(recentItems.filter(item => item.due_at === null).map(item => item.list))],
       owner: note.owner,
@@ -236,6 +259,7 @@ export const failed = internalMutation({
     await ctx.db.patch(id, {
       captureState: "failed",
       captureQuestion: question,
+      ...(question && { capacityPlan: undefined }),
       captureLease: undefined,
       captureJob: job,
     });

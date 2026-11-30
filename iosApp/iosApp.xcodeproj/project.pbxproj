@@ -30,6 +30,7 @@
 		8D2467A0511900001CE10001 /* TranscriptionProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D2467A0511900001CE10002 /* TranscriptionProvider.swift */; };
 		D0000000000000000001A001 /* Notebook.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000001B001 /* Notebook.swift */; };
 		D0000000000000000006A000 /* CloudNotebook.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000006B000 /* CloudNotebook.swift */; };
+		D0000000000000000006A009 /* CaptureDeliveryJournal.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000006B009 /* CaptureDeliveryJournal.swift */; };
 		D0000000000000000006A001 /* JotringAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000006B001 /* JotringAccount.swift */; };
 		D0000000000000000006A002 /* AccountViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000006B002 /* AccountViews.swift */; };
 		D0000000000000000006A004 /* ChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000006B004 /* ChatView.swift */; };
@@ -99,6 +100,7 @@
 		8D2467A0511900001CE10002 /* TranscriptionProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TranscriptionProvider.swift; sourceTree = "<group>"; };
 		D0000000000000000001B001 /* Notebook.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Notebook.swift; sourceTree = "<group>"; };
 		D0000000000000000006B000 /* CloudNotebook.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CloudNotebook.swift; sourceTree = "<group>"; };
+		D0000000000000000006B009 /* CaptureDeliveryJournal.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CaptureDeliveryJournal.swift; sourceTree = "<group>"; };
 		D0000000000000000006B001 /* JotringAccount.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JotringAccount.swift; sourceTree = "<group>"; };
 		D0000000000000000006B002 /* AccountViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AccountViews.swift; sourceTree = "<group>"; };
 		D0000000000000000006B004 /* ChatView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ChatView.swift; sourceTree = "<group>"; };
@@ -270,6 +272,7 @@
 				8D2467A0511900001CE10002 /* TranscriptionProvider.swift */,
 				D0000000000000000001B001 /* Notebook.swift */,
 				D0000000000000000006B000 /* CloudNotebook.swift */,
+				D0000000000000000006B009 /* CaptureDeliveryJournal.swift */,
 				D0000000000000000006B001 /* JotringAccount.swift */,
 				D0000000000000000006B002 /* AccountViews.swift */,
 				D0000000000000000006B004 /* ChatView.swift */,
@@ -505,6 +508,7 @@
 				8D2467A0511900001CE10001 /* TranscriptionProvider.swift in Sources */,
 				D0000000000000000001A001 /* Notebook.swift in Sources */,
 				D0000000000000000006A000 /* CloudNotebook.swift in Sources */,
+				D0000000000000000006A009 /* CaptureDeliveryJournal.swift in Sources */,
 				D0000000000000000006A001 /* JotringAccount.swift in Sources */,
 				D0000000000000000006A002 /* AccountViews.swift in Sources */,
 				D0000000000000000006A004 /* ChatView.swift in Sources */,

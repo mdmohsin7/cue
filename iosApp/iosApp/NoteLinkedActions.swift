@@ -61,12 +61,12 @@ private struct ActionRows: View {
                     Text(question).font(.subheadline.weight(.medium))
                     HStack {
                         TextField("Your answer", text: $answer)
-                        Button("Submit") { retry(answer) }
+                        Button("Submit") { retry(answer, questionID: results.question_id) }
                             .disabled(updating != nil || answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || answer.utf8.count > 2000)
                     }
                 } else if results.state == .failed {
                     HStack {
-                        Text("Couldn’t finish checking this note.").font(.footnote).foregroundStyle(.secondary)
+                        Text(results.problem ?? "Couldn’t finish checking this note.").font(.footnote).foregroundStyle(.secondary)
                         Spacer()
                         Button("Retry") { retry() }.font(.subheadline).disabled(updating != nil)
                     }
@@ -88,6 +88,7 @@ private struct ActionRows: View {
                 refresh = UUID()
             }
         }
+        .onChange(of: results?.question_id) { _ in answer = "" }
         .task(id: watch) {
             guard watch.active else { return }
             await read()
@@ -175,12 +176,12 @@ private struct ActionRows: View {
         }
     }
 
-    private func retry(_ reply: String? = nil) {
+    private func retry(_ reply: String? = nil, questionID: String? = nil) {
         guard updating == nil else { return }
         updating = noteID
         Task { @MainActor in
-            defer { updating = nil }
-            do { try await account.retryNoteActions(id: noteID, answer: reply); answer = ""; refresh = UUID() }
+            defer { updating = nil; refresh = UUID() }
+            do { try await account.retryNoteActions(id: noteID, answer: reply, questionID: questionID); answer = "" }
             catch { issue = error.localizedDescription }
         }
     }

@@ -106,6 +106,7 @@ export const sync = internalMutation({
         ? {
             captureState,
             captureZone: stored?.captureZone ?? zone!,
+            capacityPlan: invalidated ? undefined : stored?.capacityPlan,
             captureQuestion: invalidated ? undefined : stored?.captureQuestion,
             captureReplies: invalidated ? undefined : stored?.captureReplies,
             captureRun: startCapture ? 1 : stored?.captureRun,

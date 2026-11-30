@@ -648,15 +648,17 @@ private struct LinkedNoteActions: View {
                 HStack {
                     TextField("Your answer", text: $answer)
                     Button("Submit") {
+                        let questionID = actions?.question_id
+                        let reply = answer
                         change {
-                            _ = try await account.noteActions(noteID, retry: true, answer: answer)
+                            _ = try await account.noteActions(noteID, retry: true, answer: reply, questionID: questionID)
                             answer = ""
                         }
                     }.deskPointer().disabled(working || answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || answer.utf8.count > 2000)
                 }
             } else if actions?.state == .failed {
                 HStack {
-                    Text("Couldn’t finish checking this note.")
+                    Text(actions?.problem ?? "Couldn’t finish checking this note.")
                     Button("Retry") { change { _ = try await account.noteActions(noteID, retry: true) } }.deskPointer()
                         .disabled(working)
                 }.font(.callout)
@@ -670,6 +672,7 @@ private struct LinkedNoteActions: View {
                 }
             }
         }
+        .onChange(of: actions?.question_id) { _ in answer = "" }
         .onChange(of: phase) { _ in revision += 1 }
         .task(id: revision) {
             guard phase == .active else { return }

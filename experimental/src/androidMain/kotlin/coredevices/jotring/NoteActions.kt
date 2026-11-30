@@ -49,7 +49,8 @@ import java.util.Date
     val prefs = ctx.book()
     val cache = "cloud.actions.${account.owner}.$local"
     var response by remember { mutableStateOf(prefs.getString(cache, null)?.let { runCatching { JSONObject(it) }.getOrNull() }) }
-    var answer by remember { mutableStateOf("") }
+    val questionId = response?.optString("question_id")
+    var answer by remember(questionId) { mutableStateOf("") }
     var reload by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -95,10 +96,16 @@ import java.util.Date
         scope.launch {
             try {
                 if (item != null) ChatStore.setDone(ctx, account, item.getString("id"), !item.getBoolean("done"))
-                accept(ChatStore.noteActions(ctx, account, remote, retry = retry, answer = reply))
+                accept(ChatStore.noteActions(ctx, account, remote, retry = retry, answer = reply, questionId = if (reply != null) questionId else null))
                 if (reply != null) answer = ""
             } catch (c: CancellationException) { throw c }
-            catch (_: Exception) { mutationError = if (retry) "Couldn’t retry this note." else "Couldn’t update this item." }
+            catch (e: Exception) {
+                mutationError = when {
+                    e is CloudFailure && e.status == 409 && reply != null -> "The question changed. Check the latest question before answering."
+                    retry -> "Couldn’t retry this note."
+                    else -> "Couldn’t update this item."
+                }
+            }
             finally { busy = false }
         }
     }
@@ -170,7 +177,7 @@ import java.util.Date
                 TextButton(onClick = { change(true, reply = answer) }, enabled = !busy && answer.isNotBlank() && answer.length <= 2000) { Text("Submit") }
             }
             if (error != null || mutationError != null || state == "failed" && question == null) Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(mutationError ?: error ?: "Couldn’t finish checking this note.", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                Text(mutationError ?: error ?: response?.optString("problem")?.takeIf { it.isNotBlank() } ?: "Couldn’t finish checking this note.", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                 TextButton(onClick = { if (state == "failed") change(true) else { error = null; mutationError = null; reload++ } }, enabled = !busy) {
                     Text(if (state == "failed") "Retry" else "Refresh")
                 }
