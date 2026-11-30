@@ -6,6 +6,8 @@ import type { ActionCtx } from "./_generated/server";
 
 import { formatter } from "../recall/calendar";
 import { ingest } from "./audio";
+import { ringRelease, validRingVersion } from "./lib/firmware";
+import type { Id } from "./_generated/dataModel";
 import { registerNativeLogin } from "./nativeLogin";
 
 import { screenshot } from "./screenshots";
@@ -23,6 +25,28 @@ http.route({
 });
 const json = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
+http.route({
+  path: "/v1/ring/firmware", method: "GET",
+  handler: httpAction(async (ctx, req) => {
+    const params = new URL(req.url).searchParams;
+    const hardware = params.get("hardware") ?? "";
+    if (!validRingVersion(hardware)) return json({ error: "Invalid hardware revision" }, 400);
+    try {
+      const release = ringRelease(process.env.JOTRING_RING_RELEASES, hardware);
+      const requested = params.get("sha256");
+      if (requested === null) {
+        return json({ release: release && { hardware, version: release.version, sha256: release.sha256 } });
+      }
+      if (!release || release.sha256 !== requested) return json({ error: "Release unavailable" }, 404);
+      const blob = await ctx.storage.get(release.storageId as Id<"_storage">);
+      if (!blob || blob.size === 0 || blob.size > 1024 * 1024) throw Error("Invalid firmware file");
+      return new Response(blob, { headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
+    } catch {
+      return json({ error: "Firmware catalog unavailable" }, 503);
+    }
+  }),
+});
+
 http.route({
   path: "/health",
   method: "GET",

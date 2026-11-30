@@ -351,6 +351,23 @@ private enum class Screen(val title: String) {
     Text(label, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
 }
 
+@Composable private fun RingUpdateRow(ctx: Context, id: String) {
+    val updates = remember { GlobalContext.get().get<coredevices.ring.service.RingFirmwareUpdates>() }
+    val latest by updates.status.collectAsState()
+    val status = latest.takeIf { it.ringId == id }
+    var confirm by remember(id) { mutableStateOf(false) }
+    fun server() = CloudAccount.read(ctx)?.server ?: coredevices.ring.BuildKonfig.JOTRING_SERVER_URL
+    ControlRow(if (status?.canInstall == true) "Install firmware update" else "Check for firmware update",
+        Icons.Outlined.SystemUpdateAlt, detail = status?.message?.takeIf(String::isNotBlank), enabled = status?.busy != true) {
+        if (status?.canInstall == true) confirm = true else updates.check(id, server())
+    }
+    if (confirm && status?.canInstall == true) AlertDialog(onDismissRequest = { confirm = false },
+        title = { Text("Update ring firmware?") },
+        text = { Text(status.message + " Keep your ring near this phone until the update finishes.") },
+        confirmButton = { TextButton(onClick = { confirm = false; updates.install(id, server()) }) { Text("Install") } },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } })
+}
+
 @Composable private fun RingPage(ctx: Context, index: LibIndex, paired: KnownIndexDevice?, rings: List<IndexDevice>, chooseAgent: () -> Unit) {
     val scope = rememberCoroutineScope()
     val scanning by index.isScanning.collectAsState()
@@ -453,6 +470,7 @@ private enum class Screen(val title: String) {
                 SectionTitle("Device")
                 Detail("Bluetooth name", paired.name)
                 device?.let { Detail("Firmware", it.firmwareVersion); Detail("Serial number", it.serialNumber) }
+                RingUpdateRow(ctx, paired.identifier.asString)
                 Detail("Battery estimate", when (val b = battery) {
                     is RingBatteryLifeState.Estimated -> "${b.remainingPct}%"
                     is RingBatteryLifeState.Learning -> if (b.daysCollected == 0) "Gathering readings" else "Learning · ${b.daysCollected}d"

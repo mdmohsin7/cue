@@ -79,6 +79,8 @@ class IndexNoteAudio {
 
 class NearbyIndex(val id: String, val name: String)
 
+class RingFirmwareReading(val ringId: String, val message: String, val canInstall: Boolean, val busy: Boolean)
+
 class RingPanelReading(
     val pairedId: String?,
     val name: String?,
@@ -97,6 +99,13 @@ class IndexRingPanel : KoinComponent {
     private val batteryStore: RingBatteryLifeStore by inject()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var startedScan = false
+
+    private val updates: coredevices.ring.service.RingFirmwareUpdates by inject()
+    fun observeFirmware(receive: (RingFirmwareReading) -> Unit) {
+        scope.launch { updates.status.collect { receive(RingFirmwareReading(it.ringId, it.message, it.canInstall, it.busy)) } }
+    }
+    fun checkFirmware(id: String, server: String) = updates.check(id, server)
+    fun installFirmware(id: String, server: String) = updates.install(id, server)
 
     fun observe(receive: (RingPanelReading) -> Unit) {
         scope.launch {

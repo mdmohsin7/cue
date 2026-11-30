@@ -954,6 +954,7 @@ class RingSync(
                                         }
 
                                         is SatelliteStatus.FirmwareUpdating -> {
+                                            getKoin().get<RingFirmwareUpdates>().observed(satelliteStatus)
                                             val isFailsafe = satelliteStatus.satellite.state.value?.isInFailsafeMode ?: false
                                             when (satelliteStatus) {
                                                 is SatelliteStatus.FirmwareUpdating.Started -> {

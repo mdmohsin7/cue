@@ -179,7 +179,11 @@ export const claim = internalMutation({
       captureLease: lease,
       captureJob: job,
     });
+    const recentItems = await ctx.db.query("chatItems")
+      .withIndex("by_owner_done_updated", q => q.eq("owner", note.owner).eq("done", false))
+      .order("desc").take(100);
     return {
+      lists: [...new Set(recentItems.filter(item => item.due_at === null).map(item => item.list))],
       owner: note.owner,
       text: note.text,
       created_at: note.created_at,

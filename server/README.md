@@ -155,3 +155,15 @@ Run `node --test tests/chat.mjs` against the same disposable model fixture deplo
 Run `node --test tests/capture-actions.mjs` against the disposable model-test deployment to exercise failed inference, concurrent retries, invalidated work and per-note item ownership.
 
 Saved window images use the authenticated `/v1/screenshot` route and private Convex storage. The server analyzes each new image and indexes its description alongside the note for Recall. Ring Recall and notebook Chat can request one closer look per answer when a retrieved screenshot is likely to contain a missing detail. Only that account’s chosen image and the focused question go to the vision provider for that request. If the detail is unreadable, the reply links to the capture. Configure an image-capable chat completions endpoint to enable this on a self-hosted deployment. A failed analysis retries automatically. After fixing the provider, an administrator can retry `screenshots:analyze` with the internal note ID and `attempt: 0`. Deleting the note removes the attachment and its description. Run `node --test tests/screenshots.mjs` on the disposable model test deployment to verify the full path.
+
+## Ring firmware catalog
+
+The catalog starts empty. Checking it requires no account and sends only the hardware revision. Both phones use their configured Jotring server. A check only requests metadata. Confirming installation downloads the selected package and hands it to the ring SDK after verifying its SHA-256, hardware revision and reported version.
+
+To publish a release, upload the **OTA JSON package** to Convex File Storage, calculate the SHA-256 of that exact file, and set the deployment environment variable `JOTRING_RING_RELEASES` to a JSON object keyed by hardware revision. For example, the entry for hardware 11.0 has the following shape. Replace all example values with the approved package’s metadata.
+
+```json
+{"11.0":{"version":"3.87","sha256":"<64 lowercase hex digits>","storageId":"<Convex storage ID>"}}
+```
+
+Only listed files are offered by this endpoint. Remove an entry to withdraw it. An old offer cannot fetch a withdrawn or superseded package. The normal OTA path requires a strictly newer reported version. Two different images identifying as 3.85 cannot update one another through this path. Leaving the variable unset or setting it to `{}` serves an empty catalog.

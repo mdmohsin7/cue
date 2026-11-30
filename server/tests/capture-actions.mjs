@@ -38,11 +38,11 @@ test("linked actions recover from real inference failures, validate ownership, a
         return;
       }
       if (f.gate) await f.gate;
-      value = f.missingTime ? { question: "What time?", reminder_title: f.title } : {
+      value = f.plan ?? (f.missingTime ? { question: "What time?", reminder_title: f.title } : {
         ops: [
           { action: "add", list: "Field", title: f.title, due_local: null },
         ],
-      };
+      });
     } else if (system.startsWith("Verify each proposed action"))
       value = { allowed: true };
     else if (system.startsWith("Classify") && input.message === "At five tomorrow")
@@ -208,6 +208,32 @@ test("linked actions recover from real inference failures, validate ownership, a
     await sync({ ...stale.n, text: "Finished the call.", updated_at: stale.n.updated_at + 1, capture_zone: undefined });
     assert.equal((await state(stale.n.id)).clarification, undefined);
     await post("/v1/notes/reminder", { id: stale.n.id, title: stale.f.title, due: Date.now()+60000 }, a.token, 409);
+    const checklist = make("checklist regression");
+    fixtures.delete(checklist.n.text);
+    checklist.n.text = "For the demo I need a checklist with the ring, charger and tripod.";
+    fixtures.set(checklist.n.text, { calls: 0, plan: { ops: ["Ring", "Charger", "Tripod"].map((title, index) =>
+      ({ action: "add", list: index === 1 ? "demo" : "Demo", title, due_local: null })) } });
+    await sync(checklist.n);
+    const receipt = await post("/v1/notes/actions", { id: checklist.n.id, receipt: true });
+    assert.deepEqual(receipt.items.map(i => [i.title, i.list, i.due_at]),
+      [["Ring", "Demo", null], ["Charger", "Demo", null], ["Tripod", "Demo", null]]);
+    assert.equal(receipt.receipt.answer, "Added 3 items to Demo.");
+    await sync(checklist.n);
+    assert.equal((await state(checklist.n.id)).items.length, 3);
+
+    const dictated = make("XR comma regression").n;
+    dictated.text = "Make a checklist for the demo, ring, charger and tripod.";
+    await sync(dictated);
+    const captured = await post("/v1/notes/actions", { id: dictated.id, receipt: true });
+    assert.equal(captured.receipt.answer, "Added 3 items to Demo.");
+    assert.deepEqual(captured.items.map(i => i.title), ["Ring", "Charger", "Tripod"]);
+    await sync(dictated);
+    assert.deepEqual((await state(dictated.id)).items, captured.items);
+    const observation = make("no checklist intent");
+    observation.n.text = "For the demo I used the ring, charger and tripod.";
+    fixtures.set(observation.n.text, { calls: 0, plan: { ops: [] } });
+    await sync(observation.n);
+    assert.deepEqual((await state(observation.n.id)).items, []);
     const legacy = make("Legacy fixture");
     legacy.f.fail = false;
     await sync({ ...legacy.n, capture_zone: undefined });

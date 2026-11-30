@@ -15,6 +15,7 @@ import coredevices.ring.database.room.RingDatabase
 import coredevices.ring.encryption.EncryptionKeyManager
 import coredevices.ring.model.CactusModelProvider
 import coredevices.ring.service.PlatformIndexNotificationManager
+import coredevices.ring.service.RingFirmwareUpdates
 import coredevices.ring.service.RingOta
 import coredevices.ring.service.RingPresenceObserver
 import coredevices.ring.service.RingScanWatchdog
@@ -37,6 +38,7 @@ import org.koin.dsl.bind
 import org.koin.dsl.module
 
 actual val platformRingModule = module {
+    singleOf(::RingFirmwareUpdates)
     single<InferenceBoostProvider> { AndroidInferenceBoostProvider(get()) } bind InferenceBoost::class
     single<CactusModelPathProvider> { CactusModelProvider() }
     singleOf(::RingDelegate)
@@ -53,6 +55,7 @@ actual val platformRingModule = module {
     single {
         val prefs = get<Preferences>()
         val ringOTA = get<RingOta>()
+        val updates = get<RingFirmwareUpdates>()
         KMPHaversineSatelliteManager(
             pairedSatelliteIdProvider = { prefs.ringPaired.value?.replace(":", "") },
             debugDelegate = get(),
@@ -63,7 +66,9 @@ actual val platformRingModule = module {
             CoroutineScope(Dispatchers.Default),
             useScanReceiver = prefs.usePendingIntentScan.value,
             scanByPairedAddress = prefs.scanByPairedAddress.value,
-            updateJsonProvider = { it?.let { ringOTA.getLatestFirmware(it) } }
+            updateJsonProvider = { ring -> ring?.let { device ->
+                updates.approvedImage(device) ?: if (device.state.value?.isInFailsafeMode == true) ringOTA.getLatestFirmware(device) else null
+            } }
         ).also { manager ->
             coredevices.jotring.ForegroundRingSync.install(manager)
             coredevices.jotring.RingTransferPriority(get<Context>().applicationContext).install(manager)
