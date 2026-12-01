@@ -115,7 +115,7 @@ internal object CloudApi {
     }
 
     private fun finishLogin(ctx: Context, server: String, result: Response) {
-        val token = result.token?.takeIf { it.isNotBlank() } ?: error("The server did not issue a native session. Check the server’s bearer authentication configuration.")
+        val token = result.token?.takeIf { it.isNotBlank() } ?: error("Sign-in failed. The server didn’t return a session.")
         val user = result.json.getJSONObject("user")
         val account = CloudAccount(server, user.getString("email"), user.getString("id"), UUID.randomUUID().toString(), token)
         CloudNotebook.activate(ctx, account)
@@ -126,7 +126,7 @@ internal object CloudApi {
         CloudNotebook.deactivate(ctx)
         jotringAgent.setAskGesture(null)
         try { post(account.server, "/api/auth/sign-out", JSONObject(), account.token) }
-        catch (_: IOException) { throw IOException("Signed out on this phone. The server couldn’t confirm session revocation.") }
+        catch (_: IOException) { throw IOException("Signed out on this phone. Server sign-out unconfirmed.") }
         Unit
     }
 

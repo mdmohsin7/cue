@@ -340,8 +340,8 @@ struct DeskNotebook: View {
                         VStack(alignment: .leading, spacing: 20) {
                             Text("Use your ring on this Mac").font(.title.bold())
                             VStack(alignment: .leading, spacing: 7) {
-                                Label("Dictate and run shortcuts", systemImage: "keyboard").font(.headline)
-                                Text("Accessibility lets Jotring type at your cursor, run keyboard shortcuts, and save selected text.")
+                                Label("Accessibility", systemImage: "keyboard").font(.headline)
+                                Text("Type at the cursor, run shortcuts, and save selected text.")
                                     .foregroundStyle(.secondary)
                                 if inbox.accessibilityGranted {
                                     Label("Accessibility enabled", systemImage: "checkmark.circle").foregroundStyle(.secondary)
@@ -351,14 +351,13 @@ struct DeskNotebook: View {
                             }
                             Divider()
                             VStack(alignment: .leading, spacing: 7) {
-                                Label("Save a window with the ring", systemImage: "macwindow").font(.headline)
-                                Text("With no text selected, double-click the ring to save a screenshot of the front window. macOS calls this permission Screen Recording.")
+                                Label("Screen Recording", systemImage: "macwindow").font(.headline)
+                                Text("Save a screenshot when no text is selected.")
                                     .foregroundStyle(.secondary)
                                 MacScreenRecordingAccess()
                             }
                             Divider()
                             HStack {
-                                Text("You can change these later in Ring controls.").font(.callout).foregroundStyle(.secondary)
                                 Spacer()
                                 Button("Continue") { accessSetupComplete = true }
                                     .buttonStyle(DeskActionButton(prominent: true))
@@ -666,7 +665,7 @@ private struct PairControls: View {
                 Image(nsImage: image).interpolation(.none).resizable().frame(width: 128, height: 128)
                     .padding(12).background(.white, in: RoundedRectangle(cornerRadius: 8)).accessibilityLabel("One-time phone pairing code")
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("On your phone, open Mac connection and tap Scan Mac code.")
+                    Text("On your phone, go to Mac connection → Scan Mac code.")
                     Text("Valid for two minutes.").font(.caption).foregroundStyle(IndexStyle.muted)
                 }
             }
@@ -707,7 +706,7 @@ private struct DeskDictationHistory: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if inbox.dictations.isEmpty {
-                Text("Dictations sent to this Mac appear here.")
+                Text("No recent dictations")
                     .foregroundStyle(.secondary)
                 Spacer()
             } else {

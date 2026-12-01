@@ -34,7 +34,7 @@ import kotlinx.coroutines.*
     var notice by remember { mutableStateOf("") }
     if (account == null) {
         SignInPanel(if (continueSetup == null) "Your Jotring account" else "Welcome to Jotring",
-            "Sign in to see your notes, lists, and reminders across devices.", continueSetup, notice)
+            "Sync notes, lists, and reminders across devices.", continueSetup, notice)
         return
     }
     if (continueSetup != null) {
@@ -60,7 +60,7 @@ import kotlinx.coroutines.*
         }
         ctx.book().getString("cloud.error", null)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         TextButton(enabled = !busy, onClick = { run { CloudApi.signOut(ctx) } }) { Text("Sign out") }
-        Text("Signing out hides this account’s synced notes on this phone until you sign in again.",
+        Text("Signing out hides synced notes on this phone.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (notice.isNotBlank()) Text(notice, style = MaterialTheme.typography.bodyMedium)

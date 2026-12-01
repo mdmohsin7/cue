@@ -44,7 +44,7 @@ import java.util.UUID
 @Composable internal fun SpokenRepliesSetting(ctx: Context, owner: String?) {
     var enabled by remember(owner) { mutableStateOf(owner != null && ctx.book().getBoolean("chat.headphones.$owner", true)) }
     ListItem(headlineContent = { Text("Spoken replies") }, supportingContent = {
-        Text(if (owner == null) "Sign in to hear ring replies in headphones." else "Read ring replies in connected headphones.")
+        Text(if (owner == null) "Sign in to hear ring replies in headphones." else "Play replies through headphones.")
     }, leadingContent = { Icon(Icons.Outlined.Headphones, null) },
         trailingContent = { Switch(enabled, onCheckedChange = null, enabled = owner != null) },
         modifier = Modifier.toggleable(enabled, enabled = owner != null, role = Role.Switch) {
@@ -60,23 +60,21 @@ import java.util.UUID
     val reminder = tab == HomeTab.Reminders
     if (account == null) {
         SignInPanel(
-            if (reminder) "Remember it later" else "Keep your lists together",
-            if (reminder) "Sign in to set reminders with your ring and get alerts on this phone."
-            else "Sign in to add items with your ring and check them off across devices."
+            if (reminder) "Reminders" else "Lists",
+            if (reminder) "Sign in to get reminder alerts."
+            else "Sign in to sync your lists."
         )
     } else key(account.scope, tab) {
         AccountCollection(ctx, account, reminder, revision, target, targetList, dismissTarget, openList)
     }
 }
 
-@Composable private fun CollectionPlaceholder(title: String, detail: String, reminder: Boolean) {
+@Composable private fun CollectionPlaceholder(title: String, reminder: Boolean) {
     Box(Modifier.fillMaxSize().padding(horizontal = 32.dp), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(if (reminder) Icons.Outlined.Notifications else Icons.Outlined.Checklist, null, Modifier.size(32.dp),
                 tint = MaterialTheme.colorScheme.primary)
             Text(title, style = MaterialTheme.typography.titleLarge)
-            Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         }
     }
 }
@@ -140,8 +138,7 @@ import java.util.UUID
         Box(Modifier.fillMaxWidth().weight(1f)) {
             if (entries.isEmpty() || (!overview && visible.isEmpty())) {
                 if (refreshing) CircularProgressIndicator(Modifier.align(Alignment.Center), strokeWidth = 2.dp)
-                else if (failure == null) CollectionPlaceholder(if (reminder) "No reminders yet" else if (overview) "No lists yet" else "No items yet",
-                    if (reminder) "Give a reminder a time, and it will appear here." else "Add an item to start your first list.", reminder)
+                else if (failure == null) CollectionPlaceholder(if (reminder) "No reminders yet" else if (overview) "No lists yet" else "No items yet", reminder)
             } else LazyColumn(state = listState, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (overview) {

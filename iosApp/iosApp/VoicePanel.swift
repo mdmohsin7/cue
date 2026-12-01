@@ -121,7 +121,7 @@ final class VoiceDispatch: ObservableObject {
                 if prefs.object(forKey: key) != nil { prefs.removeObject(forKey: key); prefs.removeObject(forKey: "voice.pendingScope." + note.id) }
             } catch {
                 if let data = try? JSONEncoder().encode(note) { prefs.set(data, forKey: key); prefs.set(scope, forKey: "voice.pendingScope." + note.id) }
-                Notebook.shared.issue = "A transcript is waiting to be saved. Reopen Jotring to retry."
+                Notebook.shared.issue = "Transcript pending. Reopen Jotring to save it."
             }
         }
         for (slot, _, route) in rows where route == "saved" {
@@ -184,7 +184,7 @@ final class VoiceDispatch: ObservableObject {
                 } else if let generation {
                     self.status = (try? await IndexAgent().send(id: note.id, text: note.text, target: generation)) ?? "Delivery unconfirmed. Review this note and retry."
                 } else {
-                    self.status = "Webhook settings changed. Review this note before sending."
+                    self.status = "Webhook changed. Review the note before sending."
                 }
                 self.prefs.removeObject(forKey: slot)
                 self.sendingToAgent.remove(slot)
@@ -207,7 +207,7 @@ final class VoiceDispatch: ObservableObject {
                     try notebook.queueCapture(note, scope: scope)
                     queuedForAnalysis = true
                 } catch {
-                    Notebook.shared.issue = "Your recording is waiting to sync. Reopen Jotring to retry."
+                    Notebook.shared.issue = "Recording pending. Reopen Jotring to sync it."
                     return
                 }
             }
@@ -500,7 +500,7 @@ final class RingSpeech: ObservableObject {
             do {
                 try Notebook.shared.notebook(for: scope, recording: id).saveRecording(id: id, pressedAt: pressed, target: target)
             } catch {
-                Notebook.shared.issue = "Couldn’t save the recording to Notebook. Reopen Jotring to retry."
+                Notebook.shared.issue = "Couldn’t save this recording. Reopen Jotring to retry."
                 // Keep this WAV for retry without stopping unrelated recordings.
                 if schedule.ready(in: [id: pressed], now: now) != nil {
                     schedule.deferRecording(id, now: now)
@@ -636,13 +636,18 @@ struct VoicePanel: View {
     @State private var pendingDelivery = !DeliveryQueueSettings.rows.isEmpty
     @State private var queueOpen = false
     let reopenSetup: () -> Void
-    @State private var showingRing = false
     @State private var showingDictationGuide = false
     @ObservedObject private var speech = RingSpeech.shared
     @ObservedObject private var mac = PairedMac.shared
     @ObservedObject private var dispatch = VoiceDispatch.shared
     var body: some View {
         Form {
+            Section {
+                NavigationLink(destination: JotringAccountView()) { row("person.crop.circle", "Account") }
+                NavigationLink(destination: AlertSettings(includeReplies: true)) {
+                    row("bell", "Replies & notifications")
+                }
+            }.listRowBackground(IndexStyle.surface)
             Section {
                 NavigationLink(destination: TranscriptionSettings()) {
                     row("waveform", "Transcription", speech.isConfigured ? speech.provider.name : "Set up")
@@ -654,11 +659,6 @@ struct VoicePanel: View {
             } header: { Text("Dictation").textCase(nil).font(.subheadline.weight(.medium)) }
             .listRowBackground(IndexStyle.surface)
             Section {
-                Button { showingRing = true } label: {
-                    row("circle.circle", "Your ring", "Index 01")
-                        .foregroundStyle(IndexStyle.ink)
-                }
-                NavigationLink(destination: JotringAccountView()) { row("person.crop.circle", "Account") }
                 NavigationLink(destination: PersonalAgentsView().navigationTitle("Agent accounts").navigationBarTitleDisplayMode(.inline)) { row("bubble.left.and.bubble.right", "Agent accounts") }
                 NavigationLink(destination: AgentSettings()) { row("paperplane", "Webhook") }
                 NavigationLink(destination: Form { PairMacSection() }.indexFormSurface().navigationTitle("Mac connection")) {
@@ -666,16 +666,13 @@ struct VoicePanel: View {
                 }
             } header: { Text("Connections").textCase(nil).font(.subheadline.weight(.medium)) }
             .listRowBackground(IndexStyle.surface)
-            Section {
-                NavigationLink(destination: SpokenRepliesSettings()) { row("headphones", "Spoken replies") }
-                NavigationLink(destination: AlertSettings()) { row("bell", "Notifications") }
-                if pendingDelivery || dispatch.canRetry || queueOpen {
+            if pendingDelivery || dispatch.canRetry || queueOpen {
+                Section {
                     NavigationLink(destination: DeliveryQueueSettings(), isActive: $queueOpen) {
                         row("tray", "Delivery queue", dispatch.canRetry ? "Needs attention" : nil)
                     }
-                }
-            } header: { Text("Delivery").textCase(nil).font(.subheadline.weight(.medium)) }
-            .listRowBackground(IndexStyle.surface)
+                }.listRowBackground(IndexStyle.surface)
+            }
             Section {
                 Button("Universal dictation") { showingDictationGuide = true }
                 Button("Ring setup guide", action: reopenSetup)
@@ -686,7 +683,6 @@ struct VoicePanel: View {
             let pending = !DeliveryQueueSettings.rows.isEmpty
             if pendingDelivery != pending { pendingDelivery = pending }
         }
-        .sheet(isPresented: $showingRing) { RingDetailsScreen() }
         .sheet(isPresented: $showingDictationGuide) {
             DictationSetupGuide { showingDictationGuide = false }
         }
@@ -731,18 +727,18 @@ struct TranscriptionSettings: View {
                 choice(.appleSpeech)
                 choice(.onDevice)
                 if speech.provider.isLocal && cloud.session != nil {
-                    Toggle("Find reminders on my server", isOn: $analyzeLocalCaptures)
+                    Toggle("Check notes on my server", isOn: $analyzeLocalCaptures)
                         .tint(IndexStyle.toggleOn)
                 }
             } header: {
                 Text("On this iPhone").textCase(nil).font(.subheadline.weight(.medium))
             } footer: {
-                Text(analyzeLocalCaptures && speech.provider.isLocal && cloud.session != nil ? "Audio stays on this iPhone. Your server checks synced ring notes for reminders and list items." : "Audio stays on this iPhone.")
+                Text(speech.provider.isLocal && cloud.session != nil ? "Check synced text for reminders and list items. Audio stays on this iPhone." : "Audio stays on this iPhone.")
             }.listRowBackground(IndexStyle.surface)
             Section {
                 choice(.hosted)
             } footer: {
-                Text(cloud.session == nil ? "Sign in under Account to use your server for transcription and reminders." : "Your server transcribes the audio and finds reminders in notebook recordings.")
+                Text(cloud.session == nil ? "Sign in under Account to use cloud transcription." : "Your server receives audio and checks notes for reminders and list items.")
             }.listRowBackground(IndexStyle.surface)
             Section {
                 NavigationLink("Personal vocabulary") { VocabularySettings() }
@@ -775,10 +771,8 @@ struct KeyboardSettings: View {
     var body: some View {
         Form {
             Section {
-                Toggle("Character previews", isOn: $previews)
+                Toggle("Preview keys as I type", isOn: $previews)
                     .tint(IndexStyle.toggleOn)
-            } footer: {
-                Text("Show the letter above your finger as you type.")
             }
             Section {
                 NavigationLink(isActive: $practicing) {
@@ -796,7 +790,7 @@ private struct DictationHistoryView: View {
     var body: some View {
         List {
             if notebook.dictations.isEmpty {
-                Text("Words you dictate into an iPhone or Mac text field appear here.")
+                Text("No recent dictations")
                     .foregroundStyle(.secondary)
             }
             ForEach(notebook.dictations) { item in
@@ -894,7 +888,7 @@ struct AgentSettings: View {
                         Label(URLComponents(string: savedAddress)?.host ?? "Saved webhook", systemImage: "link")
                     }
                 } header: { Text("Destination") } footer: {
-                    Text("Send a note or use the ring’s click-then-hold shortcut. Your endpoint receives the transcript in the JSON field “text”.")
+                    Text("Your endpoint receives the transcript in the JSON field “text”.")
                 }.listRowBackground(IndexStyle.surface)
                 if editing {
                     Section {
@@ -907,30 +901,21 @@ struct AgentSettings: View {
                         }
                     }.listRowBackground(IndexStyle.surface)
                 }
-                if editing {
-                    Section("Connect a personal agent") {
-                        DisclosureGroup("Grok Bot") {
-                            Text("On desktop, ask your bot to create a webhook routine that acts on the text field. Paste its POST to URL and key here. Read the result in your bot’s chat.")
-                            Link("Grok Bot setup", destination: URL(string: "https://docs.x.ai/grok-bot/skills-routines-and-automations#webhooks")!)
-                        }
-                        DisclosureGroup("Claude Code") {
-                            Text("Add an API trigger to a Claude Code routine. In its instructions, say how to use the incoming text. Paste its trigger URL and token here. Open the resulting Claude session from the note.")
-                            Link("Claude Code setup", destination: URL(string: "https://code.claude.com/docs/en/routines#add-an-api-trigger")!)
-                        }
-                    }.listRowBackground(IndexStyle.surface)
-                }
                 if !savedAddress.isEmpty {
                     Section {
                         Button("Remove webhook", role: .destructive) { confirmingRemoval = true }
                     }.listRowBackground(IndexStyle.surface)
                 }
-            } else if issue == nil { ProgressView() }
+            }
             if let issue {
                 Section {
                     Text(issue).foregroundStyle(.red)
                     if !loaded { Button("Retry") { Task { await load() } } }
                 }
             }
+        }
+        .overlay {
+            if !loaded && issue == nil { ProgressView("Loading webhook…") }
         }
         .disabled(busy).indexFormSurface().tint(IndexStyle.accent)
         .navigationTitle("Webhook").navigationBarTitleDisplayMode(.inline)
@@ -996,7 +981,7 @@ private struct VocabularySettings: View {
     var body: some View {
         List {
             if rules.isEmpty {
-                Text("Edit a transcribed note and turn on Remember before saving a spelling.")
+                Text("Correct a word in a note and select Remember.")
                     .foregroundStyle(.secondary)
             } else {
                 ForEach(rules, id: \.heard) { item in

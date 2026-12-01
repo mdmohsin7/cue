@@ -50,7 +50,7 @@ struct JotringChatView: View {
             VStack(spacing: 18) {
                 PaperFold(size: 52)
                 Text("Chat with your notebook").font(.title2.weight(.semibold))
-                Text("Ask about something you saved, keep a list, or set a reminder.")
+                Text("Ask questions about your saved notes.")
                     .foregroundStyle(.secondary).multilineTextAlignment(.center)
                 NavigationLink {
                     JotringAccountView()

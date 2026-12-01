@@ -59,7 +59,7 @@ internal enum class HomeTab { Notes, Lists, Reminders }
     if (account == null) {
         Column(Modifier.fillMaxSize()) {
             ChatHeader("Chat", back)
-            SignInPanel("Ask your notes", "Find something you recorded, add to a list, or set a reminder.")
+            SignInPanel("Ask your notes", "Ask questions about your saved notes.")
         }
         return
     }

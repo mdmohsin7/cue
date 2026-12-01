@@ -92,7 +92,7 @@ private struct RingGesturePicker: View {
                 else { NavigationLink("Set up Jotring chat") { JotringAccountView() } }
                 if configured { choice("Webhook") }
             } header: { Text("Click, then hold") } footer: {
-                Text("Choose Ask Jotring to continue your chat, add to a list, or say “Remind me tomorrow at 9 to call Sam.”")
+                Text("Ask Jotring can chat, add list items, and set reminders.")
             }.listRowBackground(IndexStyle.surface)
             Section {
                 NavigationLink(configured ? "Webhook settings" : "Set up webhook") { AgentSettings() }
@@ -157,13 +157,18 @@ struct RingConsole: View {
     @State private var confirmingUpdate = false
     @State private var confirmingForget = false
 
+    private var firmwareDetail: String {
+        if let message = update?.message, !message.isEmpty { return message }
+        return "Firmware updates are optional. Your current firmware supports notes and dictation."
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 RingPortrait(paired: reading.id != nil)
                 VStack(alignment: .leading, spacing: 0) {
                     Text("Gestures").font(.title3.weight(.semibold)).padding(.bottom, 12)
-                    gestureRow("Hold to speak", "Dictate into the active app or save to Notebook", "mic")
+                    gestureRow("Hold to speak", "Dictate at the cursor or save a note", "mic")
                     Divider()
                     NavigationLink(destination: RingGesturePicker()) {
                         HStack {
@@ -175,7 +180,7 @@ struct RingConsole: View {
                     if mac.credential != nil {
                         Divider()
                         Toggle(isOn: $macRingControls) {
-                            gestureRow("Mac ring controls", "Double-tap to choose an action, tap to cycle, then double-tap to run", "desktopcomputer")
+                            gestureRow("Mac ring controls", "Double-tap to open, tap for next, double-tap to run", "desktopcomputer")
                         }
                         .tint(IndexStyle.toggleOn)
                         .onChange(of: macRingControls) { _ in mac.check() }
@@ -185,7 +190,7 @@ struct RingConsole: View {
                     } else {
                         Divider()
                         NavigationLink(destination: Form { PairMacSection() }.indexFormSurface().navigationTitle("Mac connection")) {
-                            gestureRow("Set up Mac ring controls", "Pair a Mac to control app actions with the ring", "desktopcomputer")
+                            gestureRow("Pair a Mac for ring controls", nil, "desktopcomputer")
                         }.buttonStyle(.plain)
                     }
                 }
@@ -200,15 +205,14 @@ struct RingConsole: View {
                             if update?.canInstall == true { confirmingUpdate = true } else { firmwareAction(false) }
                         }
                         .frame(minHeight: 44).disabled(update?.busy == true)
-                        .alert("Update ring firmware?", isPresented: $confirmingUpdate) {
-                            Button("Cancel", role: .cancel) {}
+                        .alert("Install optional firmware update?", isPresented: $confirmingUpdate) {
+                            Button("Keep current firmware", role: .cancel) {}
                             Button("Install") { firmwareAction(true) }
                         } message: {
-                            Text((update?.message ?? "") + " Keep your ring near this iPhone until the update finishes.")
+                            Text((update?.message ?? "") + " This updater can’t restore an older version. Keep the ring near your iPhone during installation.")
                         }
-                        if let message = update?.message, !message.isEmpty {
-                            Text(message).font(.footnote).foregroundStyle(.secondary)
-                        }
+                        Text(firmwareDetail)
+                            .font(.footnote).foregroundStyle(.secondary).padding(.bottom, 8)
                         if let serial = reading.serial { detail("Serial number", serial) }
                         detail("Battery estimate", reading.battery ?? "No estimate yet")
                         if reading.firmware == nil && reading.serial == nil {
@@ -247,7 +251,7 @@ struct RingConsole: View {
                 } else {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Pair a ring").font(.title3.weight(.semibold))
-                        Text("Press the button on your Index 01 and keep it near this iPhone.")
+                        Text("Press the ring button to wake it.")
                             .font(.body).foregroundStyle(IndexStyle.muted)
                         RingPairingActions(reading: reading, searching: searching, pairing: pairing, scan: scan, pair: pair)
 
@@ -279,12 +283,12 @@ struct RingConsole: View {
 
     }
 
-    private func gestureRow(_ title: String, _ value: String, _ icon: String) -> some View {
+    private func gestureRow(_ title: String, _ value: String?, _ icon: String) -> some View {
         HStack(spacing: 14) {
             Image(systemName: icon).frame(width: 22).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.body.weight(.medium))
-                Text(value).font(.subheadline).foregroundStyle(IndexStyle.muted)
+                if let value { Text(value).font(.subheadline).foregroundStyle(IndexStyle.muted) }
             }
         }.padding(.vertical, 12).frame(minHeight: 52)
     }
@@ -327,7 +331,7 @@ struct RingPairingActions: View {
         }
         .alert(item: $candidate) { ring in
             Alert(title: Text("Pair " + ring.name + "?"),
-                  message: Text("Pairing clears recordings still on the ring. Sync anything you want to keep with its current companion first."),
+                  message: Text("Pairing erases unsynced recordings. Sync them with the current phone first."),
                   primaryButton: .default(Text("Pair ring")) { pair(ring.id) }, secondaryButton: .cancel())
         }
     }

@@ -425,7 +425,7 @@ final class Inbox: ObservableObject {
                     self.persistDictations()
                     if let field = note.field, field != self.fieldToken || self.history.atPress(note.time, now: now)?.token != field {
                         deferred[note.id] = now
-                        self.status = "Focus changed. Open Recent dictations in the menu bar to copy your words."
+                        self.status = "Focus changed. Copy your text from Recent dictations."
                     } else {
                         seen[note.id] = now
                         if self.automatic, note.field != nil, let field = self.field {

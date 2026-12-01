@@ -95,8 +95,7 @@ struct NotebookCollections<Header: View>: View {
                         Text(section.rawValue).font(.largeTitle.weight(.bold)).tracking(-1).accessibilityAddTraits(.isHeader)
                     }
                     if !signedIn {
-                        placeholder(reminders ? "bell" : "checklist", "Sign in for " + section.rawValue.lowercased(),
-                                    reminders ? "Keep your reminders available across devices." : "Keep your lists available across devices.")
+                        placeholder(reminders ? "bell" : "checklist", reminders ? "Sync your reminders across devices" : "Sync your lists across devices")
                         Button("Sign in") { signingIn = true }.buttonStyle(.bordered)
                     } else {
                         if let issue {
@@ -112,13 +111,13 @@ struct NotebookCollections<Header: View>: View {
                                 reminderGroups
                             } else if let list {
                                 let entries = groups[list] ?? []
-                                if entries.isEmpty { placeholder("checklist", "No items left", "Add an item to this list.") }
+                                if entries.isEmpty { placeholder("checklist", "No items left") }
                                 else {
                                     itemGroup(nil, entries.filter { !$0.done })
                                     completed(entries.filter(\.done))
                                 }
                             } else if names.isEmpty {
-                                placeholder("checklist", "No lists yet", "Tap + to add an item to Inbox or start a named list.")
+                                placeholder("checklist", "No lists yet")
                             } else {
                                 VStack(spacing: 0) {
                                     ForEach(names, id: \.self) { name in
@@ -165,7 +164,7 @@ struct NotebookCollections<Header: View>: View {
         let upcoming = items.filter { !$0.done }
         let day = Calendar.current
         return VStack(alignment: .leading, spacing: 20) {
-            if items.isEmpty { placeholder("bell", "No reminders yet", "Choose a time and Jotring will remind you.") }
+            if items.isEmpty { placeholder("bell", "No reminders yet") }
             itemGroup("Overdue", upcoming.filter { ($0.due ?? .distantFuture) < now })
             itemGroup("Today", upcoming.filter { if let due = $0.due { return due >= now && day.isDateInToday(due) }; return false })
             itemGroup("Tomorrow", upcoming.filter { $0.due.map(day.isDateInTomorrow) == true })
@@ -229,11 +228,10 @@ struct NotebookCollections<Header: View>: View {
         }
     }
 
-    private func placeholder(_ icon: String, _ title: String, _ detail: String) -> some View {
+    private func placeholder(_ icon: String, _ title: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Image(systemName: icon).font(.title2).foregroundStyle(.secondary).accessibilityHidden(true)
             Text(title).font(.title2.weight(.semibold))
-            Text(detail).font(.subheadline).foregroundStyle(.secondary)
         }.padding(.top, 22)
     }
 

@@ -73,7 +73,7 @@ class RingFirmwareUpdates(private val client: HttpClient, private val scope: Rec
         val manager = get<KMPHaversineSatelliteManager>()
         return manager.lastRing.value?.takeIf { same(it.id, id) }
             ?: manager.getSatelliteById(id)?.takeIf { same(it.id, id) }
-            ?: error("Wake your ring nearby and check again.")
+            ?: error("Wake the ring and check again.")
     }
 
     private suspend fun download(url: String, limit: Int): ByteArray = withTimeoutOrNull(30_000) {
@@ -106,18 +106,18 @@ class RingFirmwareUpdates(private val client: HttpClient, private val scope: Rec
                 val url = Url(server)
                 require(url.protocol.name == "https" || (url.protocol.name == "http" && url.host in setOf("localhost", "127.0.0.1", "10.0.2.2", "::1"))) { "Use a secure firmware server." }
                 val device = ring(id)
-                val s = device.state.value ?: error("Wake your ring nearby and check again.")
+                val s = device.state.value ?: error("Wake the ring and check again.")
                 check(!s.isInFailsafeMode) { "The ring is in recovery. Reconnect after recovery finishes." }
                 val hw = "${s.hardwareVersion.first}.${s.hardwareVersion.second}"
                 check(ringVersion(hw) != null && s.hardwareVersion.first > 0 && ringVersion(s.firmwareVersion) != null) { "Wake the ring to read its version." }
                 val result = Json.decodeFromString<FirmwareCatalog>(download("${checking.origin}/v1/ring/firmware?hardware=$hw", 4096).decodeToString())
                 val release = result.release
-                if (release == null) finish(checking, "No firmware release published for this ring.")
+                if (release == null) finish(checking, "No update available for this ring.")
                 else {
                     require(release.hardware == hw && ringVersion(release.version) != null && release.sha256.matches(Regex("[a-f0-9]{64}"))) { "Invalid firmware catalog." }
                     if (eligible(device, release)) current.compareAndSet(checking, checking.copy(phase = RingUpdatePhase.Available,
                         message = "Version ${release.version} is available.", release = release))
-                    else finish(checking, "No newer compatible release.")
+                    else finish(checking, "No update available for this ring.")
                 }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { finish(checking, e.message?.takeIf { e is IllegalStateException || e is IllegalArgumentException } ?: "Couldn’t check for updates. Try again.") }
@@ -170,7 +170,7 @@ class RingFirmwareUpdates(private val client: HttpClient, private val scope: Rec
                 val active = s.copy(phase = RingUpdatePhase.Installing, message = "Updating firmware. Keep the ring nearby.")
                 if (current.compareAndSet(s, active)) scope.launch {
                     delay(300_000)
-                    finish(active, "Update result unknown. Reconnect and check the ring’s version.")
+                    finish(active, "Update unconfirmed. Reconnect to check the version.")
                 }
             }
             is SatelliteStatus.FirmwareUpdating.Success -> finish(s, "Firmware update complete.")

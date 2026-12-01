@@ -400,7 +400,7 @@ final class PairedMac: ObservableObject {
                 self.checkedAt = nil
                 self.credential = reply.credential
                 self.check()
-            } catch { self.message = "Could not save the pairing in Keychain. Unlock your phone and scan a new code." }
+            } catch { self.message = "Couldn’t save pairing. Unlock your iPhone and scan a new code." }
         }
     }
 
@@ -428,7 +428,7 @@ struct PairMacSection: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Image(systemName: "laptopcomputer").font(.largeTitle).accessibilityHidden(true)
                     Text("Connect a Mac").font(.title2.weight(.semibold))
-                    Text("Open Jotring on your Mac and choose Pair phone. Scan its code with this iPhone on the same Wi-Fi.")
+                    Text("On the same Wi-Fi, open Jotring on your Mac and choose Pair phone.")
                         .font(.body).foregroundStyle(.secondary)
                     MacScannerButton(title: "Scan Mac code", primary: true)
                     Link("Install Jotring on your Mac", destination: URL(string: "https://github.com/mdmohsin7/jotring#macos")!)
@@ -535,7 +535,7 @@ private final class Scanner: UIViewController, AVCaptureMetadataOutputObjectsDel
         label.backgroundColor = UIColor.black.withAlphaComponent(0.7)
         label.numberOfLines = 0
         label.textAlignment = .center
-        label.text = "Point the camera at the code on your Mac."
+        label.text = "Scan the code on your Mac."
         label.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(label)
         NSLayoutConstraint.activate([label.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
@@ -583,7 +583,7 @@ private final class Scanner: UIViewController, AVCaptureMetadataOutputObjectsDel
         guard active, !delivered else { return }
         for case let object as AVMetadataMachineReadableCodeObject in objects {
             guard let text = object.stringValue, PairingInvite.scan(text) != nil else {
-                label.text = "Use the code displayed by Pair phone in Jotring."
+                label.text = "Choose Pair phone on your Mac for a new code."
                 continue
             }
             delivered = true

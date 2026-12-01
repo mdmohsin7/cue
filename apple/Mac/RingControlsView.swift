@@ -43,7 +43,7 @@ struct RingControlsView: View {
                     Image(systemName: "bookmark").foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Save for later").font(.headline)
-                        Text("Selected text is saved as a passage. With no selection, the window image syncs to your notebook and is analyzed for Recall. With multiple actions, double-tap to open the list, tap to move, then double-tap to run.")
+                        Text("Save selected text or a screenshot of the front window. Screenshots sync to Notes for Recall analysis.")
                             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         MacScreenRecordingAccess().font(.callout).buttonStyle(.link)
                     }
@@ -55,9 +55,6 @@ struct RingControlsView: View {
                     Button(action: chooseApp) { Label("Add app", systemImage: "plus") }
                         .buttonStyle(DeskActionButton(prominent: true))
                 }.padding(.top, 6)
-                if controls.bindings.isEmpty {
-                    Text("Add an app to customize its ring actions.").foregroundStyle(.secondary)
-                }
                 ForEach(controls.bindings) { binding in
                     let group = controls.actions(for: binding.id, name: binding.appName)
                     VStack(alignment: .leading, spacing: 7) {
@@ -164,7 +161,7 @@ struct RingControlsView: View {
             Divider()
             Toggle("Claude Code approvals", isOn: $controls.approvalsEnabled).deskPointer()
             if controls.approvalsEnabled {
-                Text("Add the hook to Claude Code. Double-click to deny a request or triple-click to allow it once.")
+                Text("Connect Claude Code to review requests. Double-click to deny, triple-click to allow once.")
                     .font(.callout).foregroundStyle(.secondary)
                 Button("Copy hook settings") { controls.copyHookSettings() }.deskPointer()
             }
@@ -307,7 +304,6 @@ private struct RingActionEditor: View {
                         }
                     }
                 }
-                Text("Use the same keys you would press in " + item.name + ".").font(.callout).foregroundStyle(.secondary)
             case .shortcut:
                 HStack {
                     TextField("Apple Shortcut name", text: $shortcut)

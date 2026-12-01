@@ -165,7 +165,7 @@ final class DeskAccountAPI: NSObject, URLSessionTaskDelegate {
         struct Result: Decodable { let user: User }
         let user = try JSONDecoder().decode(Result.self, from: data).user
         guard let token = response.value(forHTTPHeaderField: "set-auth-token"), !token.isEmpty else {
-            throw AccountError.message("The server did not issue a session. Check its Better Auth bearer configuration.")
+            throw AccountError.message("Sign-in failed. The server didn’t return a session.")
         }
         return AccountSession(server: server, user: user.id, email: user.email, token: token)
     }

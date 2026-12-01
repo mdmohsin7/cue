@@ -241,7 +241,7 @@ enum DeskCredentials {
         message = nil
         let epoch = generation
         do { try await api.signOut(account) }
-        catch { if generation == epoch { message = "Signed out on this Mac. The server could not confirm session revocation." } }
+        catch { if generation == epoch { message = "Signed out on this Mac. Server sign-out unconfirmed." } }
     }
 
     @discardableResult func save(id: String, text: String, deleted: Bool = false, pageReceipt: String? = nil, uploadImage: Bool = false, localCapture: Bool = false) -> Bool {

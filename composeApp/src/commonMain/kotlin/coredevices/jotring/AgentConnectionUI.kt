@@ -17,7 +17,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -34,7 +33,7 @@ private val groupShape = RoundedCornerShape(16.dp)
 internal fun AgentGroup(content: @Composable ColumnScope.() -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().clip(groupShape)
-        .background(colors.onSurface.copy(alpha = .055f).compositeOver(colors.surface)), content = content)
+        .background(colors.surfaceContainer), content = content)
 }
 
 @Composable
@@ -58,24 +57,17 @@ private fun AgentMark(name: String, url: String?, size: Dp) {
 }
 
 @Composable
-internal fun AgentConnectionRow(name: String, icon: String?, connected: Boolean, canManage: Boolean,
-                               choose: () -> Unit) {
+internal fun AgentConnectionRow(name: String, icon: String?, connected: Boolean, choose: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().heightIn(min = 66.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-        AgentMark(name, icon, 38.dp)
+    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = if (connected) "Manage $name" else "Connect $name", onClick = choose)
+        .heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        AgentMark(name, icon, 36.dp)
         Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-            if (connected) Text("Connected", style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant)
-        }
-        if (!connected || canManage) {
-            TextButton(onClick = choose, colors = ButtonDefaults.textButtonColors(contentColor = if (connected) colors.primary else colors.onSurface)) {
-                Text(if (connected) "Manage" else "Connect", modifier = Modifier.clip(RoundedCornerShape(9.dp))
-                    .background(colors.onSurface.copy(alpha = .08f)).padding(horizontal = 13.dp, vertical = 6.dp),
-                    style = MaterialTheme.typography.labelLarge)
-            }
-        }
+        Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.width(8.dp))
+        Text(if (connected) "Connected" else "Connect", style = MaterialTheme.typography.labelLarge,
+            color = if (connected) colors.onSurfaceVariant else colors.primary)
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, modifier = Modifier.size(18.dp), tint = colors.onSurfaceVariant)
     }
 }
 
