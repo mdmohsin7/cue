@@ -51,7 +51,7 @@ internal object Recall {
         catch (_: Exception) { /* The text answer remains available when audio is unavailable. */ }
     }
 
-    fun notifyReply(ctx: Context, answer: String, noteId: String? = null) {
+    fun notifyReply(ctx: Context, answer: String, noteId: String? = null, receiptTag: String? = null) {
         val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName) ?: return
         if (android.os.Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val manager = NotificationManagerCompat.from(ctx)
@@ -63,6 +63,6 @@ internal object Recall {
         val notification = NotificationCompat.Builder(ctx, "jotring.recall")
             .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(if (noteId == null) "Jotring replied" else "Ring agent")
             .setContentText(answer).setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setContentIntent(open).setAutoCancel(true).build()
-        manager.notify(notificationId, notification)
+        manager.notify(receiptTag, notificationId, notification)
     }
 }

@@ -172,13 +172,22 @@ import UIKit
         }
     }
 
+    func earlierMessages(before: Int64) async throws {
+        guard let account = session, chat.older_before == before else { throw CancellationError() }
+        let body = try JSONEncoder().encode(["before": before])
+        let data = try await authenticated("v1/chat/history", body, account: account)
+        guard session?.generation == account.generation, chat.older_before == before else { throw CancellationError() }
+        chat.prepend(try JSONDecoder().decode(ChatHistoryPage.self, from: data))
+    }
+
     func reloadChat() async throws {
         guard let account = session else { throw CloudIssue.noAccount }
         let read = UUID()
         chatRead = read
         let data = try await authenticated("v1/chat/state", Data("{}".utf8), account: account)
         guard chatRead == read else { return }
-        let state = try JSONDecoder().decode(ChatState.self, from: data)
+        var state = try JSONDecoder().decode(ChatState.self, from: data)
+        state.keepHistory(from: chat)
         chat = state
         chatLoaded = true
         lastChatRefresh = Date()

@@ -102,6 +102,12 @@ import kotlin.time.Instant
 // region Fakes
 
 class FakePreferences : Preferences {
+    override var defaultDestinationAsked: Set<String> = emptySet()
+        private set
+    override fun markDefaultDestinationAsked(providerId: String) {
+        defaultDestinationAsked += providerId
+    }
+
     override val useCactusTranscription: StateFlow<Boolean> = MutableStateFlow(false)
     override val cactusMode: CactusSTTMode = CactusSTTMode.fromId(0)
     override val ringPaired: StateFlow<String?> = MutableStateFlow(null)

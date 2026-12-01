@@ -173,27 +173,11 @@ class JotringSpeech(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
                     if (deferAnalysis) check(prefs.edit().putString(routeKey, "classify").commit())
                     val remote = if (notebook && !deferAnalysis) CloudNotebook.hostedRecordingId(ctx, id, owner) else null
                     val response = provider.hosted(ctx, file, owner, remote, pressed)
-                    if (remote != null && response.optBoolean("analysis_queued")) {
-                        CloudAccount.read(ctx)?.takeIf { it.owner == owner }?.let { account ->
-                            recovery.launch {
-                                for (seconds in listOf(1, 2, 4, 8, 16, 30)) {
-                                    delay(seconds * 1000L)
-                                    if (CloudAccount.read(ctx)?.scope != account.scope) break
-                                    val actions = try { ChatStore.noteActions(ctx, account, remote, receipt = true) }
-                                    catch (cancel: CancellationException) { throw cancel }
-                                    catch (_: Exception) { continue }
-                                    actions.optJSONObject("receipt")?.let {
-                                        Recall.notifyReply(ctx, it.getString("answer"))
-                                        try { ChatStore.refresh(ctx, account) }
-                                        catch (cancel: CancellationException) { throw cancel }
-                                        catch (_: Exception) { /* Reconciled again at the next account refresh. */ }
-                                    }
-                                    if (actions.optString("state") != "pending") break
-                                }
-                            }
-                        }
+                    CloudAccount.read(ctx)?.takeIf { it.owner == owner }?.let { account ->
+                        if (remote != null && response.optBoolean("analysis_queued"))
+                            CaptureConfirmation.track(ctx, account, remote)
+                        response.optJSONObject("receipt")?.let { CaptureConfirmation.deliver(ctx, account, it) }
                     }
-                    response.optJSONObject("receipt")?.let { Recall.notifyReply(ctx, it.getString("answer")) }
                     response.getString("text")
                 } else provider.transcribe(ctx, file, owner)
                 ensureActive()

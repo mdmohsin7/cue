@@ -51,3 +51,15 @@ export const legacyCapture = internalMutation({
     });
   },
 });
+
+export const seedHistory = internalMutation({
+  args: { owner: v.string(), first: v.number(), last: v.number() },
+  handler: async (ctx, { owner, first, last }) => {
+    if (!["localhost", "127.0.0.1", "[::1]"].includes(new URL(process.env.CONVEX_SITE_URL!).hostname))
+      throw Error("Disposable loopback deployments only");
+    for (let sequence = first; sequence <= last; sequence++) {
+      await ctx.db.insert("chatTurns", { owner, sequence, id: "turn-" + sequence,
+        question: "Message " + sequence, answer: "Reply", created_at: 123456789, sources: [], mode: "model" });
+    }
+  },
+});

@@ -212,8 +212,13 @@ nativePost("/v1/vocabulary", async (ctx, owner, { rules }) => {
   return result ? json({ rules: result }) : json({ error: "Vocabulary has reached its limit" }, 409);
 });
 nativePost("/v1/chat/state", async (ctx, owner) => {
-  const {turns,items}=await ctx.runQuery(internal.chatStore.snapshot,{owner,context:false});
-  return json({turns,items});
+  const {turns,items,older_before}=await ctx.runQuery(internal.chatStore.snapshot,{owner,context:false});
+  return json({turns,items,...(older_before != null && {older_before})});
+});
+nativePost("/v1/chat/history", async (ctx, owner, {before}) => {
+  if (typeof before !== "number" || !Number.isSafeInteger(before) || before <= 0)
+    return json({error: "Invalid history cursor"}, 400);
+  return json(await ctx.runQuery(internal.chatStore.history, {owner, before}));
 });
 nativePost("/v1/items/create",async(ctx,owner,{id,title,list,due_at})=>{
   if(typeof id!=="string"||!id.trim()||id.length>192||typeof title!=="string"||!title.trim()||title.trim().length>240||

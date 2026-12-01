@@ -58,6 +58,22 @@ async function getItems(ctx: QueryCtx, owner: string) {
   ]);
   return [...active, ...done].map(item);
 }
+const historyPageSize = 40;
+function serializeTurn(row: Doc<"chatTurns">) {
+  return { id: row.id, question: row.question, answer: row.answer, sources: row.sources,
+    item_changes: row.item_changes ?? [], created_at: row.created_at };
+}
+function historyPage(rows: Doc<"chatTurns">[]) {
+  const turns = rows.slice(0, historyPageSize).reverse();
+  return { turns: turns.map(serializeTurn),
+    older_before: rows.length > historyPageSize ? turns[0].sequence : null };
+}
+export const history = internalQuery({
+  args: { owner: v.string(), before: v.number() },
+  handler: async (ctx, { owner, before }) => historyPage(await ctx.db.query("chatTurns")
+    .withIndex("by_owner_sequence", q => q.eq("owner", owner).lt("sequence", before))
+    .order("desc").take(historyPageSize + 1)),
+});
 export const snapshot = internalQuery({
   args: { owner: v.string(), context: v.boolean() },
   handler: async (ctx, { owner, context }) => {
@@ -67,24 +83,16 @@ export const snapshot = internalQuery({
         .query("chatTurns")
         .withIndex("by_owner_sequence", (q) => q.eq("owner", owner))
         .order("desc")
-        .take(context ? 8 : 40),
+        .take(context ? 8 : historyPageSize + 1),
       getItems(ctx, owner),
     ]);
-    const turns = rows.reverse().map((row) => ({
-      id: row.id,
-      question: row.question,
-      answer: row.answer,
-      sources: row.sources,
-      item_changes: row.item_changes ?? [],
-      created_at: row.created_at,
-    }));
     return {
       revision: current?.revision ?? 0,
-      turns,
+      ...historyPage(rows),
       items,
-      pending: rows.at(-1)?.pending ?? "",
-      pendingDay: rows.at(-1)?.reminderDraft?.suggested_due,
-      pendingCapture: rows.at(-1)?.reminderDraft ? rows.at(-1)?._id : undefined,
+      pending: rows[0]?.pending ?? "",
+      pendingDay: rows[0]?.reminderDraft?.suggested_due,
+      pendingCapture: rows[0]?.reminderDraft ? rows[0]?._id : undefined,
     };
   },
 });

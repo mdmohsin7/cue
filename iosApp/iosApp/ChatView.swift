@@ -77,6 +77,7 @@ private struct Conversation: View {
     @State private var sendingID: String?
     @State private var message = ""
     @State private var nearBottom = true
+    @State private var historyStartVisible = false
     @State private var didPosition = false
     @State private var expandedSources = Set<String>()
     @State private var sourceExcerpt: RecallSource?
@@ -84,7 +85,7 @@ private struct Conversation: View {
     @FocusState private var typing: Bool
 
     private var retryKey: String { "jotring.chat.outbox." + session.scope }
-    private var turns: [ChatTurn] { account.chat.turns.sorted { ($0.created_at, $0.id) < ($1.created_at, $1.id) } }
+    private var turns: [ChatTurn] { account.chat.turns }
     var body: some View {
         VStack(spacing: 0) {
             thread
@@ -145,6 +146,18 @@ private struct Conversation: View {
             ScrollViewReader { scroll in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
+                        if let before = account.chat.older_before {
+                            EarlierMessages(automatic: didPosition && !nearBottom) {
+                                let anchor = turns.first?.id
+                                try await account.earlierMessages(before: before)
+                                if historyStartVisible, let anchor {
+                                    await Task.yield()
+                                    scroll.scrollTo(anchor, anchor: .top)
+                                }
+                            }
+                            .onAppear { historyStartVisible = true }
+                            .onDisappear { historyStartVisible = false }
+                        }
                         if turns.isEmpty && sent == nil { welcome.frame(minHeight: viewport.size.height * 0.86) }
                         ForEach(days) { day in
                             HStack(spacing: 12) {

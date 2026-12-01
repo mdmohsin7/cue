@@ -72,7 +72,9 @@ struct NoteActions: Decodable {
     let items: [ChecklistItem]
 }
 
-struct DeskConversation: Decodable {
+struct DeskConversation: Decodable, PagedConversation {
+    var older_before: Int64?
+    var expandedHistory: Bool?
     var turns: [ChatTurn] = []
     var items: [ChecklistItem] = []
 }
@@ -220,6 +222,12 @@ final class DeskAccountAPI: NSObject, URLSessionTaskDelegate {
         let body = Body(query: query, id: id, timezone: TimeZone.current.identifier, capture: capture)
         let (data, _) = try await post("v1/chat", base: account.server, token: account.token, body: JSONEncoder().encode(body))
         return try JSONDecoder().decode(RecallAnswer.self, from: data)
+    }
+
+    func history(_ before: Int64, account: AccountSession) async throws -> ChatHistoryPage {
+        let data = try JSONEncoder().encode(["before": before])
+        let (response, _) = try await post("v1/chat/history", base: account.server, token: account.token, body: data)
+        return try JSONDecoder().decode(ChatHistoryPage.self, from: response)
     }
 
     func conversation(_ account: AccountSession) async throws -> DeskConversation {

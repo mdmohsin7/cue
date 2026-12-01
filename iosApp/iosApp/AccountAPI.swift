@@ -130,7 +130,9 @@ struct CollectionDestination: Identifiable {
     let itemID: String?
 }
 
-struct ChatState: Codable {
+struct ChatState: Codable, PagedConversation {
+    var older_before: Int64?
+    var expandedHistory: Bool?
     var turns: [ChatTurn] = []
     var items: [ChatItem] = []
 }
