@@ -446,25 +446,10 @@ final class RingSpeech: ObservableObject {
         let words = reply.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty else { throw TranscriptionFailure.noSpeech }
         if reply.analysis_queued == true {
-            Task { @MainActor in
-                let cloud = JotringAccount.shared
-                for seconds in [1, 2, 4, 8, 16, 30] {
-                    try await Task.sleep(nanoseconds: UInt64(seconds) * 1_000_000_000)
-                    guard cloud.session?.generation == account.generation else { return }
-                    guard let actions = try? await cloud.noteActions(id: id, includeReceipt: true) else { continue }
-                    guard cloud.session?.generation == account.generation else { return }
-                    if let receipt = actions.receipt {
-                        cloud.presentRingAnswer(RecallDisplay(turnID: receipt.id, question: receipt.question,
-                            result: RecallAnswer(answer: receipt.answer, sources: [], mode: "model")), showChat: false)
-                        try await cloud.reloadChat()
-                    }
-                    if actions.state != .pending { return }
-                }
-            }
+            JotringAccount.shared.trackCapture(id, account: account)
         } else if let receipt = reply.receipt {
             let cloud = JotringAccount.shared
-            cloud.presentRingAnswer(RecallDisplay(turnID: receipt.id, question: receipt.question,
-                result: RecallAnswer(answer: receipt.answer, sources: [], mode: "model")), showChat: false)
+            cloud.deliverCapture(receipt, account: account)
             try? await cloud.reloadChat()
         }
         return words

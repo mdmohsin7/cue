@@ -374,13 +374,21 @@ enum DeskCredentials {
         return try await api.windowImage(id, account: account)
     }
 
+    func earlierMessages(before: Int64) async throws {
+        guard let account = session, conversation.older_before == before else { throw CancellationError() }
+        let page = try await api.history(before, account: account)
+        guard session == account, conversation.older_before == before else { throw CancellationError() }
+        conversation.prepend(page)
+    }
+
     func loadConversation() async {
         guard let account = session else { return }
         let request = UUID()
         stateRequest = request
         do {
-            let state = try await api.conversation(account)
+            var state = try await api.conversation(account)
             guard session == account, stateRequest == request else { return }
+            state.keepHistory(from: conversation)
             conversation = state
             conversationLoadError = nil
             if let id = mirror.chatDraft?.id, state.turns.contains(where: { $0.id == id }) {
@@ -459,9 +467,9 @@ enum DeskCredentials {
         }
     }
 
-    func noteActions(_ id: String, retry: Bool = false, answer: String? = nil) async throws -> NoteActions {
+    func noteActions(_ id: String, retry: Bool = false, answer: String? = nil, questionID: String? = nil) async throws -> NoteActions {
         guard let account = session else { throw AccountError.expired }
-        let actions = try await api.noteActions(id, retry: retry, answer: answer, account: account)
+        let actions = try await api.noteActions(id, retry: retry, answer: answer, questionID: questionID, account: account)
         guard session == account else { throw CancellationError() }
         return actions
     }

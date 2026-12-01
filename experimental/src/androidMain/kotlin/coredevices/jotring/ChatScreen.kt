@@ -75,11 +75,35 @@ internal enum class HomeTab { Notes, Lists, Reminders }
     }
 }
 
+private data class ChatWindow(val turns: List<JSONObject>, val before: Long?, val expanded: Boolean = false) {
+    fun refresh(snapshot: JSONObject): ChatWindow {
+        val latest = from(snapshot)
+        val first = latest.turns.firstOrNull()?.getString("id")
+        val overlap = turns.indexOfFirst { it.getString("id") == first }
+        return if (expanded && overlap >= 0) copy(turns = turns.take(overlap) + latest.turns) else latest
+    }
+
+    fun prepend(page: JSONObject): ChatWindow {
+        val older = from(page)
+        val known = turns.mapTo(mutableSetOf()) { it.getString("id") }
+        return ChatWindow(older.turns.filter { it.getString("id") !in known } + turns, older.before, true)
+    }
+
+    companion object {
+        fun from(json: JSONObject) = ChatWindow(json.getJSONArray("turns").records(),
+            if (json.isNull("older_before")) null else json.getLong("older_before"))
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable private fun SignedInChat(ctx: Context, account: CloudAccount, revision: Int, openItem: (HomeTab, String?, String?) -> Unit, back: () -> Unit,
     openNote: (String) -> Unit, recording: @Composable () -> Unit) {
     val snapshot = remember(revision) { ChatStore.state(ctx, account.owner) }
-    val turns = remember(snapshot) { snapshot.getJSONArray("turns").records().sortedBy { it.getLong("created_at") } }
+    var history by remember { mutableStateOf(ChatWindow.from(snapshot)) }
+    LaunchedEffect(snapshot) { history = history.refresh(snapshot) }
+    val turns = history.turns
+    var loadingHistory by remember { mutableStateOf(false) }
+    var historyError by remember { mutableStateOf(false) }
     val entries = remember(snapshot) { snapshot.getJSONArray("items").records() }
     val work = rememberCoroutineScope()
     val draftKey = "draft.chat.${account.owner}"
@@ -110,6 +134,20 @@ internal enum class HomeTab { Notes, Lists, Reminders }
     val keyboard = LocalSoftwareKeyboardController.current
     val list = rememberLazyListState()
     val sending = posting && turns.none { it.getString("id") == id }
+    fun loadHistory() {
+        val before = history.before ?: return
+        if (loadingHistory) return
+        loadingHistory = true
+        work.launch {
+            try {
+                val page = ChatStore.history(ctx, account, before)
+                if (history.before == before) history = history.prepend(page)
+                historyError = false
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { historyError = true }
+            finally { loadingHistory = false }
+        }
+    }
     fun send() {
         if (posting || query.isBlank()) return
         val text = query.trim()
@@ -201,6 +239,17 @@ internal enum class HomeTab { Notes, Lists, Reminders }
                     if (index == 0 && turn.optJSONArray("item_changes")?.records().orEmpty().any { change ->
                         entries.any { it.optString("id") == change.optString("id") && !it.isNull("due_at") && !it.optBoolean("done") }
                     }) ReminderPermissions(ctx, account, alertsOnly = true)
+                }
+            }
+            history.before?.let { cursor ->
+                item(key = "history-boundary") {
+                    LaunchedEffect(cursor) { if (!historyError) loadHistory() }
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        if (loadingHistory) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        else TextButton(onClick = ::loadHistory) {
+                            Text(if (historyError) "Retry loading earlier messages" else "Earlier messages")
+                        }
+                    }
                 }
             }
         }

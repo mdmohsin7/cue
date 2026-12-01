@@ -45,6 +45,9 @@ internal object CloudNotebook {
         PrivateReplyAudio.stop()
         active(ctx)?.let { owner ->
             ChatReminders.reconcile(ctx, owner, ChatStore.state(ctx, owner).getJSONArray("items").records(), emptyList())
+            val manager = ctx.getSystemService(android.app.NotificationManager::class.java)
+            manager.activeNotifications.filter { it.tag?.startsWith("capture.received.$owner.") == true }
+                .forEach { manager.cancel(it.tag, it.id) }
         }
         ctx.getSystemService(android.app.NotificationManager::class.java).cancel(3138)
         check(ctx.book().edit().remove("cloud.active").remove("cloud.enabled").remove("cloud.answer").remove("cloud.result").remove("cloud.error").commit())
@@ -204,6 +207,7 @@ internal object CloudNotebook {
 
     suspend fun sync(ctx: Context, account: CloudAccount) = withContext(Dispatchers.IO) {
         lock.withLock {
+            CaptureConfirmation.resume(ctx, account)
             var limit = 100
             var resetCursor = false
             while (true) {
@@ -222,10 +226,14 @@ internal object CloudNotebook {
                     }
                     continue
                 }
+                for (note in next.changes.records()) {
+                    if (!note.isNull("capture_zone") && !note.getBoolean("deleted"))
+                        CaptureConfirmation.track(ctx, account, note.getString("id"))
+                }
                 apply(ctx, account, next, reply)
                 if (active(ctx) == account.owner) {
                     val receipts = reply.optJSONArray("capture_replies")?.records().orEmpty()
-                    for (receipt in receipts) Recall.notifyReply(ctx, receipt.getString("answer"))
+                    for (receipt in receipts) CaptureConfirmation.deliver(ctx, account, receipt)
                 }
                 if (!reply.getBoolean("has_more")) {
                     val remaining = batch(ctx, account, limit) ?: return@withLock

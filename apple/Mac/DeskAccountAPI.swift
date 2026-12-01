@@ -64,13 +64,17 @@ struct NoteActions: Decodable {
         let suggested_due: Int64?
     }
     let question: String?
+    let question_id: String?
+    let problem: String?
     let clarification: Clarification?
     enum State: String, Decodable { case none, pending, done, failed }
     let state: State
     let items: [ChecklistItem]
 }
 
-struct DeskConversation: Decodable {
+struct DeskConversation: Decodable, PagedConversation {
+    var older_before: Int64?
+    var expandedHistory: Bool?
     var turns: [ChatTurn] = []
     var items: [ChecklistItem] = []
 }
@@ -220,14 +224,21 @@ final class DeskAccountAPI: NSObject, URLSessionTaskDelegate {
         return try JSONDecoder().decode(RecallAnswer.self, from: data)
     }
 
+    func history(_ before: Int64, account: AccountSession) async throws -> ChatHistoryPage {
+        let data = try JSONEncoder().encode(["before": before])
+        let (response, _) = try await post("v1/chat/history", base: account.server, token: account.token, body: data)
+        return try JSONDecoder().decode(ChatHistoryPage.self, from: response)
+    }
+
     func conversation(_ account: AccountSession) async throws -> DeskConversation {
         let (data, _) = try await post("v1/chat/state", base: account.server, token: account.token, body: Data("{}".utf8))
         return try JSONDecoder().decode(DeskConversation.self, from: data)
     }
 
-    func noteActions(_ id: String, retry: Bool, answer: String?, account: AccountSession) async throws -> NoteActions {
+    func noteActions(_ id: String, retry: Bool, answer: String?, questionID: String?, account: AccountSession) async throws -> NoteActions {
         var body = ["id": id]
         body["answer"] = answer
+        body["question_id"] = questionID
         let path = retry ? "v1/notes/actions/retry" : "v1/notes/actions"
         let (data, _) = try await post(path, base: account.server, token: account.token,
                                        body: JSONEncoder().encode(body))

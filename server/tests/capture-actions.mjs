@@ -111,6 +111,7 @@ test("linked actions recover from real inference failures, validate ownership, a
     await post("/v1/notes/actions/retry", { id: n.id }, null, 401);
     await sync(n);
     assert.deepEqual(await state(n.id), { state: "failed", items: [] });
+    assert.equal((await post("/v1/notes/actions", {id:n.id,receipt:true})).retry_scheduled, true);
     assert.deepEqual(await retry(n.id, b.token), none);
     await sync({ ...n, capture_zone: undefined }, b.token);
     assert.deepEqual(await state(n.id, b.token), none);
@@ -251,9 +252,10 @@ test("linked actions recover from real inference failures, validate ownership, a
       fixtures.set(n.text, f);
       await sync(n, other.token);
       const snapshot = await state(n.id, other.token);
-      assert.deepEqual(snapshot, {state:"failed", items:[], question:expected});
+      assert.ok(snapshot.question_id);
+      assert.deepEqual(snapshot, {state:"failed", items:[], question:expected, question_id:snapshot.question_id});
       assert.equal((await post("/v1/notes/actions", {id:n.id,receipt:true}, other.token)).receipt.answer, expected);
-      const reply = {id:n.id, answer:"The list is Lunch. The two items are Apples and Mac and cheese."};
+      const reply = {id:n.id, question_id:snapshot.question_id, answer:"The list is Lunch. The two items are Apples and Mac and cheese."};
       await post("/v1/notes/actions/retry", reply, other.token, 200);
       const resolved = await until(async () => {
         const r = await state(n.id, other.token);
@@ -261,9 +263,54 @@ test("linked actions recover from real inference failures, validate ownership, a
       });
       assert.deepEqual(resolved.items.map(i => i.title), ["Apples", "Mac and cheese"]);
       assert.equal(resolved.question, undefined);
-      assert.deepEqual(await post("/v1/notes/actions/retry", reply, other.token), resolved);
+      await post("/v1/notes/actions/retry", reply, other.token, 409);
+      assert.deepEqual(await state(n.id, other.token), resolved);
       assert.equal(f.calls, 2);
     }
+    const phone = await session(site);
+    const mac = await session(site, phone.user);
+    const q = make("Question race").n;
+    q.text = "Make a checklist for lunch.";
+    const planner = {calls:0, plan:{question:"Which list?"}, afterReply:{question:"Which items?"}};
+    fixtures.set(q.text, planner);
+    await sync(q, phone.token);
+    const first = await state(q.id, phone.token);
+    assert.equal(first.question, "Which list?");
+    await post("/v1/notes/actions/retry", {id:q.id, answer:"Lunch"}, mac.token, 409);
+    await post("/v1/notes/actions/retry", {id:q.id, question_id:first.question_id, answer:"Lunch"}, mac.token);
+    const second = await until(async () => {
+      const s = await state(q.id, phone.token);
+      return s.question === "Which items?" && s;
+    });
+    assert.notEqual(second.question_id, first.question_id);
+    await post("/v1/notes/actions/retry", {id:q.id, question_id:first.question_id, answer:"Dinner"}, phone.token, 409);
+    assert.deepEqual(await state(q.id, phone.token), second);
+    planner.afterReply = {ops:lunch};
+    await post("/v1/notes/actions/retry", {id:q.id, question_id:second.question_id, answer:"Apples and mac and cheese"}, phone.token);
+    await until(async () => (await state(q.id, phone.token)).items.length === 2);
+    const full = await session(site);
+    let firstItem;
+    for (let i=0; i<99; i++) {
+      const {item} = await post("/v1/items/create", {id:randomUUID(), title:"Slot "+i, list:"Existing", due_at:null}, full.token);
+      firstItem ??= item.id;
+    }
+    const limited = make("Capacity").n;
+    limited.text = "Make a checklist for camp: tent, rope.";
+    await sync(limited, full.token);
+    const blocked = await state(limited.id, full.token);
+    assert.equal(blocked.state, "failed");
+    assert.match(blocked.problem, /100 open items/);
+    assert.deepEqual(blocked.items, []);
+    assert.equal((await post("/v1/notes/actions", {id:limited.id,receipt:true},full.token)).receipt.answer, blocked.problem);
+    await post("/v1/chat/item", {id:firstItem,done:true},full.token);
+    await Promise.all([retry(limited.id,full.token), retry(limited.id,full.token)]);
+    const completed = await until(async () => {
+      const s = await state(limited.id,full.token);
+      return s.state === "done" && s;
+    });
+    assert.deepEqual(completed.items.map(i=>i.title), ["Tent","Rope"]);
+    assert.deepEqual(await retry(limited.id,full.token), completed);
+    assert.equal((await post("/v1/chat/state", {},full.token)).items.filter(i=>i.list==="Camp").length, 2);
     const legacy = make("Legacy fixture");
     legacy.f.fail = false;
     await sync({ ...legacy.n, capture_zone: undefined });
@@ -296,6 +343,17 @@ test("linked actions recover from real inference failures, validate ownership, a
       return s.state === "done" && s;
     });
     assert.deepEqual(restored.items.map(i=>i.title), ["Tent", "Rope", "Lamp"]);
+    const oldLimit = {...missed, id:randomUUID(), text:"Make a checklist for the stage: lights, microphone."};
+    await sync({...oldLimit, capture_zone:undefined}, other.token);
+    await admin.mutation(makeFunctionReference("sessionFixture:legacyCapture"),
+      {owner:other.user, id:oldLimit.id, completed:true, capacity:true});
+    assert.match((await state(oldLimit.id, other.token)).problem, /100 open items/);
+    await retry(oldLimit.id, other.token);
+    const oldResult = await until(async () => {
+      const s = await state(oldLimit.id, other.token);
+      return s.state === "done" && s;
+    });
+    assert.deepEqual(oldResult.items.map(i => i.title), ["Lights","Microphone"]);
   } finally {
     server.closeAllConnections();
     server.close();

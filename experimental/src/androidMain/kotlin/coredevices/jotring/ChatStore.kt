@@ -40,6 +40,13 @@ internal object ChatStore {
         lock.withLock { pull(ctx, account) }
     }
 
+    suspend fun history(ctx: Context, account: CloudAccount, before: Long): JSONObject = withContext(Dispatchers.IO) {
+        current(ctx, account)
+        val page = CloudApi.request(account, "/v1/chat/history", JSONObject().put("before", before))
+        current(ctx, account)
+        page
+    }
+
     suspend fun send(ctx: Context, account: CloudAccount, question: String, id: String, capture: JSONObject? = null): JSONObject = withContext(Dispatchers.IO) {
         val text = question.trim()
         require(text.length in 1..2000) { "Use between 1 and 2,000 characters." }
@@ -103,10 +110,13 @@ internal object ChatStore {
         }
     }
 
-    suspend fun noteActions(ctx: Context, account: CloudAccount, id: String, retry: Boolean = false, receipt: Boolean = false, answer: String? = null): JSONObject = withContext(Dispatchers.IO) {
+    suspend fun noteActions(ctx: Context, account: CloudAccount, id: String, retry: Boolean = false, receipt: Boolean = false, answer: String? = null, questionId: String? = null): JSONObject = withContext(Dispatchers.IO) {
         current(ctx, account)
         val body = JSONObject().put("id", id).put("receipt", receipt)
-        if (retry) CloudApi.request(account, "/v1/notes/actions/retry", JSONObject().put("id", id).put("answer", answer))
+        if (retry) {
+            CloudApi.request(account, "/v1/notes/actions/retry", JSONObject().put("id", id).put("answer", answer).put("question_id", questionId))
+            CaptureConfirmation.track(ctx, account, id, newAttempt = true)
+        }
         current(ctx, account)
         val result = CloudApi.request(account, "/v1/notes/actions", body)
         current(ctx, account)

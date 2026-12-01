@@ -31,6 +31,7 @@ struct DeskCloudView: View {
     @State private var source: RecallSource?
     @State private var showAccount = false
     @State private var sourcesForTurn: String?
+    @State private var historyStartVisible = false
     @State private var nearLatestTurn = true
     @State private var followNextTurn = false
 
@@ -292,6 +293,18 @@ struct DeskCloudView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 20) {
+                            if let before = account.conversation.older_before {
+                                EarlierMessages(automatic: !nearLatestTurn) {
+                                    let anchor = turns.first?.id
+                                    try await account.earlierMessages(before: before)
+                                    if historyStartVisible, let anchor {
+                                        await Task.yield()
+                                        proxy.scrollTo(anchor, anchor: .top)
+                                    }
+                                }
+                                .onAppear { historyStartVisible = true }
+                                .onDisappear { historyStartVisible = false }
+                            }
                             ForEach(Array(turns.enumerated()), id: \.element.id) { index, turn in
                                 let date = Date(timeIntervalSince1970: Double(turn.created_at) / 1000)
                                 if index == 0 || !Calendar.current.isDate(date, inSameDayAs: Date(timeIntervalSince1970: Double(turns[index - 1].created_at) / 1000)) {
@@ -648,15 +661,17 @@ private struct LinkedNoteActions: View {
                 HStack {
                     TextField("Your answer", text: $answer)
                     Button("Submit") {
+                        let questionID = actions?.question_id
+                        let reply = answer
                         change {
-                            _ = try await account.noteActions(noteID, retry: true, answer: answer)
+                            _ = try await account.noteActions(noteID, retry: true, answer: reply, questionID: questionID)
                             answer = ""
                         }
                     }.deskPointer().disabled(working || answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || answer.utf8.count > 2000)
                 }
             } else if actions?.state == .failed {
                 HStack {
-                    Text("Couldn’t finish checking this note.")
+                    Text(actions?.problem ?? "Couldn’t finish checking this note.")
                     Button("Retry") { change { _ = try await account.noteActions(noteID, retry: true) } }.deskPointer()
                         .disabled(working)
                 }.font(.callout)
@@ -670,6 +685,7 @@ private struct LinkedNoteActions: View {
                 }
             }
         }
+        .onChange(of: actions?.question_id) { _ in answer = "" }
         .onChange(of: phase) { _ in revision += 1 }
         .task(id: revision) {
             guard phase == .active else { return }

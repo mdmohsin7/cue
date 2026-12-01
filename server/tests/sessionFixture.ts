@@ -26,8 +26,8 @@ export const issue = internalAction({
 
 // Recreate the pending metadata written by deployments that predate job tracking.
 export const legacyCapture = internalMutation({
-  args: { owner: v.string(), id: v.string(), completed: v.optional(v.boolean()) },
-  handler: async (ctx, { owner, id, completed }) => {
+  args: { owner: v.string(), id: v.string(), completed: v.optional(v.boolean()), capacity: v.optional(v.boolean()) },
+  handler: async (ctx, { owner, id, completed, capacity }) => {
     if (
       !["localhost", "127.0.0.1", "[::1]"].includes(
         new URL(process.env.CONVEX_SITE_URL!).hostname,
@@ -40,9 +40,26 @@ export const legacyCapture = internalMutation({
       .unique();
     if (!note || note.captureState)
       throw Error("Expected a plain fixture note");
+    const turn = capacity ? await ctx.db.insert("chatTurns", {
+      owner, id:"capture-"+note._id, question:note.text, answer:"Your notebook has 100 open items. Complete or remove some before adding more.",
+      sources:[], item_changes:[], mode:"model", sequence:0, created_at:note.created_at,
+    }) : undefined;
     await ctx.db.patch(note._id, {
+      captureTurn: turn,
       captureState: completed ? "done" : "pending",
       captureZone: "UTC",
     });
+  },
+});
+
+export const seedHistory = internalMutation({
+  args: { owner: v.string(), first: v.number(), last: v.number() },
+  handler: async (ctx, { owner, first, last }) => {
+    if (!["localhost", "127.0.0.1", "[::1]"].includes(new URL(process.env.CONVEX_SITE_URL!).hostname))
+      throw Error("Disposable loopback deployments only");
+    for (let sequence = first; sequence <= last; sequence++) {
+      await ctx.db.insert("chatTurns", { owner, sequence, id: "turn-" + sequence,
+        question: "Message " + sequence, answer: "Reply", created_at: 123456789, sources: [], mode: "model" });
+    }
   },
 });
