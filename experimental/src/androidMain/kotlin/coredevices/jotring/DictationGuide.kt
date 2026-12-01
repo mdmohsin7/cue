@@ -35,10 +35,10 @@ import coredevices.ring.R
     }
 }
 
-@Composable private fun GuideTitle(title: String, detail: String) {
+@Composable private fun GuideTitle(title: String, detail: String? = null) {
     Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium,
         fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-    Text(detail, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+    if (detail != null) Text(detail, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
 }
 
 @Composable internal fun RingGuide(step: Int, goTo: (Int) -> Unit, paired: Boolean, entries: List<Entry>, activity: String,
@@ -61,11 +61,11 @@ import coredevices.ring.R
                     Image(painterResource(R.drawable.jotring_index), null, Modifier.size(134.dp)
                         .background(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.shapes.extraLarge).padding(16.dp))
                     GuideTitle(if (paired) "Your ring is ready" else "Pair your Index 01",
-                        if (paired) "Your Index 01 is paired with this phone." else "Press the ring button to wake it, then scan with your phone nearby.")
+                        if (paired) null else "Press the ring button, then scan nearby.")
                     Button(onClick = { if (paired) goTo(1) else ring() }) { Text(if (paired) "Continue" else "Pair ring") }
                 }
                 1 -> {
-                    GuideTitle("Turn speech into notes", "Choose where your ring recordings are transcribed.")
+                    GuideTitle("Choose transcription")
                     val selected = SpeechProvider.selected(ctx)
                     val provider = if (!ctx.book().contains("speech.provider") && !selected.configured(ctx)) SpeechProvider.OnDevice else selected
                     Panel { ControlRow(if (provider == SpeechProvider.OnDevice) provider.model else provider.label,
@@ -86,13 +86,13 @@ import coredevices.ring.R
                 }
                 else -> {
                     val note = entries.firstOrNull { it.time >= started && ctx.book().contains("clip.${it.id}") }
-                    GuideTitle("Your first note", "Hold the ring button, speak, then release. Try this phrase or use your own words.")
+                    GuideTitle("Your first note", "Hold the button, speak, then release.")
                     Panel { Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (activity != "idle") LiveLabel(activity) else Text(if (note == null) "Try saying" else "Your recording",
                             style = MaterialTheme.typography.labelMedium)
                         Text(note?.text?.takeIf { it.isNotBlank() } ?: "“That little café is worth another visit.”", style = MaterialTheme.typography.titleLarge)
                         if (note != null && note.text.isBlank() && activity == "idle")
-                            Text("Audio saved. You can open it in your notebook.", style = MaterialTheme.typography.bodySmall)
+                            Text("Recording saved in Notes.", style = MaterialTheme.typography.bodySmall)
                     } }
                     if (note?.text?.isNotBlank() == true) Button(onClick = dictate) { Text("Try dictation") }
                 }
@@ -102,7 +102,7 @@ import coredevices.ring.R
     }
 }
 
-@Composable private fun PracticePage(title: String, detail: String, icon: ImageVector, content: @Composable ColumnScope.() -> Unit) {
+@Composable private fun PracticePage(title: String, detail: String?, icon: ImageVector, content: @Composable ColumnScope.() -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 18.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -112,18 +112,18 @@ import coredevices.ring.R
                 Icon(icon, null, Modifier.padding(14.dp).size(28.dp))
             }
             Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
-            Text(detail, style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
+            if (detail != null) Text(detail, style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
         }
         content()
     }
 }
 
 @Composable internal fun DictationDestinations(phone: () -> Unit, mac: () -> Unit) {
-    PracticePage("Where would you like to dictate?", "Keep your ring paired to this phone and choose where to try it.", Icons.Outlined.Mic) {
+    PracticePage("Where would you like to dictate?", "Keep the ring paired to this phone.", Icons.Outlined.Mic) {
         Panel {
             ControlRow("On this phone", Icons.Outlined.PhoneAndroid, "Use the Jotring keyboard", opensScreen = true, click = phone)
             HorizontalDivider(Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant)
-            ControlRow("On my Mac", Icons.Outlined.LaptopMac, "Dictate into a Mac app", opensScreen = true, click = mac)
+            ControlRow("On my Mac", Icons.Outlined.LaptopMac, opensScreen = true, click = mac)
         }
     }
 }
@@ -152,8 +152,8 @@ import coredevices.ring.R
     val started = rememberSaveable { System.currentTimeMillis() }
     var text by rememberSaveable { mutableStateOf("") }
     val inserted = entries.any { it.time >= started && it.text.isNotBlank() && text.contains(it.text) && ctx.book().getBoolean("inserted.${it.id}", false) }
-    PracticePage("Try the keyboard", if (selected) "Tap the field. Hold your ring, say a sentence, then release."
-        else "Select the Jotring keyboard, then tap the field and dictate with your ring.", Icons.Outlined.Keyboard) {
+    PracticePage("Try the keyboard", if (selected) "Tap the field and hold the ring to speak."
+        else null, Icons.Outlined.Keyboard) {
         if (!enabled) FilledTonalButton(onClick = keyboard) { Text("Enable Jotring keyboard") }
         else if (!selected) FilledTonalButton(onClick = { manager.showInputMethodPicker() }) { Text("Choose Jotring keyboard") }
         if (selected) TextField(text, { text = it }, Modifier.fillMaxWidth(), minLines = 3,
@@ -170,8 +170,8 @@ import coredevices.ring.R
     val uri = androidx.compose.ui.platform.LocalUriHandler.current
     val connected = mac.label == "Connected"
     PracticePage(if (connected) "Try it on ${mac.name}" else "Connect your Mac",
-        if (connected) "Turn on Auto-insert text in Jotring’s Mac menu bar menu and allow Accessibility. Click in a note, then hold the ring and speak."
-        else "Open Jotring on your Mac. Keep both devices on the same Wi-Fi, then scan the pairing code.",
+        if (connected) "Click in a Mac text field, then hold the ring and speak."
+        else "Keep your phone and Mac on the same Wi-Fi.",
         Icons.Outlined.LaptopMac) {
         if (!connected) {
             Button(onClick = pairing) { Text("Pair your Mac") }
@@ -180,11 +180,16 @@ import coredevices.ring.R
         else receipt?.takeIf { it.pressed >= started }?.let {
             Panel { Text(it.text, Modifier.padding(20.dp), style = MaterialTheme.typography.titleLarge) }
             when (it.inserted) {
-                true -> Text("Inserted at the cursor on your Mac.")
-                false -> Text("Open Jotring in the Mac menu bar and choose Recent dictations to copy your text.")
-                null -> Text("Your Mac received these words. Did they appear at the cursor?")
+                true -> Text("Inserted on your Mac.")
+                false -> Text("Copy your text from Jotring → Recent dictations in the Mac menu bar.")
+                null -> Text("Did the text appear on your Mac?")
             }
             if (it.inserted != false) Button(onClick = finish) { Text(if (it.inserted == true) "Finish setup" else "Yes, finish setup") }
+        }
+        if (connected) {
+            var help by rememberSaveable { mutableStateOf(false) }
+            TextButton(onClick = { help = !help }) { Text(if (help) "Hide help" else "Words didn’t appear?") }
+            if (help) Text("Turn on Auto-insert text in Jotring’s Mac menu bar. Allow Jotring in System Settings → Privacy & Security → Accessibility.")
         }
     }
 }

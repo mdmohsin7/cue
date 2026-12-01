@@ -66,6 +66,12 @@ internal fun WebhookSettings() {
         }
     }
     val colors = MaterialTheme.colorScheme
+    if (busy && !ready) {
+        Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
+            CircularProgressIndicator(Modifier.size(28.dp))
+        }
+        return
+    }
     Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(top = 12.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)) {
         if (ready) {
@@ -92,37 +98,11 @@ internal fun WebhookSettings() {
                 Button(enabled = !busy && address.isNotBlank(), modifier = Modifier.fillMaxWidth(),
                     onClick = { update(false) }) { Text("Save webhook") }
             }
-            if (editing) {
-                var expanded by remember { mutableStateOf("") }
-                val links = androidx.compose.ui.platform.LocalUriHandler.current
-                Column {
-                    SectionTitle("Connect a personal agent")
-                    Panel {
-                        ControlRow("Grok Bot", Icons.Outlined.Link, opensScreen = false) {
-                            expanded = if (expanded == "grok") "" else "grok"
-                        }
-                        if (expanded == "grok") {
-                            Text("On desktop, ask your bot to create a webhook routine that acts on the text field. Paste its POST to URL and key here. Read the result in your bot’s chat.",
-                                Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium)
-                            TextButton(onClick = { links.openUri("https://docs.x.ai/grok-bot/skills-routines-and-automations#webhooks") }) { Text("Grok Bot setup") }
-                        }
-                        HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant)
-                        ControlRow("Claude Code", Icons.Outlined.Link, opensScreen = false) {
-                            expanded = if (expanded == "claude") "" else "claude"
-                        }
-                        if (expanded == "claude") {
-                            Text("Add an API trigger to a Claude Code routine. In its instructions, say how to use the incoming text. Paste its trigger URL and token here. Open the resulting Claude session from the note.",
-                                Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium)
-                            TextButton(onClick = { links.openUri("https://code.claude.com/docs/en/routines#add-an-api-trigger") }) { Text("Claude Code setup") }
-                        }
-                    }
-                }
-            }
             if (savedAddress.isNotEmpty()) {
                 TextButton(enabled = !busy, onClick = { confirmRemoval = true },
                     colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) { Text("Remove webhook") }
             }
-        } else if (busy) CircularProgressIndicator(Modifier.size(24.dp))
+        }
         if (notice.isNotEmpty()) Text(notice, color = colors.error)
         if (!ready && !busy) TextButton(onClick = { busy = true; loadAttempt++ }) { Text("Retry") }
     }

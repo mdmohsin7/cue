@@ -1,13 +1,13 @@
 import SwiftUI
 import UserNotifications
 
-struct SpokenRepliesSettings: View {
+private struct HeadphoneReplySection: View {
     @ObservedObject private var account = JotringAccount.shared
     @ObservedObject private var audio = HeadphoneReply.shared
     @State private var testedRoute: String?
 
     var body: some View {
-        Form {
+        Group {
             if let session = account.session, !account.needsSignIn {
                 Section {
                     if let route = audio.route, route.portType == .headphones || audio.bluetooth {
@@ -25,19 +25,20 @@ struct SpokenRepliesSettings: View {
                             Text(issue).font(.footnote).foregroundStyle(.secondary)
                         }
                     } else { Text("Connect headphones to hear ring replies.") }
-                } header: { Text("Spoken ring replies") } footer: {
-                    Text("Enable only your own headphones. Disconnecting them stops playback.")
+                } header: { Text("Spoken replies") } footer: {
+                    Text("Replies stop when you disconnect.")
                 }
             } else {
-                Section { NavigationLink("Sign in to Jotring") { JotringAccountView() } }
+                Section { NavigationLink("Sign in to use spoken replies") { JotringAccountView() } }
             }
-        }.indexFormSurface().navigationTitle("Spoken replies").navigationBarTitleDisplayMode(.inline)
+        }
             .onAppear { audio.refreshRoute() }
             .onChange(of: audio.route?.uid) { _ in testedRoute = nil }
     }
 }
 
 struct AlertSettings: View {
+    var includeReplies = false
     @State private var status: UNAuthorizationStatus?
     @Environment(\.scenePhase) private var phase
     var body: some View {
@@ -60,8 +61,9 @@ struct AlertSettings: View {
                         if let status { Text(status == .denied ? "Off" : status == .notDetermined ? "" : "On").foregroundStyle(.secondary) }
                     }
                 }.disabled(status == nil)
-            } footer: { Text("Receive scheduled reminders and replies to questions you ask with your ring.") }
-        }.indexFormSurface().navigationTitle("Notifications").navigationBarTitleDisplayMode(.inline)
+            } header: { Text("Notifications") } footer: { Text("Reminders and ring replies.") }
+            if includeReplies { HeadphoneReplySection() }
+        }.indexFormSurface().navigationTitle(includeReplies ? "Replies & notifications" : "Notifications").navigationBarTitleDisplayMode(.inline)
             .task { await update() }.onChange(of: phase) { state in if state == .active { Task { await update() } } }
     }
 

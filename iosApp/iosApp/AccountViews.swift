@@ -62,7 +62,7 @@ struct JotringAccountView: View {
                         Text(session.user.email).foregroundStyle(.secondary)
                         ProgressView().task { next() }
                     } else {
-                        Text("Sign in to see your notes on all your devices. Recordings stay on this iPhone.")
+                        Text("Sync notes across devices. Recordings stay on this iPhone.")
                             .multilineTextAlignment(.center).foregroundStyle(.secondary)
                         VStack(spacing: 12) { signInChoices }
                             .buttonStyle(.bordered).controlSize(.large)
@@ -94,7 +94,7 @@ struct JotringAccountView: View {
                     let auth = try result.get()
                     guard let credential = auth.credential as? ASAuthorizationAppleIDCredential,
                           let data = credential.identityToken, let token = String(data: data, encoding: .utf8) else {
-                        throw CloudIssue.server("Apple did not return an identity token.")
+                        throw CloudIssue.server("Apple sign-in didn’t finish. Try again.")
                     }
                     var proof: [String:Any] = ["token":token, "nonce":value]
                     if let name = credential.fullName {
@@ -134,7 +134,7 @@ struct JotringAccountView: View {
                     Section {
                         signInChoices
                     } header: { Text("Session expired") } footer: {
-                        Text("Use the same account to resume syncing your notes.")
+                        Text("Sign in with the same account to resume sync.")
                     }
                 } else if !account.syncStatus.isEmpty && account.syncStatus != "Up to date" {
                     Section { Text(account.syncStatus).foregroundStyle(.secondary) }

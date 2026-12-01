@@ -60,7 +60,7 @@ import CryptoKit
             content.userInfo = ["due": stamp]
             let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, due.timeIntervalSinceNow), repeats: false)
             do { try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger)) }
-            catch { return "iOS couldn’t schedule every reminder. Open Reminders to retry." }
+            catch { return "Some alerts weren’t scheduled. Open Reminders to retry." }
             if revision != pass {
                 if JotringAccount.shared.session?.generation != session.generation { center.removePendingNotificationRequests(withIdentifiers: [id]) }
                 return nil
@@ -181,13 +181,13 @@ import CryptoKit
         lastIssue = nil
         isTest = test
         guard let initial = route?.uid, enabled(scope) else {
-            finish(bluetooth ? "Enable this headset in Settings → Spoken replies." : "No approved headphones were connected.")
+            finish(bluetooth ? "Enable this headset in Settings → Replies & notifications." : "No approved headphones were connected.")
             return
         }
-        do { try activate() } catch { finish("iOS couldn’t start the headphone audio session."); return }
+        do { try activate() } catch { finish("Couldn’t start headphone playback."); return }
         guard route?.uid == initial, enabled(scope) else { finish("The output changed before playback."); return }
-        guard audio.outputVolume > 0 else { finish("Headphone volume is zero. Turn up media volume and test again."); return }
-        guard let channels = route?.channels, !channels.isEmpty else { finish("iOS didn’t expose an audio channel for this headset."); return }
+        guard audio.outputVolume > 0 else { finish("Turn up the headphone volume and test again."); return }
+        guard let channels = route?.channels, !channels.isEmpty else { finish("Couldn’t play through these headphones."); return }
         playbackStartedAt = ProcessInfo.processInfo.systemUptime
         destination = initial
         let speech = AVSpeechSynthesizer()

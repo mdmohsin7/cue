@@ -77,7 +77,7 @@ struct DeskCloudView: View {
                                 if let server = account.session?.server, server != DeskSignIn.defaultServer {
                                     Text(server.host ?? "Self-hosted").foregroundStyle(.secondary)
                                 }
-                                if !account.mirror.pending.isEmpty { Text("Changes are saved on this Mac and will sync automatically.") }
+                                if !account.mirror.pending.isEmpty { Text("Saved on this Mac. Sync pending.") }
                                 Button("Sign out") { showAccount = false; Task { await account.signOut() } }.deskPointer()
                             }.padding()
                         }
@@ -118,7 +118,7 @@ struct DeskCloudView: View {
                                 if account.mirror.imageUploads?.contains(note.id) == true {
                                     let missing = account.windowImage(for: note.id) == nil
                                     Text(missing ? "The screenshot file is missing on this Mac." :
-                                         account.mirror.imageRetries?[note.id] != nil ? "Saved on this Mac. Screenshot upload will retry." : "Saved on this Mac. Syncing screenshot…")
+                                         account.mirror.imageRetries?[note.id] != nil ? "Screenshot saved locally. Upload will retry." : "Saved on this Mac. Syncing screenshot…")
                                         .font(.caption).foregroundStyle(.secondary)
                                 } else if note.id.hasPrefix("saved-image-"), account.windowImage(for: note.id) == nil {
                                     WindowImagePreview { try await account.fetchWindowImage(note.id) }.id(note.id)
@@ -561,7 +561,7 @@ struct DeskSignIn: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Sign in to see your notes on this Mac and chat about them.")
+            Text("Sign in to sync your notes and chat.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let entitlements = Bundle.main.object(forInfoDictionaryKey: "JotringAppleSignIn") as? String,
                !entitlements.isEmpty, let origin = try? DeskAccountAPI.server(server), origin == Self.defaultServer {
@@ -579,7 +579,7 @@ struct DeskSignIn: View {
                         let authorization = try result.get()
                         guard let credential = authorization.credential as? ASAuthorizationAppleIDCredential,
                               let data = credential.identityToken, let token = String(data: data, encoding: .utf8) else {
-                            throw AccountError.message("Apple did not return an identity token.")
+                            throw AccountError.message("Apple sign-in didn’t finish. Try again.")
                         }
                         var identity: [String: Any] = ["token": token, "nonce": pending.nonce]
                         if let name = credential.fullName {

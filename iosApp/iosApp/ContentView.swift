@@ -56,7 +56,7 @@ final class RingPanelModel: ObservableObject {
 
     func scan() {
         if CBManager.authorization == .denied || CBManager.authorization == .restricted {
-            message = "Bluetooth access is off. Allow Bluetooth for Jotring in iPhone Settings to scan for your ring."
+            message = "Allow Bluetooth in iPhone Settings to find your ring."
             return
         }
         start()
@@ -87,7 +87,7 @@ final class RingPanelModel: ObservableObject {
         message = nil
         panel.repairSync(id: id) { [weak self] error in
             self?.repairing = false
-            self?.message = error ?? "Sync restarted. Hold the ring button to record a new note."
+            self?.message = error ?? "Recording sync restarted."
         }
     }
 

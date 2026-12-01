@@ -38,9 +38,9 @@ On iOS or Android, open **Settings → Webhook**, paste your HTTPS URL, add a be
 
 Click once, then immediately hold the ring while speaking. The transcript is saved in Notebook and sent to your endpoint when **Your ring → Click, then hold → Send to webhook** is on. Switch it off for manual delivery only. To review a transcript before sending, open the note and tap **Send to webhook**. If delivery is unconfirmed, check your receiver before retrying.
 
-### Use a personal agent
-
 If Grok Bot is installed and signed in on your phone, open a note and choose **Draft in Grok Bot**. It opens your primary bot with up to 1,000 characters ready for you to review and send. Grok Bot requires an empty composer and a primary bot. [Grok Bot deep links](https://docs.x.ai/grok-bot/deep-links)
+
+### Optional webhook recipes
 
 - **Grok Bot**. On desktop, ask your bot to create a webhook-triggered routine that acts on the request in the JSON field `text`. Open the routine, copy **POST to** into the Jotring webhook URL and **key** into the bearer token field. Once a request is accepted, the bot runs it and posts the result in its own chat. [Grok Bot webhook instructions](https://docs.x.ai/grok-bot/skills-routines-and-automations#webhooks)
 - **Claude Code**. Add an API trigger to a cloud routine and paste its generated trigger URL and bearer token into Jotring. Tell the routine how to handle the incoming text, for example “Review the issue described in the incoming payload.” Each accepted trigger starts a new Claude Code session. Tap **Open Claude Code session** in the originating Jotring note to read the response or follow up. [Claude Code API triggers](https://code.claude.com/docs/en/routines#add-an-api-trigger)

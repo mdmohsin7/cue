@@ -34,13 +34,13 @@ When you correct a word or short phrase in a note, select **Remember** before sa
 Open **Chat** on a signed-in device. The ring and the app share one conversation for your account. Ask about a saved detail, open its source, then ask a follow-up in the same chat. On the phone’s ring page, assign the **Click, then hold** gesture to the chat/Recall action. A normal dictation into a text field still types your words.
 
 - Under **Settings → Transcription**, choose **Jotring Cloud** to send ring audio to the signed-in server. One upload transcribes the recording, applies your vocabulary, and checks a notebook capture for reminders and list items. A sentence such as “The samples look good. Remind me to email Eric at five thirty” saves the whole note. The model uses the activity and your local time to infer AM or PM. Its confirmation includes the scheduled time. Dictation into an active editor stays literal.
-- Choosing an on-device provider keeps speech recognition on the phone. **Find reminders on my server** optionally analyzes the synced transcript. When it is off, notebook captures use local transcription only.
+- Choosing an on-device provider keeps speech recognition on the phone. **Check notes on my server** optionally analyzes the synced transcript. When it is off, notebook captures use local transcription only.
 - Open the original note on iPhone, Android, or Mac to see the items it created. Select a reminder’s time to reschedule it, or check off a list item. If processing fails, **Retry** runs it again using the saved transcript.
 - Open **Lists** or **Reminders** from the phone’s home screen or the Mac sidebar. Use **Add** to create an item directly. In Lists, choose a list and check off items as you go. In Reminders, choose a date and time and allow notifications on the device where you want the alert.
 - For a checklist, say “Make a checklist for the demo: ring, charger, tripod.” Jotring adds three checkable items under **Demo** and confirms the count. A checklist with no topic uses **Checklist**. Simply mentioning several things in a note leaves the note as spoken.
 - You can also say “Add coffee and rice to my shopping list” or “Remind me tomorrow at 9 AM to send the invoice.” Chat uses the requesting device’s time zone and links its confirmation to the saved item.
 - Open a note and choose **Summarize** to read a shorter version. Its original text and recording stay in the notebook.
-- For ring replies, open **Settings → Spoken replies** on your phone. On iPhone, confirm your Bluetooth earbuds there. When a paired Mac editor has focus, its preview lets you copy or insert a reply. Click the ring once within 30 seconds to insert into the same field.
+- For ring replies, open **Settings → Replies & notifications** on your phone. On iPhone, confirm your Bluetooth earbuds there. When a paired Mac editor has focus, its preview lets you copy or insert a reply. Click the ring once within 30 seconds to insert into the same field.
 
 Reminders are scheduled by each device after it receives the list. A reminder already scheduled locally can fire offline. A device that has been offline must reconnect and sync to receive new reminders or cancellations from another device.
 
@@ -48,7 +48,9 @@ Hosted Chat sends the question, relevant notebook excerpts, recent conversation 
 
 ## Ring firmware
 
-On iPhone or Android, open **Your ring → Check for firmware update**. If your server offers a newer release for the paired ring’s hardware, choose **Install firmware update** and keep the ring nearby. The ring can keep its current firmware when the catalog is empty. Self-hosters can [configure the firmware catalog](server/README.md#ring-firmware-catalog).
+**Firmware updates are optional.** You can record notes and dictate with the Pebble firmware that came with your Index 01. The experimental Jotring click patch lets the ring broadcast its final click count, so compatible app builds can respond sooner in the Mac action picker.
+
+On iPhone or Android, open **Your ring → Check for firmware update** to see whether your server offers a newer version for your ring. Checking only shows what’s available. If you choose **Install firmware update**, keep the ring near your phone until it finishes. The updater only installs newer versions, so it can’t take a ring from Jotring 3.87 back to Pebble 3.86. Self-hosters can [configure the firmware catalog](server/README.md#ring-firmware-catalog).
 
 ## Build from source
 

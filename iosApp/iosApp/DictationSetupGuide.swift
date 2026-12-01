@@ -11,14 +11,14 @@ struct DictationSetupGuide: View {
                     VStack(alignment: .leading, spacing: 22) {
                         Text("Where would you like to dictate?")
                             .font(.largeTitle.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                        Text("Keep the ring paired to this iPhone. Your words can appear wherever you’re typing.")
+                        Text("Keep the ring paired to this iPhone.")
                             .foregroundStyle(.secondary)
                         VStack(spacing: 10) {
                             NavigationLink(destination: PhoneDictationPractice(finish: finish)) {
                                 destination("On this iPhone", symbol: "iphone", detail: "Use the Jotring keyboard")
                             }
                             NavigationLink(destination: MacDictationPractice(finish: finish)) {
-                                destination("On my Mac", symbol: "laptopcomputer", detail: "Dictate into a Mac app")
+                                destination("On my Mac", symbol: "laptopcomputer", detail: nil)
                             }
                         }
                     }
@@ -33,12 +33,12 @@ struct DictationSetupGuide: View {
         .navigationViewStyle(.stack).tint(IndexStyle.accent)
     }
 
-    private func destination(_ name: String, symbol: String, detail: String) -> some View {
+    private func destination(_ name: String, symbol: String, detail: String?) -> some View {
         HStack(spacing: 14) {
             Image(systemName: symbol).font(.title2).frame(width: 34)
             VStack(alignment: .leading, spacing: 4) {
                 Text(name).font(.headline)
-                Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                if let detail { Text(detail).font(.subheadline).foregroundStyle(.secondary) }
             }
             Spacer(minLength: 4)
             Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.secondary)
@@ -67,16 +67,17 @@ struct PhoneDictationPractice: View {
     var body: some View {
         Form {
             Section {
-                DisclosureGroup("Enable the Jotring keyboard", isExpanded: $showKeyboardSetup) {
-                    Text("In iPhone Settings, open General → Keyboard → Keyboards → Add New Keyboard and choose Jotring.")
-                    Text("Tap Jotring and enable Allow Full Access so the keyboard can receive your ring’s transcripts. Then return here.")
+                DisclosureGroup("Set up or switch keyboards", isExpanded: $showKeyboardSetup) {
+                    Text("Settings → General → Keyboard → Keyboards → Add New Keyboard → Jotring.")
+                    Text("Turn on “Allow Full Access” to receive ring dictation.")
+                    Text("In a text field, hold the globe key and choose Jotring.")
                     if let url = URL(string: UIApplication.openSettingsURLString) {
                         Link("Open Settings", destination: url)
                     }
                 }
             }
             Section {
-                Text("Tap the field, hold the globe key, and select Jotring. Hold the ring, say a sentence, then release.")
+                if !inserted { Text("Tap the field and hold the ring to speak.") }
                 TextField("Your words go here", text: $text)
                     .font(.title3).focused($focused).frame(minHeight: 48)
                     .accessibilityIdentifier("dictation.practice.field")
@@ -118,15 +119,14 @@ private struct MacDictationPractice: View {
             }
             if mac.credential != nil {
                 Section("Try it in a Mac app") {
-                    Text("In Jotring’s Mac menu bar menu, turn on Auto-insert text and allow Accessibility in System Settings.")
-                    Text("Open a blank note on your Mac. Click where you want to type, hold the ring, and say a sentence. Keep the cursor there while you release.")
+                    Text("Click in a Mac text field, then hold the ring and speak.")
                     if let receipt = dispatch.lastMacReceipt, receipt.time >= started.timeIntervalSince1970 {
                         Text(receipt.text).font(.title3).textSelection(.enabled)
                         if receipt.inserted == false {
-                            Text("Open Jotring in the Mac menu bar and choose Recent dictations to copy your text.")
+                            Text("Copy your text from Jotring → Recent dictations in the Mac menu bar.")
                                 .foregroundStyle(.secondary)
                         } else {
-                            Text(receipt.inserted == true ? "Inserted at the cursor on your Mac." : "Your Mac received these words. Did they appear at the cursor?")
+                            Text(receipt.inserted == true ? "Inserted on your Mac." : "Did the text appear on your Mac?")
                                 .foregroundStyle(.secondary)
                             Button(receipt.inserted == true ? "Finish setup" : "Yes, finish setup", action: finish)
                         }
@@ -135,7 +135,7 @@ private struct MacDictationPractice: View {
                     }
                 }
                 DisclosureGroup("Words didn’t appear?") {
-                    Text("Keep Jotring open on the Mac. Check Auto-insert text and Accessibility, then click inside an editable field and dictate again. You can also find your words under Recent dictations in the Mac menu bar menu.")
+                    Text("Turn on Auto-insert text in Jotring’s Mac menu bar. Allow Jotring in System Settings → Privacy & Security → Accessibility.")
                 }
             }
         }

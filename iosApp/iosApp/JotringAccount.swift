@@ -135,7 +135,7 @@ import UIKit
             guard self.session?.token == active.token else { throw CancellationError() }
             Vocabulary.merge(try JSONDecoder().decode(VocabularyPage.self, from: data).rules, scope: active.scope)
             if workID == id {
-                syncStatus = remaining == 0 ? "Up to date" : "Some notes are too large to sync. Shorten them to sync their text."
+                syncStatus = remaining == 0 ? "Up to date" : "Some notes are too long to sync. Shorten them and try again."
             }
         }
         work = task; syncing = true

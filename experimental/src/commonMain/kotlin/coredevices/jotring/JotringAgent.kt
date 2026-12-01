@@ -135,7 +135,7 @@ class JotringAgent internal constructor(
             val config = connection()
             when {
                 config == null -> "Saved in Notebook. Set up a webhook in Settings to send."
-                boundTarget != null && config.generation != boundTarget -> "Webhook settings changed. Review this note before sending."
+                boundTarget != null && config.generation != boundTarget -> "Webhook changed. Review the note before sending."
                 message.isEmpty() -> "Enter a request before sending."
                 else -> {
                     val key = sha1(listOf(config.generation, id, message).joinToString("\u0000").encodeToByteArray()).toHexString()

@@ -1,5 +1,7 @@
 package coredevices.coreapp
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import HaversineSatelliteLibrary.HaversineAdvertisement
 import HaversineSatelliteLibrary.HaversinePermissionsDelegateProtocol
 import HaversineSatelliteLibrary.HaversineSatellite
@@ -40,8 +42,19 @@ import kotlin.time.Duration.Companion.seconds
 class IndexAgent {
     private val named get() = coredevices.jotring.spokenAgents
     fun accountsController(scope: String) = androidx.compose.ui.window.ComposeUIViewController {
-        androidx.compose.material3.MaterialTheme(colorScheme = if (androidx.compose.foundation.isSystemInDarkTheme()) androidx.compose.material3.darkColorScheme() else androidx.compose.material3.lightColorScheme()) {
-            coredevices.jotring.PersonalAgentAccounts(scope)
+        val colors = if (androidx.compose.foundation.isSystemInDarkTheme()) {
+            androidx.compose.material3.darkColorScheme(primary = Color(0xfff5f3ee), surface = Color(0xff1b1c1a),
+                surfaceContainer = Color(0xff292a28), secondary = Color(0xff349361), onSecondary = Color.White,
+                onSurface = Color(0xfff5f3ee), onSurfaceVariant = Color(0xffb9b6b0), outlineVariant = Color(0xff42403e))
+        } else {
+            androidx.compose.material3.lightColorScheme(primary = Color(0xff232722), surface = Color(0xfff3f3f1),
+                surfaceContainer = Color.White, secondary = Color(0xff23764f), onSecondary = Color.White,
+                onSurface = Color(0xff232722), onSurfaceVariant = Color(0xff65625d), outlineVariant = Color(0xffd6d8cf))
+        }
+        androidx.compose.material3.MaterialTheme(colorScheme = colors) {
+            androidx.compose.material3.Surface(color = colors.surface) {
+                coredevices.jotring.PersonalAgentAccounts(scope, horizontalInset = 16.dp)
+            }
         }
     }
     fun addressedAt(pressed: Long, scope: String) = named.activeAt(pressed, scope)

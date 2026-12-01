@@ -23,12 +23,12 @@ extension SavedCaptureNote {
         var note = try await metadata(in: app)
         guard note.excerpt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return note }
         guard CGPreflightScreenCaptureAccess() else {
-            throw RingActionError("To save a screenshot, enable Screen Recording in Jotring → Ring controls, then double-click again.")
+            throw RingActionError("Allow Screen Recording in Jotring → Ring controls, then double-click again.")
         }
         func isOriginalWindow() -> Bool {
             originalWindow != nil && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid && frontWindowID(pid) == originalWindow
         }
-        guard let originalWindow, isOriginalWindow() else { throw RingActionError("Bring the window you want to save to the front and try again.") }
+        guard let originalWindow, isOriginalWindow() else { throw RingActionError("Focus the window and try again.") }
         if #available(macOS 14.0, *) {
             let shareable = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
             guard let window = shareable.windows.first(where: { $0.windowID == originalWindow && $0.owningApplication?.processID == pid }),
@@ -108,7 +108,7 @@ extension SavedCaptureNote {
             output = try await ActionProgram.output(URL(fileURLWithPath: "/usr/bin/osascript"), ["-"], input: script, timeout: 25)
         } catch {
             guard NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else {
-                throw RingActionError("The active app changed. Bring the page to the front and try again.")
+                throw RingActionError("App changed. Focus the page and try again.")
             }
             if !passage.isEmpty {
                 return try clipping(app: name, window: titleAtPress, document: document, selection: passage)
@@ -120,7 +120,7 @@ extension SavedCaptureNote {
             return (try? clipping(app: name, window: titleAtPress, document: document, selection: passage)) ?? Self(title: name, source: name)
         }
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else {
-            throw RingActionError("The active app changed. Bring the page to the front and try again.")
+            throw RingActionError("App changed. Focus the page and try again.")
         }
         return Self(title: lines.count == 2 ? String(lines[1]) : "", source: site(url), url: url, excerpt: passage)
     }

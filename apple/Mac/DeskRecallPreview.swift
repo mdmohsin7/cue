@@ -116,7 +116,7 @@ private struct RecallPanelContent: View {
                     }
             }
             if (error || offer.focusChanged || pickField) && !sources.isEmpty {
-                Text(pickField ? "Focus a text field in another app, then choose Insert." : "Focus changed. Copy the answer to use it in another field.")
+                Text(pickField ? "Click a text field, then choose Insert." : "Focus changed. Copy the answer to paste it elsewhere.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             HStack {

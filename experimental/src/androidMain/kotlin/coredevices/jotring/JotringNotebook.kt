@@ -71,7 +71,7 @@ internal fun day(time: Long): String {
     return if (label == fmt.format(calendar.time)) "Yesterday" else label
 }
 private enum class Screen(val title: String) {
-    Welcome("Welcome"), Account("Account"), Recall("Chat"), Notebook("Jotring"), ListDetail("List"), Settings("Settings"), Agent("Webhook"), AgentAccounts("Agent accounts"), GestureAgent("Click, then hold"), Transcription("Transcription"), Keyboard("Keyboard"),
+    Welcome("Welcome"), Account("Account"), Recall("Chat"), Notebook("Jotring"), ListDetail("List"), Settings("Settings"), Replies("Replies & notifications"), Agent("Webhook"), AgentAccounts("Agent accounts"), GestureAgent("Click, then hold"), Transcription("Transcription"), Keyboard("Keyboard"),
     Mac("Mac connection"), Ring("Your ring"), Setup("Getting started"), Dictation("Universal dictation"), History("Recent dictations"), PhonePractice("On this phone"), MacPractice("On my Mac")
 }
 
@@ -243,7 +243,7 @@ private enum class Screen(val title: String) {
                         Screen.History -> androidx.compose.foundation.lazy.LazyColumn {
                             val history = allEntries.filter { it.dictationTarget != null }
                             if (history.isEmpty()) item {
-                                Text("Words you dictate into a phone or Mac text field appear here.", Modifier.padding(20.dp),
+                                Text("No recent dictations", Modifier.padding(20.dp),
                                     color = colors.onSurfaceVariant)
                             }
                             items(history.size, key = { history[it].id }) { index ->
@@ -267,6 +267,8 @@ private enum class Screen(val title: String) {
                         Screen.Settings -> Column(Modifier.verticalScroll(rememberScrollState()).padding(top = 10.dp)) {
                             Panel {
                                 ControlRow("Account", Icons.Outlined.AccountCircle, opensScreen = true) { openSetting(Screen.Account) }
+                                HorizontalDivider(color = colors.outlineVariant)
+                                ControlRow("Replies & notifications", Icons.Outlined.Notifications, opensScreen = true) { openSetting(Screen.Replies) }
                             }
                             Spacer(Modifier.height(24.dp))
                             SectionTitle("Dictation")
@@ -277,24 +279,26 @@ private enum class Screen(val title: String) {
                                 HorizontalDivider(color = colors.outlineVariant)
                                 ControlRow("Transcription", Icons.Outlined.GraphicEq, SpeechProvider.selected(ctx).let { "${it.label} · ${it.model}" }, opensScreen = true) { openSetting(Screen.Transcription) }
                                 HorizontalDivider(color = colors.outlineVariant)
-                                ControlRow("Webhook", Icons.Outlined.Send, "Send transcripts to your endpoint", opensScreen = true) { openSetting(Screen.Agent) }
-                                HorizontalDivider()
                                 ControlRow("Keyboard", Icons.Outlined.Keyboard, opensScreen = true) { openSetting(Screen.Keyboard) }
                             }
                             Spacer(Modifier.height(26.dp))
-                            SectionTitle("Chat")
+                            SectionTitle("Connections")
                             Panel {
-                                ControlRow("Agent accounts", Icons.Outlined.Send, "Address an agent by name", opensScreen = true) { openSetting(Screen.AgentAccounts) }
-                                HorizontalDivider()
-                                SpokenRepliesSetting(ctx, owner)
-                            }
-                            Spacer(Modifier.height(24.dp))
-                            SectionTitle("Devices")
-                            Panel {
-                                ControlRow(if (pairedID != null) "Your ring" else "Pair an Index 01", Icons.Outlined.Bluetooth,
-                                    if (pairedID != null) "Index 01 · Paired" else null, opensScreen = true) { openSetting(Screen.Ring) }
+                                ControlRow("Agent accounts", Icons.Outlined.Forum, opensScreen = true) { openSetting(Screen.AgentAccounts) }
+                                HorizontalDivider(color = colors.outlineVariant)
+                                ControlRow("Webhook", Icons.Outlined.Link, opensScreen = true) { openSetting(Screen.Agent) }
                                 HorizontalDivider(color = colors.outlineVariant)
                                 ControlRow("Mac connection", Icons.Outlined.LaptopMac, mac.label, opensScreen = true) { openSetting(Screen.Mac) }
+                            }
+                        }
+                        Screen.Replies -> Column(Modifier.verticalScroll(rememberScrollState()).padding(top = 10.dp)) {
+                            Panel {
+                                ControlRow("Notification settings", Icons.Outlined.Notifications, "Ring replies and reminders", opensScreen = true) {
+                                    ctx.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                        .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
+                                }
+                                HorizontalDivider(color = colors.outlineVariant)
+                                SpokenRepliesSetting(ctx, owner)
                             }
                         }
                         Screen.AgentAccounts -> agentAccounts(owner.orEmpty())
@@ -358,14 +362,16 @@ private enum class Screen(val title: String) {
     var confirm by remember(id) { mutableStateOf(false) }
     fun server() = CloudAccount.read(ctx)?.server ?: coredevices.ring.BuildKonfig.JOTRING_SERVER_URL
     ControlRow(if (status?.canInstall == true) "Install firmware update" else "Check for firmware update",
-        Icons.Outlined.SystemUpdateAlt, detail = status?.message?.takeIf(String::isNotBlank), enabled = status?.busy != true) {
+        Icons.Outlined.SystemUpdateAlt, detail = status?.message?.takeIf(String::isNotBlank)
+            ?: "Firmware updates are optional. Your current firmware supports notes and dictation.",
+        enabled = status?.busy != true) {
         if (status?.canInstall == true) confirm = true else updates.check(id, server())
     }
     if (confirm && status?.canInstall == true) AlertDialog(onDismissRequest = { confirm = false },
-        title = { Text("Update ring firmware?") },
-        text = { Text(status.message + " Keep your ring near this phone until the update finishes.") },
+        title = { Text("Install optional firmware update?") },
+        text = { Text(status.message + " This updater can’t restore an older version. Keep the ring near your phone during installation.") },
         confirmButton = { TextButton(onClick = { confirm = false; updates.install(id, server()) }) { Text("Install") } },
-        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } })
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Keep current firmware") } })
 }
 
 @Composable private fun RingPage(ctx: Context, index: LibIndex, paired: KnownIndexDevice?, rings: List<IndexDevice>, chooseAgent: () -> Unit) {
@@ -408,8 +414,8 @@ private enum class Screen(val title: String) {
             bonds == null -> "Turn on Bluetooth and allow Nearby devices to check the pairing."
             previous != null && bonds.any { it.identifier.asString.equals(previous, ignoreCase = true) } ->
                 "Your ring is still paired with Android."
-            previous != null -> "Pairing removed. Wake the ring and tap Scan for ring."
-            else -> "Wake the ring and tap Scan for ring to pair it again."
+            previous != null -> "Pairing removed. Wake the ring and scan again."
+            else -> "Wake the ring and scan again."
         }
     }
     fun openBluetoothSettings() {
@@ -437,7 +443,7 @@ private enum class Screen(val title: String) {
                     Icon(Icons.Outlined.Mic, null, Modifier.size(22.dp))
                     Column {
                         Text("Hold to speak", fontWeight = FontWeight.Medium)
-                        Text("Dictate into the active app or save to Notebook",
+                        Text("Dictate at the cursor or save a note",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
@@ -449,7 +455,7 @@ private enum class Screen(val title: String) {
                     Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("Mac ring controls", fontWeight = FontWeight.Medium)
-                            Text("Double-tap to choose an action, tap to cycle, then double-tap to run",
+                            Text("Double-tap to open, tap for next, double-tap to run",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(checked = enabled, onCheckedChange = {
@@ -550,8 +556,8 @@ private enum class Screen(val title: String) {
         AlertDialog(onDismissRequest = { managePairing = false },
             title = { Text(if (paired == null) "Previously paired ring?" else "Forget $ringName?") },
             text = { Column {
-                Text(if (associationId != null) "Remove the Bluetooth pairing for $ringName from this phone? You can scan for it again. Your Notebook entries stay on this phone."
-                     else "To pair again, open Bluetooth settings, select $ringName under saved devices, and tap Forget or Unpair. Then return here and scan. Your Notebook entries stay on this phone.")
+                Text(if (associationId != null) "Unpair $ringName? Your notes stay on this phone."
+                     else "In Bluetooth settings, select $ringName and tap Forget or Unpair. Then scan again here. Your notes stay on this phone.")
                 if (paired == null) Line("Use existing pairing", {
                     managePairing = false
                     if (permissions.all { ctx.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }) checkSaved()
@@ -573,7 +579,7 @@ private enum class Screen(val title: String) {
                                             bonds != null && bonds.none { address.equals(it.identifier.asPlatformAddress, ignoreCase = true) }
                                         }
                                     } != null
-                                    message = if (removed) "Pairing removed. Wake the ring and tap Scan for ring."
+                                    message = if (removed) "Pairing removed. Wake the ring and scan again."
                                               else "Check the ring under saved devices in Bluetooth settings."
                                     if (!removed) openBluetoothSettings()
                                 } finally { busy = false }
@@ -612,13 +618,13 @@ private enum class Screen(val title: String) {
             if (provider == SpeechProvider.OnDevice && CloudAccount.read(ctx) != null) {
                 var analyze by remember { mutableStateOf(ctx.book().getBoolean("speech.analyzeLocalCaptures", false)) }
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Find reminders on my server", Modifier.weight(1f))
+                    Text("Check notes on my server", Modifier.weight(1f))
                     Switch(checked = analyze, onCheckedChange = { enabled ->
                         analyze = enabled
                         ctx.book().edit().putBoolean("speech.analyzeLocalCaptures", enabled).apply()
                     })
                 }
-                Text("Audio stays on this phone. Enabling this sends synced ring notes to your server’s model.",
+                Text("Check synced text for reminders and list items. Audio stays on this phone.",
                     style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -628,8 +634,8 @@ private enum class Screen(val title: String) {
                     if (provider != SpeechProvider.Hosted) select(SpeechProvider.Hosted)
                 }
             }
-            Text(if (CloudAccount.read(ctx) != null) "Your server transcribes audio and finds reminders in notebook recordings."
-                else "Sign in under Account to use your server for transcription and reminders.",
+            Text(if (CloudAccount.read(ctx) != null) "Your server receives audio and checks notes for reminders and list items."
+                else "Sign in under Account to use cloud transcription.",
                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
         }
         var showVocabulary by rememberSaveable { mutableStateOf(false) }
@@ -640,7 +646,7 @@ private enum class Screen(val title: String) {
             AlertDialog(onDismissRequest = { showVocabulary = false }, title = { Text("Personal vocabulary") },
                 text = { Column(Modifier.verticalScroll(rememberScrollState())) {
                     val active = words.filter { it.spelling.isNotEmpty() }.sortedBy { it.heard }
-                    if (active.isEmpty()) Text("Edit a transcribed note and select Remember before saving a spelling.")
+                    if (active.isEmpty()) Text("Correct a word in a note and select Remember.")
                     for (word in active) Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("${word.heard} → ${word.spelling}", Modifier.weight(1f))
                         IconButton(onClick = {
@@ -705,7 +711,7 @@ private enum class Screen(val title: String) {
         dismissButton = { TextButton(onClick = { forget = false }) { Text("Cancel") } })
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        if (!paired) Text("Open Jotring on your Mac and show its pairing code. Keep both devices on the same Wi-Fi.",
+        if (!paired) Text("On the same Wi-Fi, open Jotring on your Mac and choose Pair phone.",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Panel {
             if (!paired) {

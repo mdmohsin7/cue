@@ -134,8 +134,8 @@ struct RingSetupView: View {
                     }
                 }.frame(width: 184, height: 184).accessibilityHidden(true)
                 heading(paired ? "Your ring is ready" : "Pair your Index 01",
-                        paired ? "Your Index 01 is paired with this iPhone." :
-                            "Press the ring button to wake it, then scan with your iPhone nearby.")
+                        paired ? nil :
+                            "Press the ring button, then scan nearby.")
                 if paired {
                     primary("Continue") { navigate(to: .speech) }
                 } else {
@@ -151,7 +151,7 @@ struct RingSetupView: View {
                     }
                 }
             case .speech:
-                heading("Turn speech into notes", "Choose where your ring recordings are transcribed.")
+                heading("Choose transcription")
                 if let provider = suggestedProvider {
                     Button { choosingProvider = true } label: {
                         HStack(spacing: 14) {
@@ -182,8 +182,8 @@ struct RingSetupView: View {
                 }
             case .record:
                 heading("Your first note", practiceTranscript == nil
-                        ? "Hold the ring button, speak, then release. Try this phrase or use your own words."
-                        : "Here’s what your ring picked up.")
+                        ? "Hold the button, speak, then release."
+                        : nil)
                 VStack(alignment: .leading, spacing: 17) {
                     practiceStatus
                     Text(practiceTranscript ?? "“That little café is worth another visit.”")
@@ -214,7 +214,7 @@ struct RingSetupView: View {
                     }
                 } else if let note = practiceNote, activity == .idle,
                           UserDefaults.standard.string(forKey: "voice.audioOutcome." + note.id) != nil {
-                    Text("Hold the ring to try again, or open your saved audio.")
+                    Text("Recording saved. Hold to try again.")
                         .font(.callout).foregroundStyle(.secondary)
                     Button("Open notebook") { step = .finished }
                 }
@@ -285,11 +285,12 @@ struct RingSetupView: View {
         .accessibilityLabel("Setup step \(current + 1) of 3")
     }
 
-    private func heading(_ title: String, _ description: String) -> some View {
+    private func heading(_ title: String, _ description: String? = nil) -> some View {
         VStack(spacing: 10) {
             Text(title).font(.largeTitle.weight(.semibold)).accessibilityAddTraits(.isHeader)
-            Text(description).font(.body).foregroundStyle(.secondary)
-                .frame(maxWidth: 310)
+            if let description {
+                Text(description).font(.body).foregroundStyle(.secondary).frame(maxWidth: 310)
+            }
         }.fixedSize(horizontal: false, vertical: true)
     }
 
