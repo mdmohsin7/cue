@@ -515,6 +515,9 @@ class RecordingProcessingQueue(
         }
         if (dictation != null) {
             // Direct ring dictation needs no account-scoped Firestore recording or agent invocation.
+            transfer.transferInfo?.buttonReleased?.let { released ->
+                logger.i { "DictationTiming pressMs=$pressed releaseMs=$released audioReadyMs=${Clock.System.now().toEpochMilliseconds()}" }
+            }
             dictation.run(handle)
             return
         }

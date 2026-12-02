@@ -135,3 +135,66 @@ private struct RecallPanelContent: View {
         }
     }
 }
+
+final class DictationRecoveryPanel {
+    private(set) var id: String?
+    private var window: NSPanel?
+    private var copyText: ((NSPasteboard) -> Bool)?
+    private var expiry: DispatchWorkItem?
+
+    func close() {
+        expiry?.cancel()
+        expiry = nil
+        window?.orderOut(nil)
+        window = nil
+        copyText = nil
+        id = nil
+    }
+
+    @discardableResult
+    func copy(to board: NSPasteboard) -> Bool {
+        guard copyText?(board) == true else { return false }
+        close()
+        return true
+    }
+
+    func show(id: String, reason: String, copyText: @escaping (NSPasteboard) -> Bool) {
+        close()
+        self.id = id
+        self.copyText = copyText
+        let panel = NSPanel(contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless],
+                            backing: .buffered, defer: false)
+        panel.title = "Dictation saved"
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.hidesOnDeactivate = false
+        panel.level = .floating
+        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        let content = NSHostingView(rootView: HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(reason).font(.headline)
+                Text("Saved in Recent dictations").font(.callout).foregroundStyle(.secondary)
+            }
+            Button("Copy") { [weak self] in self?.copy(to: .general) }.deskPointer()
+            Button { [weak self] in self?.close() } label: {
+                Image(systemName: "xmark").frame(width: 22, height: 22)
+            }.buttonStyle(DeskRowStyle()).accessibilityLabel("Dismiss")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .fixedSize())
+        panel.contentView = content
+        panel.setContentSize(content.fittingSize)
+        if let frame = (NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main)?.visibleFrame {
+            panel.setFrameTopLeftPoint(NSPoint(x: frame.maxX - panel.frame.width - 16, y: frame.maxY - 16))
+        }
+        window = panel
+        panel.orderFrontRegardless()
+        let timeout = DispatchWorkItem { [weak self] in self?.close() }
+        expiry = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: timeout)
+    }
+}
