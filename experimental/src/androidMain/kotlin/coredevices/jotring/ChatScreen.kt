@@ -216,7 +216,10 @@ private data class ChatWindow(val turns: List<JSONObject>, val before: Long?, va
                     Spacer(Modifier.height(14.dp))
                     Answer(turn.getString("answer"), turn.optJSONArray("sources")?.records().orEmpty()) {
                         focus.clearFocus()
-                        sources = it
+                        val local = it.singleOrNull()?.let { source ->
+                            CloudNotebook.localSourceId(ctx, account, source.getString("id"))
+                        }
+                        if (local != null) openNote(local) else sources = it
                     }
                     for (change in turn.optJSONArray("item_changes")?.records().orEmpty()) {
                         val item = change.optString("id")
@@ -266,7 +269,7 @@ private data class ChatWindow(val turns: List<JSONObject>, val before: Long?, va
     }
     if (sources.isNotEmpty()) ModalBottomSheet(onDismissRequest = { sources = emptyList() }) {
         LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            item { Text("Sources", style = MaterialTheme.typography.titleLarge) }
+            item { Text(if (sources.size == 1) "Source excerpt" else "Sources", style = MaterialTheme.typography.titleLarge) }
             items(sources) { source ->
                 val local = CloudNotebook.localSourceId(ctx, account, source.getString("id"))
                 val modifier = if (local == null) Modifier else Modifier.clickable { sources = emptyList(); openNote(local) }
@@ -314,10 +317,13 @@ private data class ChatWindow(val turns: List<JSONObject>, val before: Long?, va
     }
     if (sources.isNotEmpty()) {
         Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClickLabel = "Open source notes") { show(sources) }, contentAlignment = Alignment.Center) {
-            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+            Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
                 Row(Modifier.padding(horizontal = 10.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Outlined.Description, null, Modifier.size(14.dp))
-                    Text(if (sources.size == 1) "1 source" else "${sources.size} sources", style = MaterialTheme.typography.labelMedium)
+                    Text(sources.singleOrNull()?.getString("text") ?: "${sources.size} sources",
+                        modifier = Modifier.weight(1f, fill = false), maxLines = 2,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                    Icon(Icons.Outlined.ChevronRight, null, Modifier.size(16.dp))
                 }
             }
         }

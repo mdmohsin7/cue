@@ -111,19 +111,21 @@ private struct Conversation: View {
             }
         }
         .sheet(item: $sourceExcerpt) { source in
-            NavigationView {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text(Date(timeIntervalSince1970: Double(source.created_at) / 1000).formatted(date: .long, time: .omitted)).font(.footnote).foregroundStyle(.secondary)
-                        Text(source.text).textSelection(.enabled)
-                        if let note = Notebook.shared.entries.first(where: { $0.id == source.id }) {
-                            if let url = SavedCaptureNote(id: note.id, text: note.text)?.url { Link("Open original", destination: url) }
-                            NavigationLink("Open full note") { NotebookEditor(note, notebook: Notebook.shared, isNew: false) }
-                        }
-                    }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
-                }.navigationTitle("Source excerpt").navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { sourceExcerpt = nil } } }
-            }.navigationViewStyle(.stack)
+            if Notebook.shared.cloudScope == session.scope,
+               let note = Notebook.shared.entries.first(where: { $0.id == source.id }) {
+                NotebookEditor(note, notebook: Notebook.shared, isNew: false)
+            } else {
+                NavigationView {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            Text(Date(timeIntervalSince1970: Double(source.created_at) / 1000).formatted(date: .long, time: .omitted))
+                                .font(.footnote).foregroundStyle(.secondary)
+                            Text(source.text).textSelection(.enabled)
+                        }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
+                    }.navigationTitle("Source excerpt").navigationBarTitleDisplayMode(.inline)
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { sourceExcerpt = nil } } }
+                }.navigationViewStyle(.stack)
+            }
         }
         .task {
             if draft.isEmpty, let pending = UserDefaults.standard.dictionary(forKey: retryKey) as? [String:String] { draft = pending["query"] ?? "" }
@@ -255,35 +257,39 @@ private struct Conversation: View {
         }.buttonStyle(.plain).accessibilityHint("Fills the message field")
     }
 
-    private func sources(_ turn: ChatTurn) -> some View {
-        let expanded = expandedSources.contains(turn.id)
-        return VStack(alignment: .leading, spacing: 5) {
-            Button {
-                if expanded { expandedSources.remove(turn.id) } else { expandedSources.insert(turn.id) }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "doc.on.doc").imageScale(.small)
-                    Text(turn.sources.count == 1 ? "1 source" : "\(turn.sources.count) sources")
-                    Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption2.weight(.medium))
-                }.font(.caption.weight(.medium)).foregroundStyle(ChatStyle.secondary)
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(Capsule().strokeBorder(ChatStyle.hairline))
-                    .frame(minHeight: 36)
-            }.buttonStyle(.plain).accessibilityValue(expanded ? "Expanded" : "Collapsed")
-            if expanded {
-                ForEach(turn.sources) { source in
-                    Button {
-                        sourceExcerpt = source
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: "doc.text").font(.footnote)
-                            Text(source.text).font(.subheadline).lineLimit(2).multilineTextAlignment(.leading)
-                            Spacer(); Image(systemName: "chevron.right").font(.caption2)
-                        }.padding(.vertical, 9).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                }
+    @ViewBuilder private func sources(_ turn: ChatTurn) -> some View {
+        if turn.sources.count == 1, let source = turn.sources.first {
+            sourceRow(source)
+        } else {
+            let expanded = expandedSources.contains(turn.id)
+            VStack(alignment: .leading, spacing: 2) {
+                Button {
+                    if expanded { expandedSources.remove(turn.id) } else { expandedSources.insert(turn.id) }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "doc.on.doc")
+                        Text("\(turn.sources.count) sources")
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption2)
+                    }.font(.subheadline).foregroundStyle(ChatStyle.secondary).frame(minHeight: 44)
+                }.buttonStyle(.plain).accessibilityValue(expanded ? "Expanded" : "Collapsed")
+                if expanded { ForEach(turn.sources) { source in sourceRow(source) } }
             }
         }
+    }
+
+    private func sourceRow(_ source: RecallSource) -> some View {
+        Button {
+            typing = false
+            sourceExcerpt = source
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "doc.text").foregroundStyle(ChatStyle.secondary)
+                Text(source.text).lineLimit(2).multilineTextAlignment(.leading)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(ChatStyle.secondary)
+            }.font(.subheadline).padding(.horizontal, 12).padding(.vertical, 6).frame(minHeight: 44)
+                .background(ChatStyle.bubble, in: RoundedRectangle(cornerRadius: 10))
+        }.buttonStyle(.plain).accessibilityHint("Opens the source")
     }
 
     private func question(_ text: String) -> some View {

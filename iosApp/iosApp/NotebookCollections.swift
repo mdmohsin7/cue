@@ -4,7 +4,7 @@ struct NotebookCollections<Header: View>: View {
     let section: NotebookSection
     let destination: CollectionDestination?
     @ObservedObject private var account = JotringAccount.shared
-    @State private var openList: String?
+    @Binding var openList: String?
     @State private var showsCompleted = false
     @State private var highlightedID: String?
     @State private var busy = Set<String>()
@@ -19,7 +19,7 @@ struct NotebookCollections<Header: View>: View {
     private var reminders: Bool { section == .reminders }
     private var items: [ChatItem] { account.chat.items.filter { $0.isReminder == reminders } }
     private var groups: [String: [ChatItem]] { Dictionary(grouping: items, by: \.list) }
-    private var names: [String] { groups.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending } }
+    private var names: [String] { account.chat.listNames }
     private var signedIn: Bool { account.session != nil && !account.needsSignIn }
 
     var body: some View {
@@ -58,28 +58,19 @@ struct NotebookCollections<Header: View>: View {
         }
         .onChange(of: destination?.id) { _ in follow(destination) }
         .sheet(isPresented: $adding) {
-            NewCollectionItem(reminder: reminders, initialList: openList, names: names) { item in
-                if !reminders { openList = item.list }
-                highlightedID = item.id
-                adding = false
+            if !reminders && openList == nil {
+                NewNotebookList { name in openList = name; adding = false }
+            } else {
+                NewCollectionItem(reminder: reminders, initialList: openList, names: names) { item in
+                    highlightedID = item.id
+                    adding = false
+                }
             }
         }
-
         .sheet(item: $openedItem) { item in
-            if item.isReminder {
-                NewCollectionItem(reminder: true, initialList: item.list, names: [], existing: item) { _ in openedItem = nil }
-            } else {
-                NavigationView {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 14) {
-                            Text(item.title).font(.title3).textSelection(.enabled)
-                            Label(item.done ? "Completed" : "Open", systemImage: item.done ? "checkmark.circle.fill" : "circle")
-                                .font(.subheadline).foregroundStyle(.secondary)
-                        }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
-                    }
-                    .navigationTitle(item.list).navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { openedItem = nil } } }
-                }.navigationViewStyle(.stack).modifier(QuickEntryHeight(height: 210))
+            NewCollectionItem(reminder: item.isReminder, initialList: item.list, names: names, existing: item) { updated in
+                if !item.isReminder && updated.list != item.list { openList = updated.list }
+                openedItem = nil
             }
         }
         .sheet(isPresented: $signingIn) { NavigationView { JotringAccountView().toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { signingIn = false } } } }.navigationViewStyle(.stack) }
@@ -129,7 +120,7 @@ struct NotebookCollections<Header: View>: View {
                                                     .foregroundStyle(IndexStyle.muted).frame(width: 26)
                                                 VStack(alignment: .leading, spacing: 4) {
                                                     Text(name).font(.headline)
-                                                    Text(remaining.first?.title ?? "All items completed")
+                                                    Text(remaining.first?.title ?? (entries.isEmpty ? "No items yet" : "All items completed"))
                                                         .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                                                 }
                                                 Spacer()
@@ -212,7 +203,7 @@ struct NotebookCollections<Header: View>: View {
                                 }
                                 Spacer()
                             }.padding(.vertical, 8).frame(minHeight: 44).contentShape(Rectangle())
-                        }.accessibilityHint(item.isReminder ? "Edit reminder" : "Open item")
+                        }.accessibilityHint(item.isReminder ? "Edit reminder" : "Edit item")
                     }.disabled(busy.contains(item.id)).id(item.id)
                         .highlightedRow(highlightedID == item.id)
                 }
@@ -263,6 +254,9 @@ struct NewCollectionItem: View {
     let names: [String]
     let existing: ChatItem?
     let initialList: String?
+    let sourceNote: String?
+    @State private var confirmDelete = false
+    @State private var viewingSource = false
     let saved: (ChatItem) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
@@ -295,16 +289,17 @@ struct NewCollectionItem: View {
     private enum Field { case title, name }
     @FocusState private var focused: Field?
 
-    init(reminder: Bool, initialList: String?, names: [String], existing: ChatItem? = nil, saved: @escaping (ChatItem) -> Void) {
+    init(reminder: Bool, initialList: String?, names: [String], existing: ChatItem? = nil, sourceNote: String? = nil, initialTitle: String = "", saved: @escaping (ChatItem) -> Void) {
         self.reminder = reminder; self.names = names; self.saved = saved
         self.initialList = initialList
+        self.sourceNote = sourceNote
         self.existing = existing
         let scope = JotringAccount.shared.session?.scope ?? "local"
-        draftKey = "jotring.itemDraft." + scope + (reminder ? ".reminder" : ".list." + (initialList ?? ""))
+        draftKey = "jotring.itemDraft." + scope + (reminder ? ".reminder" : ".list." + (initialList ?? "")) + (sourceNote.map { ".note." + $0 } ?? "")
         let stored = existing == nil ? UserDefaults.standard.data(forKey: draftKey).flatMap { try? JSONDecoder().decode(Draft.self, from: $0) } : nil
         let startingDate = existing?.due ?? stored?.originalDate ?? Date().addingTimeInterval(3600)
         _originalDate = State(initialValue: startingDate)
-        _title = State(initialValue: stored?.title ?? existing?.title ?? "")
+        _title = State(initialValue: stored?.title ?? existing?.title ?? initialTitle)
         _due = State(initialValue: stored?.due ?? startingDate)
         _list = State(initialValue: stored?.list ?? initialList ?? "Inbox")
         _naming = State(initialValue: stored?.naming ?? false)
@@ -324,7 +319,7 @@ struct NewCollectionItem: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text(existing != nil ? "Edit reminder" : reminder ? "New reminder" : "Add item").font(.headline)
+                    Text(existing != nil ? (reminder ? "Edit reminder" : "Edit item") : reminder ? "New reminder" : "Add item").font(.headline)
                     Spacer()
                     Button(dirty && existing == nil ? "Close" : "Cancel") {
                         if dirty && existing != nil { confirmDiscard = true } else { dismiss() }
@@ -343,6 +338,15 @@ struct NewCollectionItem: View {
                         .onSubmit { if valid { create() } else { focused = .title } }
                         .frame(minHeight: 44).disabled(saving)
                 }
+                if let existing {
+                    HStack {
+                        if sourceNote == nil, let id = existing.sourceNote, Notebook.shared.notes.contains(where: { $0.id == id }) {
+                            Button("Original note") { viewingSource = true }
+                        }
+                        Spacer()
+                        if !reminder { Button("Delete item", role: .destructive) { confirmDelete = true } }
+                    }.font(.subheadline).frame(minHeight: 40).disabled(saving)
+                }
                 if let message = tooLong ?? issue {
                     Text(message).foregroundStyle(.red).font(.footnote)
                 }
@@ -354,11 +358,28 @@ struct NewCollectionItem: View {
                 .padding(.bottom, 4)
         }
         .background(IndexStyle.surface.ignoresSafeArea())
-        .modifier(QuickEntryHeight(height: 160 + (naming ? 52 : 0) + (tooLong != nil || issue != nil ? 60 : 0)))
+        .modifier(QuickEntryHeight(height: 160 + (existing != nil ? 44 : 0) + (naming ? 52 : 0) + (tooLong != nil || issue != nil ? 60 : 0)))
         .interactiveDismissDisabled(saving || (existing != nil && dirty))
         .confirmationDialog("Discard your changes?", isPresented: $confirmDiscard, titleVisibility: .visible) {
             Button("Discard changes", role: .destructive) { dismiss() }
             Button("Keep editing", role: .cancel) {}
+        }
+        .sheet(isPresented: $viewingSource) {
+            if let note = Notebook.shared.notes.first(where: { $0.id == existing?.sourceNote }) {
+                NotebookEditor(note, notebook: .shared, isNew: false)
+            }
+        }
+        .alert("Delete this item?", isPresented: $confirmDelete) {
+            Button("Cancel", role: .cancel) {}
+            Button("Delete", role: .destructive) {
+                guard let existing else { return }
+                saving = true
+                Task {
+                    defer { saving = false }
+                    do { try await JotringAccount.shared.changeListItem(existing); dismiss() }
+                    catch { issue = error.localizedDescription }
+                }
+            }
         }
         .onChange(of: draft) { value in
             guard existing == nil, !saving else { return }
@@ -376,7 +397,7 @@ struct NewCollectionItem: View {
             if reminder {
                 DatePicker("When", selection: $due, in: min(existing?.due ?? .now, .now)...).labelsHidden()
                     .accessibilityLabel("When").datePickerStyle(.compact)
-            } else if let initialList {
+            } else if let initialList, existing == nil {
                 Label(initialList, systemImage: "checklist").font(.subheadline).foregroundStyle(.secondary)
             } else {
                 Menu {
@@ -411,15 +432,61 @@ struct NewCollectionItem: View {
             if reminder && existing == nil { _ = await ChatAlerts.shared.requestPermission() }
             do {
                 if let existing {
-                    try await JotringAccount.shared.editReminder(existing, title: trimmedTitle, due: due)
-                    saved(existing)
+                    if reminder { try await JotringAccount.shared.editReminder(existing, title: trimmedTitle, due: due) }
+                    else { try await JotringAccount.shared.changeListItem(existing, title: trimmedTitle, list: trimmedList) }
+                    saved(JotringAccount.shared.chat.items.first { $0.id == existing.id } ?? existing)
                     return
                 }
-                let created = try await JotringAccount.shared.createItem(id: requestID.uuidString, title: trimmedTitle, list: trimmedList, due: reminder ? due : nil)
+                let created = try await JotringAccount.shared.createItem(id: requestID.uuidString, title: trimmedTitle, list: trimmedList, due: reminder ? due : nil, sourceNote: sourceNote)
                 UserDefaults.standard.removeObject(forKey: draftKey)
                 saved(created)
             }
             catch { issue = error.localizedDescription }
         }
+    }
+}
+
+private struct NewNotebookList: View {
+    @Environment(\.dismiss) private var dismiss
+    let saved: (String) -> Void
+    @State private var name = ""
+    @State private var lines = ""
+    @State private var request = UUID()
+    @State private var busy = false
+    @State private var error: String?
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let titles = lines.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("New list").font(.headline)
+                Spacer()
+                Button("Cancel") { dismiss() }
+            }
+            TextField("List name", text: $name).font(.title3).focused($focused)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Items, one per line (optional)").font(.caption).foregroundStyle(.secondary)
+                TextEditor(text: $lines).frame(minHeight: 48, maxHeight: 74)
+            }
+            if let error { Text(error).font(.footnote).foregroundStyle(.red) }
+            HStack {
+                Spacer()
+                Button("Create list") {
+                    busy = true
+                    Task {
+                        defer { busy = false }
+                        do { try await JotringAccount.shared.createList(id: request, name: clean, titles: titles); saved(clean) }
+                        catch { self.error = error.localizedDescription }
+                    }
+                }.buttonStyle(.borderedProminent)
+                    .disabled(clean.isEmpty || clean.utf16.count > 80 || titles.count > 100 || titles.contains { $0.utf16.count > 240 })
+            }
+        }.padding(20).disabled(busy).interactiveDismissDisabled(busy)
+            .modifier(QuickEntryHeight(height: error == nil ? 230 : 275))
+            .onAppear { focused = true }
+            .onChange(of: name) { _ in request = UUID(); error = nil }
+            .onChange(of: lines) { _ in request = UUID(); error = nil }
     }
 }

@@ -14,7 +14,7 @@ export const spellingValidator = v.object({ heard: v.string(), spelling: v.strin
 export const source = v.object({ id: v.string(), text: v.string(), created_at: v.number() });
 export const itemChange = v.object({
   id: v.id("chatItems"), list: v.string(), title: v.string(),
-  due_at: v.union(v.number(), v.null()), done: v.boolean(), removed: v.boolean(),
+  due_at: v.union(v.number(), v.null()), done: v.boolean(), removed: v.boolean(), sourceNote: v.optional(v.string()),
 });
 export const reminderDraft = v.object({ title: v.string(), suggested_due: v.optional(v.number()) });
 export const chatMode = v.union(v.literal("model"), v.literal("extractive"), v.literal("no_match"));
@@ -31,11 +31,16 @@ export default defineSchema({
     owner:v.string(), id:v.string(), question:v.string(), answer:v.string(), sources:v.array(source),
     item_changes:v.optional(v.array(itemChange)), mode:chatMode, created_at:v.number(), sequence:v.number(), pending:v.optional(v.string()), reminderDraft:v.optional(reminderDraft),
   }).index("by_owner_id", ["owner","id"]).index("by_owner_sequence", ["owner","sequence"]),
+  namedLists: defineTable({
+    owner: v.string(), name: v.string(), requestId: v.string(), initialTitles: v.array(v.string()),
+  }).index("by_owner_name", ["owner", "name"]).index("by_owner_request", ["owner", "requestId"]),
   itemCreations: defineTable({
     owner:v.string(), requestId:v.string(), itemId:v.id("chatItems"),
-    title:v.string(), list:v.string(), due_at:v.union(v.number(),v.null()),
+    title:v.string(), list:v.string(), due_at:v.union(v.number(),v.null()), sourceNote: v.optional(v.string()),
   }).index("by_owner_request",["owner","requestId"]),
-  chatItems: defineTable({ owner:v.string(), list:v.string(), title:v.string(), due_at:v.union(v.number(),v.null()), done:v.boolean(), updated_at:v.number() })
+  chatItems: defineTable({ owner:v.string(), list:v.string(), title:v.string(), due_at:v.union(v.number(),v.null()), done:v.boolean(), updated_at:v.number(), sourceNote: v.optional(v.string()) })
+    .index("by_owner_list", ["owner", "list", "due_at"])
+    .index("by_owner_note", ["owner", "sourceNote"])
     .index("by_owner_done_updated", ["owner","done","updated_at"]),
   vocabularies: defineTable({ owner: v.string(), rules: v.array(spellingValidator) }).index("by_owner", ["owner"]),
   loginGrants: defineTable({

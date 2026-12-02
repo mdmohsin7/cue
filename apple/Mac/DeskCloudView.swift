@@ -20,13 +20,27 @@ struct DeskCloudView: View {
     }
     @Binding var searchingNotes: Bool
     @Binding var query: String
+    var initialNote: String?
+    var openOriginal: (String) -> Void = { _ in }
     var openItem: (ChecklistItem) -> Void = { _ in }
     @State private var filter = ""
     @FocusState private var searchFocused: Bool
     private struct Draft: Identifiable { let id: String; let text: String; let existing: Bool }
     @State private var draft: Draft?
     @State private var reading: String?
-    @State private var addingItem = false
+    private struct ItemEditor: Identifiable {
+        let id = UUID()
+        var reminder = false
+        var newList = false
+        var list = "Inbox"
+        var title = ""
+        var sourceNote: String?
+        var item: ChecklistItem?
+    }
+    @State private var itemEditor: ItemEditor?
+    @State private var actionRevision = 0
+    @State private var selectedPassage = ""
+    @State private var showsCompleted = false
     @FocusState private var composerFocused: Bool
     @State private var source: RecallSource?
     @State private var showAccount = false
@@ -50,14 +64,14 @@ struct DeskCloudView: View {
                             .accessibilityLabel("Enable reminder notifications on this Mac")
                     }
                     if isCollection {
-                        Button { addingItem = true } label: {
+                        Button { itemEditor = ItemEditor(reminder: page == .reminders, newList: page == .lists) } label: {
                             ViewThatFits(in: .horizontal) {
-                                Label(page == .lists ? "Add item" : "Add reminder", systemImage: "plus").fixedSize()
+                                Label(page == .lists ? "New list" : "Add reminder", systemImage: "plus").fixedSize()
                                 Image(systemName: "plus")
                             }
                         }.buttonStyle(DeskActionButton(prominent: true))
-                            .accessibilityLabel(page == .lists ? "Add list item" : "Add reminder")
-                            .help(page == .lists ? "Add list item" : "Add reminder")
+                            .accessibilityLabel(page == .lists ? "New list" : "Add reminder")
+                            .help(page == .lists ? "New list" : "Add reminder")
                     }
                     if page == .notes {
                         Button { draft = Draft(id: UUID().uuidString, text: "", existing: false) } label: {
@@ -103,6 +117,10 @@ struct DeskCloudView: View {
                             Button { self.reading = nil } label: { Label("Back", systemImage: "chevron.left") }
                                 .buttonStyle(DeskRowStyle()).keyboardShortcut(.cancelAction)
                             Spacer()
+                            Menu {
+                                Button("Remind me") { itemEditor = ItemEditor(reminder: true, title: selectedPassage.isEmpty ? note.text : selectedPassage, sourceNote: note.id) }
+                                Button("Add to list") { itemEditor = ItemEditor(title: selectedPassage.isEmpty ? note.text : selectedPassage, sourceNote: note.id) }
+                            } label: { Image(systemName: "ellipsis.circle") }.help("Note actions").accessibilityLabel("Note actions")
                             CopyButton(text: note.text)
                             Button("Edit") { draft = Draft(id: note.id, text: note.text, existing: true) }.deskPointer()
                         }
@@ -126,9 +144,9 @@ struct DeskCloudView: View {
                                 if let capture = SavedCaptureNote(id: note.id, text: note.text) {
                                     SavedCaptureDetail(note: capture)
                                 } else {
-                                    Text(note.text).font(.body).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                                    DeskSelectableNote(text: note.text, selection: $selectedPassage)
                                 }
-                                LinkedNoteActions(account: account, noteID: note.id).id(note.id)
+                                LinkedNoteActions(account: account, noteID: note.id).id(note.id + String(actionRevision))
                             }
                         }
                     } else {
@@ -190,8 +208,12 @@ struct DeskCloudView: View {
                 account.save(id: value.id, text: text, deleted: deleted)
             }
         }
-        .sheet(isPresented: $addingItem) {
-            NewChecklistItem(account: account, reminder: page == .reminders)
+        .onAppear { if let initialNote { reading = initialNote } }
+        .onChange(of: reading) { _ in selectedPassage = "" }
+        .sheet(item: $itemEditor) { editor in
+            NewChecklistItem(account: account, reminder: editor.reminder, newList: editor.newList, original: editor.item,
+                             sourceNote: editor.sourceNote, initialTitle: editor.title, initialList: editor.list,
+                             openOriginal: openOriginal) { actionRevision += 1 }
         }
         .sheet(item: $source) { value in
             VStack(alignment: .leading, spacing: 16) {
@@ -222,7 +244,7 @@ struct DeskCloudView: View {
             }.padding(22).frame(minWidth: 360, minHeight: 210)
         }
         .onChange(of: filter) { _ in reading = nil }
-        .onChange(of: account.session?.user) { _ in reading = nil; draft = nil; source = nil; query = ""; addingItem = false }
+        .onChange(of: account.session?.user) { _ in reading = nil; draft = nil; source = nil; query = ""; itemEditor = nil }
     }
 
     private var conversationView: some View {
@@ -245,7 +267,7 @@ struct DeskCloudView: View {
         .frame(maxWidth: recall ? 540 : 640).frame(maxWidth: .infinity)
         .task(id: account.session) {
             await account.loadConversation()
-            if recall, let draft = account.mirror.chatDraft, query.isEmpty { query = draft.query }
+            if recall, !account.recalling, let draft = account.mirror.chatDraft, !account.conversation.turns.contains(where: { $0.id == draft.id }), query.isEmpty { query = draft.query }
             while !Task.isCancelled {
                 do { try await Task.sleep(nanoseconds: 12_000_000_000) } catch { return }
                 if NSApp.isActive { await account.loadConversation() }
@@ -258,9 +280,8 @@ struct DeskCloudView: View {
             TextField("Message Jotring", text: $query, axis: .vertical)
                 .font(.system(size: 14)).lineLimit(1...5).textFieldStyle(.plain)
                 .padding(.vertical, 5).focused($composerFocused).onSubmit(ask)
-            if account.recalling { ProgressView().controlSize(.small).frame(width: 32, height: 32).accessibilityLabel("Waiting for reply") }
-            else {
-                let empty = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            Group {
+                let empty = account.recalling || query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 Button(action: ask) {
                     Image(systemName: "arrow.up").font(.system(size: 14, weight: .bold))
                         .foregroundStyle(empty ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color(nsColor: .windowBackgroundColor)))
@@ -274,8 +295,11 @@ struct DeskCloudView: View {
 
     private var transcript: some View {
         let turns = account.conversation.turns
+        let pending = account.mirror.chatDraft.flatMap { draft in
+            account.recalling && !turns.contains(where: { $0.id == draft.id }) ? draft : nil
+        }
         return Group {
-            if turns.isEmpty {
+            if turns.isEmpty && pending == nil {
                 VStack(alignment: .leading, spacing: 19) {
                     Text("Ask your notebook").font(.system(size: 28, weight: .semibold)).tracking(-0.8)
                     VStack(alignment: .leading, spacing: 4) {
@@ -314,10 +338,20 @@ struct DeskCloudView: View {
                                 }
                                 chatTurn(turn).id(turn.id)
                             }
+                            if let pending {
+                                questionBubble(pending.query)
+                                HStack(spacing: 8) {
+                                    ProgressView().controlSize(.small)
+                                    Text("Thinking…").font(.callout).foregroundStyle(.secondary)
+                                }
+                            }
                             Color.clear.frame(height: 1).id("end-of-chat")
                                 .onAppear { nearLatestTurn = true }.onDisappear { nearLatestTurn = false }
                         }.padding(.horizontal, 2).padding(.vertical, 6)
                     }.scrollIndicators(DeskStyle.readingIndicators).onAppear { proxy.scrollTo("end-of-chat", anchor: .bottom) }
+                        .onChange(of: pending?.id) { id in
+                            if id != nil { proxy.scrollTo("end-of-chat", anchor: .bottom) }
+                        }
                         .onChange(of: turns.last?.id) { _ in
                             if nearLatestTurn || followNextTurn { proxy.scrollTo("end-of-chat", anchor: .bottom) }
                             followNextTurn = false
@@ -333,15 +367,19 @@ struct DeskCloudView: View {
         return date.formatted(date: .abbreviated, time: .omitted)
     }
 
+    private func questionBubble(_ text: String) -> some View {
+        HStack {
+            Spacer(minLength: 40)
+            Text(text).font(.system(size: 14)).textSelection(.enabled)
+                .padding(.horizontal, 12).padding(.vertical, 7)
+                .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: 12))
+                .frame(maxWidth: 385, alignment: .trailing)
+        }
+    }
+
     private func chatTurn(_ turn: ChatTurn) -> some View {
         VStack(alignment: .leading, spacing: 11) {
-            HStack {
-                Spacer(minLength: 40)
-                Text(turn.question).font(.system(size: 14)).textSelection(.enabled)
-                    .padding(.horizontal, 12).padding(.vertical, 7)
-                    .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: 12))
-                    .frame(maxWidth: 385, alignment: .trailing)
-            }
+            questionBubble(turn.question)
             Text(turn.answer).font(.system(size: 14)).lineSpacing(2)
                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -379,9 +417,24 @@ struct DeskCloudView: View {
         _ = inbox.previewRecall(query: turn.question, answer: turn.answer, sources: turn.sources)
     }
 
-    private func sourceButton(_ turn: ChatTurn) -> some View {
+    @ViewBuilder private func sourceButton(_ turn: ChatTurn) -> some View {
+        if turn.sources.count == 1, let item = turn.sources.first {
+            Button { openSource(item) } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "doc.text")
+                    Text(item.text).lineLimit(2).multilineTextAlignment(.leading)
+                    Image(systemName: "chevron.right").font(.caption2)
+                }.font(.callout).padding(.horizontal, 10).padding(.vertical, 7)
+                    .background(DeskStyle.surface, in: RoundedRectangle(cornerRadius: 8))
+            }.buttonStyle(DeskRowStyle()).help("Open source")
+        } else {
+            sourceListButton(turn)
+        }
+    }
+
+    private func sourceListButton(_ turn: ChatTurn) -> some View {
         Button { sourcesForTurn = turn.id } label: {
-            Label(turn.sources.count == 1 ? "1 source" : "\(turn.sources.count) sources",
+            Label("\(turn.sources.count) sources",
                   systemImage: "doc.on.doc")
                 .font(.caption.weight(.medium)).padding(.horizontal, 9).padding(.vertical, 4)
                 .overlay(Capsule().strokeBorder(.secondary.opacity(0.3)))
@@ -411,59 +464,86 @@ struct DeskCloudView: View {
     }
 
     private var checklist: some View {
+        TimelineView(.periodic(from: .now, by: 60)) { tick in
+            collection(at: tick.date)
+        }
+    }
+
+    private func collection(at now: Date) -> some View {
         let reminders = page == .reminders
         let items = account.conversation.items.filter { ($0.due_at != nil) == reminders }
-        let groups = Dictionary(grouping: items) { item in
-            reminders ? (item.done ? "Completed" : "Scheduled") : item.list
+        let calendar = Calendar.current
+        let groups = Dictionary(grouping: items) { item -> String in
+            guard reminders, let stamp = item.due_at else { return item.list }
+            if item.done { return "Completed" }
+            let due = Date(timeIntervalSince1970: Double(stamp) / 1000)
+            if due < now { return "Overdue" }
+            if calendar.isDate(due, inSameDayAs: now) { return "Today" }
+            if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now), calendar.isDate(due, inSameDayAs: tomorrow) { return "Tomorrow" }
+            return "Later"
         }
-        let sections = reminders ? ["Scheduled", "Completed"].filter { groups[$0] != nil } : groups.keys.sorted()
+        let sections = reminders ? ["Overdue", "Today", "Tomorrow", "Later", "Completed"].filter { groups[$0] != nil } : account.conversation.listNames
         return ScrollViewReader { proxy in
             ScrollView {
-                if items.isEmpty {
+                if sections.isEmpty {
                     if account.lastConversationFetch == .distantPast {
                         if account.conversationLoadError == nil { ProgressView().controlSize(.small) }
                     } else {
                         VStack(spacing: 10) {
                             Image(systemName: reminders ? "bell" : "checklist").font(.title).foregroundStyle(.secondary)
-                            Text(reminders ? "No reminders yet" : "No list items yet").font(.headline)
-                            Button(reminders ? "Add a reminder" : "Add a list item") { addingItem = true }.buttonStyle(.link).deskPointer()
+                            Text(reminders ? "No reminders yet" : "No lists yet").font(.headline)
+                            Button(reminders ? "Add a reminder" : "New list") { itemEditor = ItemEditor(reminder: reminders, newList: !reminders) }.buttonStyle(.link).deskPointer()
                         }.padding(.top, 50)
                     }
                 } else {
                     VStack(alignment: .leading, spacing: 18) {
                         ForEach(sections, id: \.self) { name in
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(name).font(.system(size: 16, weight: .semibold)).padding(.horizontal, 8).padding(.vertical, 6)
-                                ForEach((groups[name] ?? []).sorted(by: orderItems)) { item in
-                                    Button {
-                                        let session = account.session
-                                        Task {
-                                            do { try await account.complete(item); account.recallError = nil }
-                                            catch { if session == account.session { account.recallError = error.localizedDescription } }
-                                        }
-                                    } label: {
-                                        HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                            Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
-                                                .foregroundStyle(item.done ? IndexStyle.accent : Color.secondary)
-                                            VStack(alignment: .leading, spacing: 3) {
-                                                Text(item.title).strikethrough(item.done)
-                                                if let due = item.due_at {
-                                                    Text(Date(timeIntervalSince1970: Double(due) / 1000), format: .dateTime.month().day().hour().minute())
-                                                        .font(.caption).foregroundStyle(.secondary)
+                                HStack {
+                                    if reminders && name == "Completed" {
+                                        Button { showsCompleted.toggle() } label: {
+                                            Label("Completed (\(groups[name]?.count ?? 0))", systemImage: showsCompleted ? "chevron.down" : "chevron.right")
+                                        }.buttonStyle(DeskRowStyle())
+                                    } else { Text(name).font(.headline) }
+                                    Spacer()
+                                    if !reminders {
+                                        Button { itemEditor = ItemEditor(list: name) } label: { Label("Add item", systemImage: "plus") }
+                                            .buttonStyle(DeskRowStyle())
+                                    }
+                                }.padding(.horizontal, 8).padding(.vertical, 6)
+                                if !reminders || name != "Completed" || showsCompleted {
+                                    ForEach((groups[name] ?? []).sorted(by: orderItems)) { item in
+                                        HStack(spacing: 6) {
+                                            Button {
+                                                Task {
+                                                    do { try await account.complete(item) }
+                                                    catch { account.recallError = error.localizedDescription }
                                                 }
-                                            }
-                                        }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
-                                            .highlightedRow(selectedItem == item.id)
-                                            .contentShape(Rectangle())
-                                    }.buttonStyle(DeskRowStyle()).accessibilityValue(item.done ? "Completed" : "Open")
-                                        .disabled(account.updatingItems.contains(item.id)).id(item.id)
+                                            } label: {
+                                                Image(systemName: item.done ? "checkmark.circle.fill" : "circle").frame(width: 28, height: 30)
+                                            }.buttonStyle(DeskRowStyle()).accessibilityLabel((item.done ? "Reopen " : "Complete ") + item.title)
+                                            Button { itemEditor = ItemEditor(reminder: reminders, list: item.list, title: item.title, item: item) } label: {
+                                                VStack(alignment: .leading, spacing: 3) {
+                                                    Text(item.title).strikethrough(item.done)
+                                                    if let due = item.due_at {
+                                                        Text(Date(timeIntervalSince1970: Double(due) / 1000).formatted(date: name == "Today" || name == "Tomorrow" ? .omitted : .abbreviated, time: .shortened))
+                                                            .font(.caption).foregroundStyle(.secondary)
+                                                    }
+                                                }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6).contentShape(Rectangle())
+                                            }.buttonStyle(DeskRowStyle()).help(reminders ? "Edit reminder" : "Edit item")
+                                        }.padding(.horizontal, 6).highlightedRow(selectedItem == item.id)
+                                            .disabled(account.updatingItems.contains(item.id)).id(item.id)
+                                    }
                                 }
                             }
                         }
-                    }.frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
-            }.task(id: items.contains { $0.id == selectedItem } ? selectedItem : nil) {
-                if let selectedItem { proxy.scrollTo(selectedItem, anchor: .center) }
+            }.task(id: items.first { $0.id == selectedItem }?.id) {
+                if let item = items.first(where: { $0.id == selectedItem }) {
+                    if item.done { showsCompleted = true; await Task.yield() }
+                    proxy.scrollTo(item.id, anchor: .center)
+                }
             }
         }
     }
@@ -477,11 +557,14 @@ struct DeskCloudView: View {
     private func ask() {
         let input = query
         guard !account.recalling, !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let session = account.session
+        query = ""
         followNextTurn = true
         Task {
-            if await account.send(input) {
-                if query == input { query = "" }
-            } else { followNextTurn = false }
+            if await !account.send(input), account.session == session {
+                if query.isEmpty { query = input }
+                followNextTurn = false
+            }
         }
     }
 }
@@ -489,6 +572,12 @@ struct DeskCloudView: View {
 private struct NewChecklistItem: View {
     @ObservedObject var account: DeskAccount
     let reminder: Bool
+    let newList: Bool
+    let original: ChecklistItem?
+    let sourceNote: String?
+    let openOriginal: ((String) -> Void)?
+    let saved: () -> Void
+    @State private var confirmDelete = false
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
     @State private var list = "Inbox"
@@ -498,17 +587,47 @@ private struct NewChecklistItem: View {
     @State private var error: String?
     @FocusState private var focused: Bool
 
+    init(account: DeskAccount, reminder: Bool, newList: Bool, original: ChecklistItem?, sourceNote: String?, initialTitle: String,
+         initialList: String, openOriginal: ((String) -> Void)?, saved: @escaping () -> Void) {
+        self.account = account
+        self.reminder = reminder
+        self.newList = newList
+        self.original = original
+        self.sourceNote = sourceNote
+        self.openOriginal = openOriginal
+        self.saved = saved
+        _title = State(initialValue: initialTitle)
+        _list = State(initialValue: newList ? "" : initialList)
+        if let stamp = original?.due_at { _due = State(initialValue: Date(timeIntervalSince1970: Double(stamp) / 1000)) }
+    }
+
+    private var titles: [String] { title.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }
+    private var heading: String {
+        if newList { return "New list" }
+        if original != nil { return reminder ? "Edit reminder" : "Edit item" }
+        return reminder ? "New reminder" : "Add item"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(reminder ? "New reminder" : "New list item").font(.title2.weight(.semibold))
-            TextField(reminder ? "What would you like to remember?" : "Item", text: $title)
-                .textFieldStyle(.roundedBorder).focused($focused)
-            if reminder { DatePicker("Remind me", selection: $due, in: Date.now...) }
-            else {
+            Text(heading).font(.title2.weight(.semibold))
+            if newList {
+                TextField("List name", text: $list).textFieldStyle(.roundedBorder).focused($focused)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Items, one per line (optional)").font(.callout).foregroundStyle(.secondary)
+                    TextEditor(text: $title).font(.body).frame(height: 74)
+                        .border(Color.secondary.opacity(0.3))
+                }
+            } else {
+                TextField(reminder ? "What would you like to remember?" : "Item", text: $title)
+                    .textFieldStyle(.roundedBorder).focused($focused)
+            }
+            if reminder { DatePicker("Remind me", selection: $due, in: min(Date.now, original?.due_at.map { Date(timeIntervalSince1970: Double($0) / 1000) } ?? Date.now)...) }
+            else if !newList {
                 HStack {
                     Text("List")
                     TextField("List name", text: $list).textFieldStyle(.roundedBorder)
-                    let names = Set(account.conversation.items.filter { $0.due_at == nil }.map(\.list)).sorted()
+                    let names = account.conversation.listNames
                     if !names.isEmpty {
                         Menu("Choose list") { ForEach(names, id: \.self) { name in Button(name) { list = name } } }.deskPointer()
                             .fixedSize()
@@ -517,13 +636,31 @@ private struct NewChecklistItem: View {
             }
             if let error { Text(error).font(.callout).foregroundStyle(.secondary) }
             HStack {
+                if let original {
+                    if !reminder { Button("Delete item", role: .destructive) { confirmDelete = true }.deskPointer() }
+                    if let openOriginal, let id = original.sourceNote, account.notes.contains(where: { $0.id == id }) {
+                        Button("Original note") { dismiss(); openOriginal(id) }.deskPointer()
+                    }
+                }
                 Spacer()
                 Button("Cancel") { dismiss() }.deskPointer().keyboardShortcut(.cancelAction)
-                Button("Add") { add() }.deskPointer().keyboardShortcut(.defaultAction)
-                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-                              (!reminder && list.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+                Button(newList ? "Create list" : original == nil ? "Add" : "Save") { add() }.deskPointer().keyboardShortcut(.defaultAction)
+                    .disabled((newList ? titles.count > 100 || titles.contains { $0.utf16.count > 240 } :
+                                title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || title.utf16.count > 240) ||
+                                (!reminder && (list.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || list.utf16.count > 80)))
             }
-        }.padding(24).frame(width: 390).disabled(saving).interactiveDismissDisabled(saving)
+        }.alert("Delete this item?", isPresented: $confirmDelete) {
+            Button("Cancel", role: .cancel) {}
+            Button("Delete", role: .destructive) {
+                guard let original else { return }
+                saving = true
+                Task {
+                    defer { saving = false }
+                    do { try await account.changeListItem(original, change: nil); saved(); dismiss() }
+                    catch { self.error = error.localizedDescription }
+                }
+            }
+        }.padding(24).frame(width: 430).disabled(saving).interactiveDismissDisabled(saving)
             .onAppear { focused = true }
             .onChange(of: title) { _ in resetRetry() }.onChange(of: list) { _ in resetRetry() }
             .onChange(of: due) { _ in resetRetry() }
@@ -537,9 +674,17 @@ private struct NewChecklistItem: View {
         Task {
             defer { saving = false }
             do {
-                try await account.createItem(id: requestID, title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-                                             list: reminder ? "Reminders" : list.trimmingCharacters(in: .whitespacesAndNewlines),
-                                             due: reminder ? due : nil)
+                let name = list.trimmingCharacters(in: .whitespacesAndNewlines)
+                let text = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                if newList { try await account.createList(id: requestID, name: name, titles: titles) }
+                else if let original {
+                    if reminder { try await account.reschedule(original, to: due, title: text) }
+                    else { try await account.changeListItem(original, change: ["title": text, "list": name]) }
+                } else {
+                    try await account.createItem(id: requestID, title: text, list: reminder ? "Reminders" : name,
+                                                 due: reminder ? due : nil, sourceNote: sourceNote)
+                }
+                saved()
                 dismiss()
             } catch { self.error = error.localizedDescription }
         }
@@ -634,7 +779,6 @@ private struct LinkedNoteActions: View {
     @State private var working = false
     @State private var loadIssue: String?
     @State private var editing: ChecklistItem?
-    @State private var due = Date()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -685,6 +829,10 @@ private struct LinkedNoteActions: View {
                 }
             }
         }
+        .sheet(item: $editing) { item in
+            NewChecklistItem(account: account, reminder: item.due_at != nil, newList: false, original: item,
+                             sourceNote: nil, initialTitle: item.title, initialList: item.list, openOriginal: nil) { revision += 1 }
+        }
         .onChange(of: actions?.question_id) { _ in answer = "" }
         .onChange(of: phase) { _ in revision += 1 }
         .task(id: revision) {
@@ -716,27 +864,15 @@ private struct LinkedNoteActions: View {
             }
             .buttonStyle(DeskRowStyle()).disabled(working || account.updatingItems.contains(item.id))
             .accessibilityLabel((item.done ? "Reopen " : "Complete ") + item.title)
-            Text(item.title).strikethrough(item.done).lineLimit(2)
+            Button { editing = item } label: {
+                Text(item.title).strikethrough(item.done).lineLimit(2)
+            }.buttonStyle(DeskRowStyle()).help(item.due_at == nil ? "Edit item" : "Edit reminder")
             Spacer()
             if let stamp = item.due_at {
                 let date = Date(timeIntervalSince1970: Double(stamp) / 1000)
-                Button {
-                    due = date
-                    editing = item
-                } label: {
+                Button { editing = item } label: {
                     Text(date.formatted(.dateTime.month(.abbreviated).day().hour().minute()))
-                }.buttonStyle(.link).deskPointer().disabled(working || item.done)
-                .help("Change reminder time")
-                .popover(isPresented: Binding(get: { editing?.id == item.id }, set: { if !$0 { editing = nil } })) {
-                    VStack(alignment: .trailing, spacing: 12) {
-                        DatePicker("Remind me", selection: $due)
-                        Button("Save time") {
-                            let selected = due
-                            editing = nil
-                            change { try await account.reschedule(item, to: selected) }
-                        }.deskPointer().disabled(due <= Date.now)
-                    }.padding()
-                }
+                }.buttonStyle(.link).deskPointer().disabled(working)
                 if !item.done {
                     Button("Undo") { change { try await account.updateLinkedReminder(noteID, title: item.title, due: stamp, item: item.id) } }
                         .buttonStyle(.link).deskPointer().disabled(working).help("Remove this reminder")
@@ -841,4 +977,37 @@ private struct AccountNoteEditor: View {
 
 private extension AccountNote {
     var createdDate: Date { Date(timeIntervalSince1970: Double(created_at) / 1000) }
+}
+
+private struct DeskSelectableNote: NSViewRepresentable {
+    let text: String
+    @Binding var selection: String
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var selection: Binding<String>
+        init(_ selection: Binding<String>) { self.selection = selection }
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard let view = notification.object as? NSTextView else { return }
+            selection.wrappedValue = (view.string as NSString).substring(with: view.selectedRange())
+        }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator($selection) }
+    func makeNSView(context: Context) -> NSTextView {
+        let view = NSTextView()
+        view.isEditable = false
+        view.drawsBackground = false
+        view.font = .preferredFont(forTextStyle: .body)
+        view.textColor = .labelColor
+        view.textContainer?.lineFragmentPadding = 0
+        view.delegate = context.coordinator
+        return view
+    }
+    func updateNSView(_ view: NSTextView, context: Context) {
+        if view.string != text { view.string = text }
+    }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSTextView, context: Context) -> CGSize? {
+        guard let width = proposal.width, let container = nsView.textContainer, let layout = nsView.layoutManager else { return nil }
+        container.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude)
+        layout.ensureLayout(for: container)
+        return CGSize(width: width, height: ceil(layout.usedRect(for: container).height))
+    }
 }

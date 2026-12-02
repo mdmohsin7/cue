@@ -12,7 +12,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -54,7 +53,7 @@ import java.util.UUID
         })
 }
 
-@Composable internal fun CollectionHome(tab: HomeTab, revision: Int, target: String?, targetList: String?, dismissTarget: () -> Unit, openList: (String) -> Unit) {
+@Composable internal fun CollectionHome(tab: HomeTab, revision: Int, target: String?, targetList: String?, dismissTarget: () -> Unit, openNote: (String) -> Unit, openList: (String) -> Unit) {
     val ctx = LocalContext.current
     val account = remember(CloudNotebook.active(ctx)) { CloudAccount.read(ctx) }
     val reminder = tab == HomeTab.Reminders
@@ -65,7 +64,7 @@ import java.util.UUID
             else "Sign in to sync your lists."
         )
     } else key(account.scope, tab) {
-        AccountCollection(ctx, account, reminder, revision, target, targetList, dismissTarget, openList)
+        AccountCollection(ctx, account, reminder, revision, target, targetList, dismissTarget, openNote, openList)
     }
 }
 
@@ -80,12 +79,13 @@ import java.util.UUID
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun AccountCollection(ctx: Context, account: CloudAccount, reminder: Boolean, revision: Int, target: String?, targetList: String?, dismissTarget: () -> Unit, openList: (String) -> Unit) {
+@Composable private fun AccountCollection(ctx: Context, account: CloudAccount, reminder: Boolean, revision: Int, target: String?, targetList: String?, dismissTarget: () -> Unit, openNote: (String) -> Unit, openList: (String) -> Unit) {
     val entries = remember(revision) {
         ChatStore.state(ctx, account.owner).getJSONArray("items").records().filter { it.isNull("due_at") != reminder }
             .sortedWith(compareBy<JSONObject> { it.optBoolean("done") }.thenBy { it.optLong("due_at", 0) }.thenBy { it.getString("title").lowercase() })
     }
-    val lists = entries.groupBy { it.getString("list") }.toSortedMap()
+    val lists = entries.groupBy { it.getString("list") }
+    val names = remember(revision) { ChatStore.listNames(ctx, account.owner) }
     val overview = !reminder && targetList == null
     val visible = if (reminder) entries else targetList?.let { lists[it] }.orEmpty()
     val now = System.currentTimeMillis()
@@ -136,19 +136,20 @@ import java.util.UUID
         }
         if (reminder) Column(Modifier.padding(horizontal = 16.dp)) { ReminderPermissions(ctx, account) }
         Box(Modifier.fillMaxWidth().weight(1f)) {
-            if (entries.isEmpty() || (!overview && visible.isEmpty())) {
+            if ((overview && names.isEmpty()) || (!overview && visible.isEmpty())) {
                 if (refreshing) CircularProgressIndicator(Modifier.align(Alignment.Center), strokeWidth = 2.dp)
                 else if (failure == null) CollectionPlaceholder(if (reminder) "No reminders yet" else if (overview) "No lists yet" else "No items yet", reminder)
             } else LazyColumn(state = listState, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (overview) {
-                    for ((name, members) in lists) {
+                    for (name in names) {
+                        val members = lists[name].orEmpty()
                         val pending = members.filterNot { it.optBoolean("done") }
                         item("list:$name") {
                             ListItem(modifier = Modifier.clickable { openList(name) },
                                 leadingContent = { Icon(Icons.Outlined.Checklist, null) },
                                 headlineContent = { Text(name) },
-                                supportingContent = { Text(pending.firstOrNull()?.getString("title") ?: "All items completed", maxLines = 1) },
+                                supportingContent = { Text(pending.firstOrNull()?.getString("title") ?: if (members.isEmpty()) "No items yet" else "All items completed", maxLines = 1) },
                                 trailingContent = { Text(pending.size.toString()) })
                         }
                     }
@@ -177,31 +178,32 @@ import java.util.UUID
             }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.End) {
-            val label = if (reminder) "Add reminder" else "Add item"
+            val label = if (reminder) "Add reminder" else if (overview) "New list" else "Add item"
             ExtendedFloatingActionButton(onClick = { add = true }, modifier = Modifier.semantics { contentDescription = label }, icon = { Icon(Icons.Outlined.Add, null) },
                 text = { Text(label) })
         }
     }
-    if (add) CreateItemSheet(ctx, account, reminder, lists.keys.toList(), targetList, null, { add = false }) { name ->
+    if (add && overview) NewListSheet(ctx, account, { add = false }) { name ->
+        add = false
+        openList(name)
+    }
+    else if (add) CreateItemSheet(ctx, account, reminder, names, targetList, null, { add = false }) { name ->
         add = false
         if (overview) openList(name)
     }
     val id = target ?: selection
     if (id != null && (!refreshing || entries.any { it.getString("id") == id })) {
         val item = entries.firstOrNull { it.getString("id") == id }
-        if (reminder && item != null) {
-            key(id) { CreateItemSheet(ctx, account, true, emptyList(), null, item, ::dismiss) { dismiss() } }
+        if (item != null) {
+            key(id) { CreateItemSheet(ctx, account, reminder, names, null, item, ::dismiss, openNote = { local -> dismiss(); openNote(local) }) { destination ->
+                dismiss()
+                if (!reminder && destination != targetList) openList(destination)
+            } }
         } else ModalBottomSheet(onDismissRequest = ::dismiss) {
             Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 24.dp, end = 24.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (item == null) {
-                    Text(if (reminder) "Reminder unavailable" else "Item unavailable", style = MaterialTheme.typography.titleLarge)
-                    Text(if (failure == null) "It may have been removed." else "Refresh to check for the latest changes.")
-                } else {
-                    Text(item.getString("list"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                    SelectionContainer { Text(item.getString("title"), style = MaterialTheme.typography.headlineSmall) }
-                    Text(if (item.getBoolean("done")) "Completed" else "Open", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    TextButton(onClick = ::dismiss, modifier = Modifier.align(Alignment.End)) { Text("Done") }
-                }
+                Text(if (reminder) "Reminder unavailable" else "Item unavailable", style = MaterialTheme.typography.titleLarge)
+                Text(if (failure == null) "It may have been removed." else "Refresh to check for the latest changes.")
+                TextButton(onClick = ::dismiss, modifier = Modifier.align(Alignment.End)) { Text("Done") }
             }
         }
     }
@@ -218,13 +220,14 @@ private val collectionDraftSaver = Saver<CollectionDraft, String>(
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable internal fun CreateItemSheet(ctx: Context, account: CloudAccount, reminder: Boolean, lists: List<String>, currentList: String?, existing: JSONObject?, close: () -> Unit, saved: (String) -> Unit) {
+@Composable internal fun CreateItemSheet(ctx: Context, account: CloudAccount, reminder: Boolean, lists: List<String>, currentList: String?, existing: JSONObject?, close: () -> Unit, sourceNote: String? = null,
+    initialTitle: String = "", openNote: ((String) -> Unit)? = null, saved: (String) -> Unit) {
     val work = rememberCoroutineScope()
     val originalJSON = rememberSaveable(existing?.getString("id")) { existing?.toString().orEmpty() }
     val original = remember(originalJSON) { if (originalJSON.isEmpty()) null else JSONObject(originalJSON) }
-    val defaultList = currentList ?: "Inbox"
-    val storageKey = "draft.collection.${account.owner}." + if (reminder) "reminder" else "list.${currentList.orEmpty()}"
-    val originalDue = original?.getLong("due_at")
+    val defaultList = original?.getString("list") ?: currentList ?: "Inbox"
+    val storageKey = "draft.collection.${account.owner}." + (if (reminder) "reminder" else "list.${currentList.orEmpty()}") + (sourceNote?.let { ".note.$it" } ?: "")
+    val originalDue = original?.takeUnless { it.isNull("due_at") }?.getLong("due_at")
     val initialDue = rememberSaveable { originalDue ?: Calendar.getInstance().apply {
         add(Calendar.HOUR_OF_DAY, 1)
         set(Calendar.SECOND, 0)
@@ -233,7 +236,7 @@ private val collectionDraftSaver = Saver<CollectionDraft, String>(
     var draft by rememberSaveable(storageKey, originalJSON, stateSaver = collectionDraftSaver) {
         val stored = if (original == null) ctx.book().getString(storageKey, null) else null
         mutableStateOf(stored?.let { runCatching { Json.decodeFromString<CollectionDraft>(it) }.getOrNull() }
-            ?: CollectionDraft(original?.getString("title").orEmpty(), defaultList, due = initialDue, requestId = UUID.randomUUID().toString()))
+            ?: CollectionDraft(original?.getString("title") ?: initialTitle, defaultList, due = initialDue, requestId = UUID.randomUUID().toString()))
     }
     fun update(value: CollectionDraft) {
         if (value == draft) return
@@ -253,7 +256,19 @@ private val collectionDraftSaver = Saver<CollectionDraft, String>(
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var confirmDiscard by rememberSaveable { mutableStateOf(false) }
-    val edited = original != null && (title != original.getString("title") || due != originalDue)
+    val edited = original != null && (title != original.getString("title") || (reminder && due != originalDue) || destination != defaultList)
+    var deleting by remember { mutableStateOf(false) }
+    if (deleting && original != null) AlertDialog(onDismissRequest = { deleting = false },
+        title = { Text("Delete this item?") }, confirmButton = { TextButton(onClick = {
+            deleting = false
+            busy = true
+            work.launch {
+                try { ChatStore.changeItem(ctx, account, original, null); close() }
+                catch (c: CancellationException) { throw c }
+                catch (e: Exception) { error = e.localizedMessage ?: "Couldn't delete this item." }
+                finally { busy = false }
+            }
+        }) { Text("Delete") } }, dismissButton = { TextButton(onClick = { deleting = false }) { Text("Cancel") } })
     fun canClose(): Boolean {
         if (busy) return false
         if (edited) confirmDiscard = true
@@ -270,7 +285,7 @@ private val collectionDraftSaver = Saver<CollectionDraft, String>(
         Column(Modifier.fillMaxWidth().imePadding().navigationBarsPadding().verticalScroll(rememberScrollState())
             .padding(horizontal = 18.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (original != null) "Edit reminder" else if (reminder) "New reminder" else "Add item",
+                Text(if (original != null) (if (reminder) "Edit reminder" else "Edit item") else if (reminder) "New reminder" else "Add item",
                     Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 IconButton(onClick = { if (canClose()) close() }, enabled = !busy) { Icon(Icons.Outlined.Close, "Close") }
             }
@@ -279,6 +294,12 @@ private val collectionDraftSaver = Saver<CollectionDraft, String>(
                 singleLine = true, enabled = !busy, isError = title.trim().length > 240)
             LaunchedEffect(Unit) { focus.requestFocus() }
             if (naming) TextField(newName, { update(draft.copy(newName = it)) }, Modifier.fillMaxWidth(), placeholder = { Text("New list name") }, singleLine = true, enabled = !busy)
+            if (original != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                original.optString("sourceNote").takeIf { it.isNotEmpty() }?.let { CloudNotebook.localSourceId(ctx, account, it) }?.let { local ->
+                    if (openNote != null) TextButton(onClick = { openNote(local) }, enabled = !busy) { Text("Original note") }
+                }
+                if (!reminder) TextButton(onClick = { deleting = true }, enabled = !busy) { Text("Delete item", color = MaterialTheme.colorScheme.error) }
+            }
             if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
@@ -303,8 +324,9 @@ private val collectionDraftSaver = Saver<CollectionDraft, String>(
                     error = ""
                     work.launch {
                         try {
-                            if (original != null) ChatStore.editReminder(ctx, account, original, title, due)
-                            else ChatStore.createItem(ctx, account, id, title, destination, due.takeIf { reminder })
+                            if (original != null && !reminder) ChatStore.changeItem(ctx, account, original, JSONObject().put("title", title.trim()).put("list", destination))
+                            else if (original != null) ChatStore.editReminder(ctx, account, original, title, due)
+                            else ChatStore.createItem(ctx, account, id, title, destination, due.takeIf { reminder }, sourceNote)
                             if (original == null) ctx.book().edit().remove(storageKey).apply()
                             saved(destination)
                         } catch (c: CancellationException) { throw c }
@@ -328,5 +350,34 @@ private val collectionDraftSaver = Saver<CollectionDraft, String>(
         dialog.setOnDismissListener { picker = "" }
         dialog.show()
         onDispose { dialog.setOnDismissListener(null); dialog.dismiss() }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun NewListSheet(ctx: Context, account: CloudAccount, close: () -> Unit, saved: (String) -> Unit) {
+    var name by rememberSaveable { mutableStateOf("") }
+    var lines by rememberSaveable { mutableStateOf("") }
+    val request = rememberSaveable(name, lines) { UUID.randomUUID().toString() }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val work = rememberCoroutineScope()
+    val titles = lines.lineSequence().map(String::trim).filter(String::isNotEmpty).toList()
+    ModalBottomSheet(onDismissRequest = { if (!busy) close() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { !busy || it != SheetValue.Hidden })) {
+        Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("New list", style = MaterialTheme.typography.titleLarge)
+            OutlinedTextField(name, { name = it; error = null }, Modifier.fillMaxWidth(), label = { Text("List name") }, singleLine = true, enabled = !busy)
+            OutlinedTextField(lines, { lines = it; error = null }, Modifier.fillMaxWidth(), label = { Text("Items, one per line (optional)") }, minLines = 2, maxLines = 5, enabled = !busy)
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            Button(modifier = Modifier.align(Alignment.End), enabled = !busy && name.trim().length in 1..80 && titles.size <= 100 && titles.all { it.length <= 240 }, onClick = {
+                busy = true
+                work.launch {
+                    try { ChatStore.createList(ctx, account, request, name.trim(), titles); saved(name.trim()) }
+                    catch (c: CancellationException) { throw c }
+                    catch (e: Exception) { error = e.localizedMessage ?: "Couldn't create the list." }
+                    finally { busy = false }
+                }
+            }) { Text("Create list") }
+        }
     }
 }

@@ -109,6 +109,7 @@ struct NoteActions: Decodable {
 }
 
 struct ChatItem: Codable, Identifiable, Equatable {
+    var sourceNote: String?
     let id: String
     let list: String
     let title: String
@@ -135,6 +136,10 @@ struct ChatState: Codable, PagedConversation {
     var expandedHistory: Bool?
     var turns: [ChatTurn] = []
     var items: [ChatItem] = []
+    var lists: [String]?
+    var listNames: [String] {
+        Set((lists ?? []) + items.filter { !$0.isReminder }.map(\.list)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
 }
 
 final class CloudTransport: NSObject, URLSessionTaskDelegate {

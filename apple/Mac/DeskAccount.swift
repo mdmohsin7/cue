@@ -481,16 +481,30 @@ enum DeskCredentials {
         await loadConversation()
     }
 
-    func reschedule(_ item: ChecklistItem, to date: Date) async throws {
+    func reschedule(_ item: ChecklistItem, to date: Date, title: String? = nil) async throws {
         guard let account = session else { throw AccountError.expired }
-        try await api.reschedule(item, to: date, account: account)
+        try await api.reschedule(item, to: date, title: title, account: account)
         guard session == account else { throw CancellationError() }
         await loadConversation()
     }
 
-    func createItem(id: UUID, title: String, list: String, due: Date?) async throws {
+    func createList(id: UUID, name: String, titles: [String]) async throws {
         guard let account = session else { throw AccountError.expired }
-        _ = try await api.createItem(id: id, title: title, list: list, due: due, account: account)
+        try await api.createList(id: id, name: name, titles: titles, account: account)
+        guard session == account else { throw CancellationError() }
+        await loadConversation()
+    }
+
+    func changeListItem(_ item: ChecklistItem, change: [String:String]?) async throws {
+        guard let account = session else { throw AccountError.expired }
+        try await api.changeListItem(item, change: change, account: account)
+        guard session == account else { throw CancellationError() }
+        await loadConversation()
+    }
+
+    func createItem(id: UUID, title: String, list: String, due: Date?, sourceNote: String? = nil) async throws {
+        guard let account = session else { throw AccountError.expired }
+        _ = try await api.createItem(id: id, title: title, list: list, due: due, sourceNote: sourceNote, account: account)
         guard session == account else { throw CancellationError() }
         await loadConversation()
     }

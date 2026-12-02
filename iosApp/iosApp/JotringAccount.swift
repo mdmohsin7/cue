@@ -343,16 +343,34 @@ import UIKit
         if chatRead == read && session?.token == active.token { reminderStatus = notice }
     }
 
-    func createItem(id: String, title: String, list: String, due: Date?) async throws -> ChatItem {
+    func createList(id: UUID, name: String, titles: [String]) async throws {
+        guard let active = session else { throw CloudIssue.noAccount }
+        struct Request: Encodable { let id: UUID; let name: String; let titles: [String] }
+        _ = try await authenticated("v1/lists/create", JSONEncoder().encode(Request(id: id, name: name, titles: titles)), account: active)
+        try await reloadChat()
+    }
+
+    func changeListItem(_ item: ChatItem, title: String? = nil, list: String? = nil) async throws {
+        guard let active = session else { throw CloudIssue.noAccount }
+        let change: Any
+        if let title, let list { change = ["title": title, "list": list] } else { change = NSNull() }
+        let body: [String:Any] = ["id":item.id, "previousTitle":item.title, "previousList":item.list, "change":change]
+        _ = try await authenticated("v1/items/change", JSONSerialization.data(withJSONObject: body), account: active)
+        try await reloadChat()
+    }
+
+    func createItem(id: String, title: String, list: String, due: Date?, sourceNote: String? = nil) async throws -> ChatItem {
         guard let active = session else { throw CloudIssue.noAccount }
         struct Create: Encodable {
             let id: String
             let title: String
             let list: String
             let due_at: Int64?
-            enum CodingKeys: String, CodingKey { case id, title, list, due_at }
+            let sourceNote: String?
+            enum CodingKeys: String, CodingKey { case id, title, list, due_at, sourceNote }
             func encode(to encoder: Encoder) throws {
                 var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encodeIfPresent(sourceNote, forKey: .sourceNote)
                 try box.encode(id, forKey: .id)
                 try box.encode(title, forKey: .title)
                 try box.encode(list, forKey: .list)
@@ -360,7 +378,7 @@ import UIKit
             }
         }
         struct Result: Decodable { let item: ChatItem }
-        let body = Create(id: id, title: title, list: list, due_at: due.map { Int64($0.timeIntervalSince1970 * 1000) })
+        let body = Create(id: id, title: title, list: list, due_at: due.map { Int64($0.timeIntervalSince1970 * 1000) }, sourceNote: sourceNote)
         let data = try await authenticated("v1/items/create", JSONEncoder().encode(body), account: active)
         let item = try JSONDecoder().decode(Result.self, from: data).item
         // A retried request returns its original receipt, even if the item has since changed.

@@ -87,7 +87,7 @@ internal data class SavedCaptureSections(
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable internal fun Editor(ctx: Context, entry: Entry, playback: RecordingPlayback, fresh: Boolean, openList: (String) -> Unit,
+@Composable internal fun Editor(ctx: Context, entry: Entry, playback: RecordingPlayback, fresh: Boolean,
     close: () -> Unit) {
     var editing by rememberSaveable { mutableStateOf(fresh) }
     var baseline by rememberSaveable(entry.id) { mutableStateOf(entry.text) }
@@ -98,6 +98,9 @@ internal data class SavedCaptureSections(
     fun leaveEditor() {
         if (editing && !fresh && draft != entry.text) confirmDiscard = true else close()
     }
+    var conversion by rememberSaveable(entry.id) { mutableStateOf<Boolean?>(null) }
+    var linkedRevision by remember { mutableIntStateOf(0) }
+    var passage by remember(entry.text) { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(entry.text)) }
     var menu by remember { mutableStateOf(false) }
     var choosingProvider by rememberSaveable { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
@@ -157,6 +160,10 @@ internal data class SavedCaptureSections(
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             if (entry.text.isNotBlank()) {
                                 CloudNotebook.active(ctx)?.let {
+                                    if (entry.dictationTarget == null) {
+                                        DropdownMenuItem(text = { Text("Remind me") }, onClick = { menu = false; conversion = true })
+                                        DropdownMenuItem(text = { Text("Add to list") }, onClick = { menu = false; conversion = false })
+                                    }
                                     DropdownMenuItem(text = { Text("Summarize") }, enabled = !working, onClick = {
                                         menu = false; working = true; issue = ""
                                         scope.launch {
@@ -237,8 +244,12 @@ internal data class SavedCaptureSections(
                         SelectionContainer { Text(page.annotation) }
                     }
                     OriginalPageLink(page)
-                } else if (entry.text.isNotBlank()) SelectionContainer { Text(entry.text, style = MaterialTheme.typography.titleLarge) }
-                NoteActions(ctx, entry.id, openList)
+                } else if (entry.text.isNotBlank()) BasicTextField(
+                    value = passage, onValueChange = { passage = it }, readOnly = true,
+                    textStyle = MaterialTheme.typography.titleLarge.copy(color = colors.onSurface),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                key(linkedRevision) { NoteActions(ctx, entry.id) }
                 if (clip != null) {
                     if (entry.text.isBlank()) OutlinedButton(enabled = !working, onClick = ::transcribe) {
                         Text(if (!provider.configured(ctx)) "Set up transcription" else if (clip in listOf("silent", "failed")) "Retry transcription" else "Transcribe")
@@ -255,6 +266,18 @@ internal data class SavedCaptureSections(
                 Text(issue.ifEmpty { delivery }, style = MaterialTheme.typography.bodySmall)
             }
         }
+    }
+    conversion?.let { reminder ->
+        val account = CloudAccount.read(ctx)
+        val remote = account?.let { CloudNotebook.noteActionId(ctx, it, entry.id) }
+        if (account != null && remote != null) {
+            val selected = passage.selection
+            CreateItemSheet(ctx, account, reminder, ChatStore.listNames(ctx, account.owner), null, null, { conversion = null },
+                sourceNote = remote, initialTitle = if (selected.collapsed) entry.text else entry.text.substring(selected.min, selected.max)) {
+                conversion = null
+                linkedRevision++
+            }
+        } else LaunchedEffect(entry.id) { conversion = null; issue = "Sync this note before adding an item." }
     }
     if (confirmDiscard) AlertDialog(onDismissRequest = { confirmDiscard = false },
         title = { Text("Discard your edits?") },

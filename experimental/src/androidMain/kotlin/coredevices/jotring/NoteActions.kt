@@ -28,7 +28,7 @@ import org.json.JSONObject
 import java.text.DateFormat
 import java.util.Date
 
-@Composable internal fun NoteActions(ctx: Context, local: String, openList: (String) -> Unit) {
+@Composable internal fun NoteActions(ctx: Context, local: String) {
     val prefs = ctx.book()
     var revision by remember(local) { mutableIntStateOf(0) }
     DisposableEffect(local, prefs) {
@@ -41,11 +41,11 @@ import java.util.Date
     val remote = CloudNotebook.noteActionId(ctx, account, local) ?: return
     val awaiting = prefs.contains("cloud.captureVersion.$local")
     val unsynced = prefs.contains("cloud.dirty.$local")
-    key(account.scope, remote) { LinkedActions(ctx, account, remote, local, awaiting, unsynced, openList) }
+    key(account.scope, remote) { LinkedActions(ctx, account, remote, local, awaiting, unsynced) }
 }
 
 @Composable private fun LinkedActions(ctx: Context, account: CloudAccount, remote: String, local: String, awaitingUpload: Boolean,
-    unsynced: Boolean, openList: (String) -> Unit) {
+    unsynced: Boolean) {
     val prefs = ctx.book()
     val cache = "cloud.actions.${account.owner}.$local"
     var response by remember { mutableStateOf(prefs.getString(cache, null)?.let { runCatching { JSONObject(it) }.getOrNull() }) }
@@ -150,7 +150,7 @@ import java.util.Date
                 val title = item.getString("title")
                 val done = item.getBoolean("done")
                 Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
-                    Row(Modifier.fillMaxWidth().clickable { if (due) editing = item else openList(item.getString("list")) }
+                    Row(Modifier.fillMaxWidth().clickable { editing = item }
                         .heightIn(min = 56.dp).padding(start = 2.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = done, onCheckedChange = { change(false, item) }, enabled = !busy,
                             modifier = Modifier.semantics { contentDescription = if (done) "Reopen $title" else "Complete $title" })
@@ -163,7 +163,7 @@ import java.util.Date
                             updateReminder(title, item.getLong("due_at"), item.getString("id"))
                         }, enabled = !busy) { Text("Undo") }
                         Icon(if (due) Icons.Outlined.Schedule else Icons.Outlined.ChevronRight,
-                            if (due) "Edit reminder" else "Open list", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (due) "Edit reminder" else "Edit item", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -185,7 +185,7 @@ import java.util.Date
         }
     }
     editing?.let { original ->
-        CreateItemSheet(ctx, account, true, emptyList(), null, original, { editing = null }) {
+        CreateItemSheet(ctx, account, !original.isNull("due_at"), ChatStore.listNames(ctx, account.owner), null, original, { editing = null; reload++ }) {
             editing = null
             reload++
         }
