@@ -338,6 +338,11 @@ enum CaptureKind: String, Codable {
     case note, todo, reminder
 }
 
+struct SavedNoteSummary: Codable, Equatable {
+    let summary: String
+    let sourceText: String
+}
+
 struct Capture: Codable, Identifiable, Equatable {
     let id: String
     let created: Date
@@ -347,6 +352,7 @@ struct Capture: Codable, Identifiable, Equatable {
     var dictationTarget: DictationTarget?
     var isDictation: Bool { dictationTarget == .iphone || dictationTarget == .mac }
     var imageDescription: String?
+    var savedSummary: SavedNoteSummary?
     var audioOnly: Bool?
     var done = false
     var due: Date?

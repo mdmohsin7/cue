@@ -105,6 +105,17 @@ internal data class SavedCaptureSections(
     var choosingProvider by rememberSaveable { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var summary by remember(entry.id) { mutableStateOf<String?>(null) }
+    val summaryAccount = CloudAccount.read(ctx)
+    val summaryID = summaryAccount?.let { CloudNotebook.noteActionId(ctx, it, entry.id) }
+    var savedSummary by remember(summaryAccount?.scope, summaryID, entry.savedSummary) { mutableStateOf(entry.savedSummary?.let { org.json.JSONObject(it) }) }
+    var summaryRead by remember(entry.id) { mutableIntStateOf(0) }
+    LaunchedEffect(summaryAccount?.scope, summaryID, summaryRead) {
+        if (summaryAccount != null && summaryID != null) {
+            try { savedSummary = ChatStore.noteSummary(ctx, summaryAccount, summaryID, entry.text, false) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* Preserve the current summary while offline. */ }
+        }
+    }
     var working by remember { mutableStateOf(false) }
     var issue by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
@@ -164,12 +175,15 @@ internal data class SavedCaptureSections(
                                         DropdownMenuItem(text = { Text("Remind me") }, onClick = { menu = false; conversion = true })
                                         DropdownMenuItem(text = { Text("Add to list") }, onClick = { menu = false; conversion = false })
                                     }
-                                    DropdownMenuItem(text = { Text("Summarize") }, enabled = !working, onClick = {
+                                    DropdownMenuItem(text = { Text(if (savedSummary != null && savedSummary?.optString("sourceText") != entry.text) "Update summary" else "Summarize") }, enabled = !working && savedSummary?.optString("sourceText") != entry.text, onClick = {
                                         menu = false; working = true; issue = ""
                                         scope.launch {
                                             try {
                                                 val account = requireNotNull(CloudAccount.read(ctx)) { "Sign in to summarize a note." }
-                                                summary = ChatStore.summary(ctx, account, entry.text)
+                                                if (summaryID != null) {
+                                                    savedSummary = ChatStore.noteSummary(ctx, account, summaryID, entry.text, true)
+                                                    summaryRead++
+                                                } else summary = ChatStore.summary(ctx, account, entry.text)
                                             } catch (cancel: CancellationException) { throw cancel }
                                             catch (error: Exception) { issue = error.localizedMessage ?: "Couldn’t summarize this note." }
                                             finally { working = false }
@@ -249,6 +263,21 @@ internal data class SavedCaptureSections(
                     textStyle = MaterialTheme.typography.titleLarge.copy(color = colors.onSurface),
                     modifier = Modifier.fillMaxWidth()
                 )
+                savedSummary?.let { saved ->
+                    Text("Summary", style = MaterialTheme.typography.titleMedium)
+                    SelectionContainer { Text(saved.getString("summary")) }
+                    if (saved.getString("sourceText") != entry.text && summaryAccount != null && summaryID != null) {
+                        TextButton(enabled = !working, onClick = {
+                            working = true
+                            scope.launch {
+                                try { savedSummary = ChatStore.noteSummary(ctx, summaryAccount, summaryID, entry.text, true); summaryRead++ }
+                                catch (e: CancellationException) { throw e }
+                                catch (e: Exception) { issue = e.localizedMessage ?: "Couldn’t update the summary." }
+                                finally { working = false }
+                            }
+                        }) { Text("Update summary") }
+                    }
+                }
                 key(linkedRevision) { NoteActions(ctx, entry.id) }
                 if (clip != null) {
                     if (entry.text.isBlank()) OutlinedButton(enabled = !working, onClick = ::transcribe) {

@@ -52,6 +52,15 @@ export const legacyCapture = internalMutation({
   },
 });
 
+export const clearCaptureLink = internalMutation({
+  args: {id: v.id("chatItems")},
+  handler: async (ctx, {id}) => {
+    if (!["localhost", "127.0.0.1", "[::1]"].includes(new URL(process.env.CONVEX_SITE_URL!).hostname))
+      throw Error("Disposable loopback deployments only");
+    await ctx.db.patch(id, {captureSource: undefined});
+  },
+});
+
 export const seedHistory = internalMutation({
   args: { owner: v.string(), first: v.number(), last: v.number() },
   handler: async (ctx, { owner, first, last }) => {

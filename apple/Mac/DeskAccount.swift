@@ -43,8 +43,9 @@ struct DeskMirror: Codable {
         var note = AccountNote(id: id, text: deleted ? "" : text, created_at: current?.created_at ?? created ?? now,
                                updated_at: max(now, (current?.updated_at ?? 0) + 1), deleted: deleted)
         note.image_description = deleted ? nil : current?.image_description
-        notes[id] = note
         pending[id] = note
+        note.savedSummary = deleted ? nil : current?.savedSummary
+        notes[id] = note
     }
 }
 
@@ -431,6 +432,20 @@ enum DeskCredentials {
         }
     }
 
+    func respondToReminder(_ response: UNNotificationResponse) async {
+        guard let account = session,
+              let change = ReminderActions.change(response, prefix: reminderPrefix + file(account).lastPathComponent + ".") else { return }
+        do {
+            let receipt = try await api.respondToReminder(change, account: account)
+            guard session == account else { return }
+            await ReminderActions.apply(receipt, change: change, to: response.notification.request)
+        } catch {
+            if session == account { await ReminderActions.showFailure(response.notification.request) }
+            return
+        }
+        if session == account { await loadConversation() }
+    }
+
     private func updateReminders(_ items: [ChecklistItem], for account: AccountSession, request: UUID) async {
         let center = UNUserNotificationCenter.current()
         let prefix = reminderPrefix + file(account).lastPathComponent + "."
@@ -447,14 +462,20 @@ enum DeskCredentials {
         let wanted = Set(upcoming.map { prefix + $0.id })
         let pending = await center.pendingNotificationRequests()
         guard session == account, stateRequest == request else { return }
+        let delivered = await center.deliveredNotifications()
+        guard session == account, stateRequest == request else { return }
+        var active = [String: Int64]()
+        for item in items where !item.done { active[item.id] = item.due_at }
+        center.removeDeliveredNotifications(withIdentifiers: ReminderActions.obsolete(delivered, prefix: prefix, active: active))
         let existing = Dictionary(uniqueKeysWithValues: pending.map { ($0.identifier, $0) })
         center.removePendingNotificationRequests(withIdentifiers: existing.keys.filter { $0.hasPrefix(prefix) && !wanted.contains($0) })
         for item in upcoming {
             guard session == account, stateRequest == request, let due = item.due_at else { return }
             let id = prefix + item.id
-            if let old = existing[id]?.content, old.body == item.title, old.title == item.list,
+            if let old = existing[id]?.content, old.categoryIdentifier == ReminderActions.category, old.body == item.title, old.title == item.list,
                (old.userInfo["due"] as? NSNumber)?.int64Value == due, old.userInfo["itemId"] as? String == item.id { continue }
             let content = UNMutableNotificationContent()
+            content.categoryIdentifier = ReminderActions.category
             content.title = item.list
             content.body = item.title
             content.sound = .default
@@ -516,6 +537,29 @@ enum DeskCredentials {
         try await api.complete(item, account: account)
         guard session == account else { throw CancellationError() }
         await loadConversation()
+    }
+
+    private func library<T: Encodable>(_ path: String, _ request: T) async throws -> Data {
+        guard let account = session else { throw AccountError.expired }
+        let data = try await api.library(path, body: JSONEncoder().encode(request), account: account)
+        guard session == account else { throw CancellationError() }
+        return data
+    }
+
+    func searchItems(_ query: String) async throws -> [ChecklistItem] {
+        struct Results: Decodable { let items: [ChecklistItem] }
+        let data = try await library("v1/items/search", ["query":query])
+        return try JSONDecoder().decode(Results.self, from: data).items
+    }
+
+    func manageList(_ name: String, _ action: String, newName: String? = nil) async throws {
+        _ = try await library("v1/lists/manage", ManageListRequest(name: name, action: action, newName: newName))
+        await loadConversation()
+    }
+
+    func noteSummary(_ id: String, _ text: String, generate: Bool) async throws -> SavedNoteSummary? {
+        let data = try await library("v1/notes/summary", NoteSummaryRequest(id:id, text:text, generate:generate))
+        return try JSONDecoder().decode(NoteSummaryResponse.self, from: data).saved
     }
 
     func summarize(_ text: String) async throws -> String {

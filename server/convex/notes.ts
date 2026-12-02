@@ -17,6 +17,9 @@ function wire(n: Note & {image_description?: string}) {
     ...(n.image_description ? {image_description: n.image_description} : {}),
   };
 }
+function syncWire(n: Note & {image_description?: string; savedSummary?: {summary:string; sourceText:string}}) {
+  return {...wire(n), ...(!n.deleted && n.savedSummary && {savedSummary:n.savedSummary})};
+}
 export function recallText(note: Note & {image_description?: string}) {
   return note.image_description ? note.text + "\n\nWindow screenshot: " + note.image_description : note.text;
 }
@@ -65,7 +68,7 @@ export const sync = internalMutation({
         .unique();
       if (existing) storedNotes.set(n.id, existing);
       const winner = existing && !newer(n, existing) ? existing : n;
-      receiptBytes += encoder.encode(JSON.stringify(wire(winner))).length;
+      receiptBytes += encoder.encode(JSON.stringify(syncWire(winner))).length;
       if (receiptBytes > 1024 * 1024) return { oversized: true as const };
     }
     for (const n of incoming.values()) {
@@ -134,7 +137,7 @@ export const sync = internalMutation({
       }
       if (eligible) captureIds.push(docId);
       if (!changed) {
-        winners.set(n.id, wire(current));
+        winners.set(n.id, syncWire(current));
         continue;
       }
       revision++;
@@ -142,6 +145,7 @@ export const sync = internalMutation({
         if (n.deleted && stored.windowImage) await ctx.storage.delete(stored.windowImage);
         await ctx.db.replace(stored._id, {
           ...n,
+          ...(!n.deleted && stored.savedSummary && {savedSummary: stored.savedSummary}),
           ...(!n.deleted && stored.windowImage ? {windowImage: stored.windowImage, image_description: stored.image_description} : {}),
           revision,
           owner,
@@ -160,7 +164,7 @@ export const sync = internalMutation({
           attempt: 0,
         });
       }
-      winners.set(n.id, wire({ ...n, image_description: n.deleted ? undefined : stored?.image_description }));
+      winners.set(n.id, syncWire({ ...n, savedSummary: stored?.savedSummary, image_description: n.deleted ? undefined : stored?.image_description }));
     }
     if (revision !== (book?.revision ?? 0)) {
       if (book) await ctx.db.patch(book._id, { revision });
@@ -175,12 +179,12 @@ export const sync = internalMutation({
     let pageBytes = 0;
     const page = [];
     for (const row of rows.slice(0, 50)) {
-      const bytes = encoder.encode(JSON.stringify(wire(row))).length;
+      const bytes = encoder.encode(JSON.stringify(syncWire(row))).length;
       if (page.length && pageBytes + bytes > 512 * 1024) break;
       pageBytes += bytes;
       page.push(row);
     }
-    for (const row of page) winners.set(row.id, wire(row));
+    for (const row of page) winners.set(row.id, syncWire(row));
     return {
       cursor: page.at(-1)?.revision ?? cursor,
       captureIds,
@@ -236,6 +240,46 @@ export const recording = internalQuery({
   args: { owner: v.string(), id: v.string() },
   handler: (ctx, { owner, id }) => ctx.db.query("notes")
     .withIndex("by_owner_id", q => q.eq("owner", owner).eq("id", id)).unique(),
+});
+export const claimSummary = internalMutation({
+  args: {id: v.id("notes"), owner: v.string(), text:v.string(), lease:v.string()},
+  handler: async (ctx, {id, owner, text, lease}) => {
+    const row = await ctx.db.get(id);
+    if (!row || row.owner !== owner || row.deleted || row.text !== text) return "changed";
+    if (row.savedSummary?.sourceText === text) return "ready";
+    if (row.summaryLease && row.summaryLease.expires > Date.now()) return "busy";
+    await ctx.db.patch(id, {summaryLease:{id:lease, expires:Date.now()+120_000}});
+    return "claimed";
+  },
+});
+export const releaseSummary = internalMutation({
+  args: {id: v.id("notes"), lease:v.string()},
+  handler: async (ctx, {id,lease}) => {
+    const row = await ctx.db.get(id);
+    if (row?.summaryLease?.id === lease) await ctx.db.patch(id,{summaryLease:undefined});
+  },
+});
+export const saveSummary = internalMutation({
+  args: {id: v.id("notes"), owner: v.string(), text: v.string(), summary: v.string(), lease:v.string()},
+  handler: async (ctx, {id, owner, text, summary, lease}) => {
+    const note = await ctx.db.get(id);
+    if (!note || note.deleted || note.owner !== owner || note.text !== text) return null;
+    if (note.savedSummary?.sourceText === text) return note.savedSummary;
+    if (note.summaryLease?.id !== lease) return null;
+    const savedSummary = {summary, sourceText: text};
+    const book = await ctx.db.query("notebooks").withIndex("by_owner", q => q.eq("owner", owner)).unique();
+    if (!book) return null;
+    const revision = book.revision + 1;
+    await ctx.db.patch(book._id, {revision});
+    await ctx.db.patch(id, {savedSummary, revision, summaryLease:undefined});
+    if (process.env.JOTRING_EMBED_MODEL) {
+      const embedding = await ctx.db.query("embeddings").withIndex("by_note", q => q.eq("note", id)).unique();
+      if (embedding?.revision === note.revision && embedding.model === process.env.JOTRING_EMBED_MODEL)
+        await ctx.db.patch(embedding._id, {revision});
+      else await ctx.scheduler.runAfter(0, internal.models.indexNote, {id, revision, attempt:0});
+    }
+    return savedSummary;
+  },
 });
 export const readNote = internalQuery({
   args: { id: v.id("notes") },

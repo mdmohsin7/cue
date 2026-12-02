@@ -117,6 +117,7 @@ export const updateReminder = internalMutation({
       owner, id: "capture-time-" + note._id, title, list: "Reminders", due_at: due,
     });
     if (!result.item) return result.error ?? "changed";
+    await ctx.db.patch(result.item.id, {captureSource: note.id});
     await ctx.db.patch(turn._id, { pending: undefined, reminderDraft: undefined,
       answer: "Reminder set for " + localTime(due, note.captureZone ?? "UTC") + " · " + title,
       item_changes: [...(turn.item_changes ?? []), { ...result.item, removed: false }] });
@@ -232,7 +233,7 @@ export const claim = internalMutation({
       captureJob: job,
     });
     const recentItems = await ctx.db.query("chatItems")
-      .withIndex("by_owner_done_updated", q => q.eq("owner", note.owner).eq("done", false))
+      .withIndex("by_owner_visible_done", q => q.eq("owner", note.owner).eq("archived", undefined).eq("done", false))
       .order("desc").take(100);
     return {
       capacityPlan: planExpired ? undefined : note.capacityPlan,

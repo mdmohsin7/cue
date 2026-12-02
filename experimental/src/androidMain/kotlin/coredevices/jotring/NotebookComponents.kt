@@ -59,7 +59,7 @@ import coredevices.ring.R
     BackHandler(enabled = active) { cancel() }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         TextField(query, update, modifier = Modifier.weight(1f).focusRequester(requester).onFocusChanged { focused = it.isFocused },
-            singleLine = true, shape = CircleShape, placeholder = { Text("Search notes") },
+            singleLine = true, shape = CircleShape, placeholder = { Text("Search library") },
             leadingIcon = { if (active) IconButton(onClick = ::cancel) {
                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Close search")
             } else Icon(Icons.Outlined.Search, null) },

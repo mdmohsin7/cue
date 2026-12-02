@@ -3,10 +3,12 @@ import CoreImage.CIFilterBuiltins
 import UserNotifications
 
 fileprivate final class ReminderDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+    @MainActor static weak var account: DeskAccount?
     fileprivate static var openingReminders = false
     fileprivate static var reminderID: String?
     static let opened = Notification.Name("JotringOpenReminders")
     func applicationDidFinishLaunching(_ notification: Notification) {
+        ReminderActions.register()
         UNUserNotificationCenter.current().delegate = self
     }
 
@@ -17,6 +19,13 @@ fileprivate final class ReminderDelegate: NSObject, NSApplicationDelegate, UNUse
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completion: @escaping () -> Void) {
+        if response.actionIdentifier != UNNotificationDefaultActionIdentifier {
+            Task { @MainActor in
+                await Self.account?.respondToReminder(response)
+                completion()
+            }
+            return
+        }
         DispatchQueue.main.async {
             NSApp.activate(ignoringOtherApps: true)
             Self.openingReminders = true
@@ -38,6 +47,7 @@ struct JotringApp: App {
 
     @MainActor init() {
         let account = DeskAccount()
+        ReminderDelegate.account = account
         let inbox = Inbox()
         inbox.ringControls.savePage = { try account.saveCapture($0) }
         inbox.ringControls.annotatePage = { id, words, receipt in
@@ -311,6 +321,8 @@ struct DeskNotebook: View {
     @ObservedObject var inbox: Inbox
     @ObservedObject var account: DeskAccount
     @State private var page = DeskPage.notes
+    @Namespace private var sidebarSelection
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selectedItem: String?
     @State private var chatDraft = ""
     @AppStorage("JotringAccountWelcomeComplete") private var welcomeComplete = false
@@ -488,7 +500,7 @@ struct DeskNotebook: View {
         let selected = page == destination
         return Button {
             selectedItem = nil
-            page = destination
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { page = destination }
             cloudNote = nil
             reading = nil
             search = ""
@@ -500,9 +512,12 @@ struct DeskNotebook: View {
                 Text(title).font(.system(size: 14, weight: selected ? .semibold : .regular)).lineLimit(1).fixedSize(horizontal: true, vertical: false)
                 Spacer()
             }.padding(.horizontal, 10).frame(height: 34).contentShape(Rectangle())
-                .background(selected ? DeskStyle.selection : .clear, in: RoundedRectangle(cornerRadius: 7))
-                .overlay(alignment: .leading) {
-                    if selected { Capsule().fill(IndexStyle.accent).frame(width: 3, height: 16) }
+                .background {
+                    if selected {
+                        RoundedRectangle(cornerRadius: 7).fill(DeskStyle.selection)
+                            .overlay(alignment: .leading) { Capsule().fill(IndexStyle.accent).frame(width: 3, height: 16) }
+                            .matchedGeometryEffect(id: "selectedPage", in: sidebarSelection)
+                    }
                 }
         }.buttonStyle(DeskRowStyle()).accessibilityLabel(title).accessibilityAddTraits(selected ? .isSelected : [])
     }
