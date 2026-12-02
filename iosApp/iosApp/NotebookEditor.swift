@@ -278,6 +278,9 @@ struct NotebookEditor: View {
     @ObservedObject private var account = JotringAccount.shared
     @State private var confirmDelete = false
     @State private var sharing = false
+    @State private var conversion: NotebookSection?
+    @State private var actionRevision = 0
+    @State private var selectedPassage = ""
     @State private var webhookConfigured = false
     @State private var sending = false
     @State private var deliveryStatus = ""
@@ -386,12 +389,11 @@ struct NotebookEditor: View {
                                 if let capture = SavedCaptureNote(id: entry.id, text: entry.text) {
                                     SavedCaptureDetail(note: capture)
                                 } else {
-                                    Text(entry.text).font(.title2).lineSpacing(3)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .textSelection(.enabled)
+                                    SelectableNoteText(text: entry.text, selection: $selectedPassage)
                                 }
                             }
                         }
+                        .id(actionRevision)
                         if summarizing { ProgressView("Summarizing…") }
                         if let summary {
                             VStack(alignment: .leading, spacing: 8) {
@@ -440,6 +442,10 @@ struct NotebookEditor: View {
                         Menu {
                             if audioOnlyView { Button(action: startEditing) { Label("Add text", systemImage: "pencil") } }
                             if !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                if let active = account.session, notebook.cloudScope == active.scope, !entry.isDictation {
+                                    Button { conversion = .reminders } label: { Label("Remind me", systemImage: "bell") }
+                                    Button { conversion = .lists } label: { Label("Add to list", systemImage: "checklist") }
+                                }
                                 if account.session != nil {
                                     Button {
                                         let original = entry.text
@@ -482,7 +488,14 @@ struct NotebookEditor: View {
                 }
             }
             .onChange(of: entry.text) { _ in summary = nil }
-            .onChange(of: account.session?.generation) { _ in summary = nil }
+            .onChange(of: account.session?.generation) { _ in summary = nil; conversion = nil; selectedPassage = "" }
+            .sheet(item: $conversion) { destination in
+                NewCollectionItem(reminder: destination == .reminders, initialList: nil, names: account.chat.listNames,
+                                  sourceNote: entry.id, initialTitle: selectedPassage.isEmpty ? entry.text : selectedPassage) { _ in
+                    conversion = nil
+                    actionRevision += 1
+                }
+            }
             .sheet(isPresented: $sharing) { NoteShareSheet(text: entry.text) }
             .sheet(isPresented: $choosingProvider) {
                 NavigationView {
@@ -577,5 +590,41 @@ struct NotebookEditor: View {
         }
         if isNew { UserDefaults.standard.removeObject(forKey: draftKey); dismiss() }
         else { entry = value; editing = false; issue = nil }
+    }
+}
+
+private struct SelectableNoteText: UIViewRepresentable {
+    let text: String
+    @Binding var selection: String
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var selection: Binding<String>
+        init(_ selection: Binding<String>) { self.selection = selection }
+        func textViewDidChangeSelection(_ view: UITextView) {
+            if let range = view.selectedTextRange { selection.wrappedValue = view.text(in: range) ?? "" }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator($selection) }
+    func makeUIView(context: Context) -> UITextView {
+        let view = UITextView()
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.isEditable = false
+        view.isScrollEnabled = false
+        view.backgroundColor = .clear
+        view.textContainerInset = .zero
+        view.textContainer.lineFragmentPadding = 0
+        view.font = .preferredFont(forTextStyle: .title2)
+        view.adjustsFontForContentSizeCategory = true
+        view.delegate = context.coordinator
+        return view
+    }
+    func updateUIView(_ view: UITextView, context: Context) {
+        if view.text != text { view.text = text }
+    }
+    @available(iOS 16.0, *)
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
+        guard let width = proposal.width else { return nil }
+        return uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
     }
 }

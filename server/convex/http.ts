@@ -212,21 +212,40 @@ nativePost("/v1/vocabulary", async (ctx, owner, { rules }) => {
   return result ? json({ rules: result }) : json({ error: "Vocabulary has reached its limit" }, 409);
 });
 nativePost("/v1/chat/state", async (ctx, owner) => {
-  const {turns,items,older_before}=await ctx.runQuery(internal.chatStore.snapshot,{owner,context:false});
-  return json({turns,items,...(older_before != null && {older_before})});
+  const {turns,items,lists,older_before}=await ctx.runQuery(internal.chatStore.snapshot,{owner,context:false});
+  return json({turns,items,lists,...(older_before != null && {older_before})});
 });
 nativePost("/v1/chat/history", async (ctx, owner, {before}) => {
   if (typeof before !== "number" || !Number.isSafeInteger(before) || before <= 0)
     return json({error: "Invalid history cursor"}, 400);
   return json(await ctx.runQuery(internal.chatStore.history, {owner, before}));
 });
-nativePost("/v1/items/create",async(ctx,owner,{id,title,list,due_at})=>{
+nativePost("/v1/items/create",async(ctx,owner,{id,title,list,due_at,sourceNote})=>{
+  if(sourceNote !== undefined && (typeof sourceNote !== "string" || !sourceNote || sourceNote.length > 192)) return json({error:"Invalid source note"},400);
   if(typeof id!=="string"||!id.trim()||id.length>192||typeof title!=="string"||!title.trim()||title.trim().length>240||
      typeof list!=="string"||!list.trim()||list.trim().length>80||!(due_at===null||timestamp(due_at))) return json({error:"Invalid item"},400);
-  const result=await ctx.runMutation(internal.chatStore.createItem,{owner,id,title:title.trim(),list:list.trim(),due_at});
+  const result=await ctx.runMutation(internal.chatStore.createItem,{owner,id,title:title.trim(),list:list.trim(),due_at,sourceNote});
+  if(result.error==="note")return json({error:"Sync the source note before adding this item"},409);
   if(result.item)return json({item:result.item});
   if(result.error==="past")return json({error:"Choose a future time"},400);
   return json({error:result.error==="capacity"?"Open item limit reached":"This ID already belongs to another item request"},409);
+});
+nativePost("/v1/items/change", async (ctx, owner, {id, previousTitle, previousList, change}) => {
+  if (typeof id !== "string" || id.length > 192 || typeof previousTitle !== "string" || typeof previousList !== "string" ||
+    (change !== null && (!object(change) || typeof change.title !== "string" || !change.title.trim() || change.title.trim().length > 240 ||
+      typeof change.list !== "string" || !change.list.trim() || change.list.trim().length > 80))) return json({error:"Invalid list item"}, 400);
+  const result = await ctx.runMutation(internal.chatStore.changeListItem, {owner, id, previousTitle, previousList,
+    change: change === null ? null : {title: String(change.title).trim(), list: String(change.list).trim()}});
+  if (result === "missing") return json({error:"Item no longer available"}, 404);
+  if (result === "changed") return json({error:"Item changed on another device. Reopen it to edit."}, 409);
+  return json({ok:true});
+});
+nativePost("/v1/lists/create", async (ctx, owner, {id, name, titles}) => {
+  if (typeof id !== "string" || !id || id.length > 192 || typeof name !== "string" || !name.trim() || name.trim().length > 80 ||
+    !Array.isArray(titles) || titles.length > 100 || titles.some(t => typeof t !== "string" || !t.trim() || t.trim().length > 240))
+    return json({error:"Use a list name up to 80 characters and items up to 240 characters each"}, 400);
+  const error = await ctx.runMutation(internal.chatStore.createList, {owner, id, name: name.trim(), titles: titles.map(t => t.trim())});
+  return error ? json({error}, 409) : json({ok:true});
 });
 nativePost("/v1/reminders/edit", async (ctx, owner, {id, title, due_at, previousTitle, previousDue}) => {
   if (typeof id !== "string" || !id || id.length > 192 || typeof title !== "string" || !title.trim() ||

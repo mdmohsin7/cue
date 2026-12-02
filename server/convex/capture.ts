@@ -84,7 +84,19 @@ export const updateReminder = internalMutation({
   args: { owner: v.string(), id: v.string(), due: v.number(), item: v.optional(v.string()), title: v.string() },
   handler: async (ctx, { owner, id, due, item, title }): Promise<string | null> => {
     const note = await byWireID(ctx, owner, id);
-    if (!note || note.deleted || !note.captureTurn) return "missing";
+    if (!note || note.deleted) return "missing";
+    if (item) {
+      const key = ctx.db.normalizeId("chatItems", item);
+      const manual = key && await ctx.db.get(key);
+      if (manual?.sourceNote === id && manual.owner === owner) {
+        if (manual.done || manual.due_at !== due || manual.title !== title) return "changed";
+        await ctx.db.delete(manual._id);
+        const book = await ctx.db.query("chatBooks").withIndex("by_owner", q => q.eq("owner", owner)).unique();
+        if (book) await ctx.db.patch(book._id, {revision: book.revision + 1});
+        return null;
+      }
+    }
+    if (!note.captureTurn) return "missing";
     const turn = await ctx.db.get(note.captureTurn);
     if (!turn || turn.owner !== owner) return "missing";
     if (item) {
@@ -133,7 +145,13 @@ export const snapshot = internalMutation({
       );
       await ctx.db.patch(note._id, { captureRun: run, captureJob: job });
     }
-    return view(ctx, note, receipt);
+    const result = await view(ctx, note, receipt);
+    if (!note || note.deleted) return result;
+    const manual = await ctx.db.query("chatItems").withIndex("by_owner_note", q => q.eq("owner", owner).eq("sourceNote", id)).collect();
+    return {...result, items: [...result.items, ...manual.map(row => ({
+      id: row._id, title: row.title, list: row.list, due_at: row.due_at, done: row.done, sourceNote: id,
+    }))]};
+
   },
 });
 export async function cancelPending(

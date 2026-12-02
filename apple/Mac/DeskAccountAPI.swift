@@ -56,6 +56,7 @@ struct ChecklistItem: Codable, Identifiable, Equatable {
     let due_at: Int64?
     let done: Bool
     var removed: Bool?
+    var sourceNote: String?
 }
 
 struct NoteActions: Decodable {
@@ -77,6 +78,10 @@ struct DeskConversation: Decodable, PagedConversation {
     var expandedHistory: Bool?
     var turns: [ChatTurn] = []
     var items: [ChecklistItem] = []
+    var lists: [String]?
+    var listNames: [String] {
+        Set((lists ?? []) + items.filter { $0.due_at == nil }.map(\.list)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
 }
 
 struct SyncPage: Decodable {
@@ -251,18 +256,31 @@ final class DeskAccountAPI: NSObject, URLSessionTaskDelegate {
         _ = try await post("v1/notes/reminder", base: account.server, token: account.token, body: body)
     }
 
-    func reschedule(_ item: ChecklistItem, to date: Date, account: AccountSession) async throws {
+    func reschedule(_ item: ChecklistItem, to date: Date, title: String? = nil, account: AccountSession) async throws {
         guard let previousDue = item.due_at else { throw AccountError.message("This item has no reminder.") }
         struct Edit: Encodable { let id, title, previousTitle: String; let due_at, previousDue: Int64 }
-        let edit = Edit(id: item.id, title: item.title, previousTitle: item.title,
+        let edit = Edit(id: item.id, title: title ?? item.title, previousTitle: item.title,
                         due_at: Int64(date.timeIntervalSince1970 * 1000), previousDue: previousDue)
         _ = try await post("v1/reminders/edit", base: account.server, token: account.token,
                            body: JSONEncoder().encode(edit))
     }
 
-    func createItem(id: UUID, title: String, list: String, due: Date?, account: AccountSession) async throws -> ChecklistItem {
+    func createList(id: UUID, name: String, titles: [String], account: AccountSession) async throws {
+        struct Request: Encodable { let id: UUID; let name: String; let titles: [String] }
+        _ = try await post("v1/lists/create", base: account.server, token: account.token,
+                           body: JSONEncoder().encode(Request(id: id, name: name, titles: titles)))
+    }
+
+    func changeListItem(_ item: ChecklistItem, change: [String:String]?, account: AccountSession) async throws {
+        let body: [String:Any] = ["id": item.id, "previousTitle": item.title, "previousList": item.list, "change": change as Any? ?? NSNull()]
+        _ = try await post("v1/items/change", base: account.server, token: account.token,
+                           body: JSONSerialization.data(withJSONObject: body))
+    }
+
+    func createItem(id: UUID, title: String, list: String, due: Date?, sourceNote: String? = nil, account: AccountSession) async throws -> ChecklistItem {
         let dueValue: Any = due.map { NSNumber(value: Int64($0.timeIntervalSince1970 * 1000)) } as Any? ?? NSNull()
-        let body: [String: Any] = ["id": id.uuidString, "title": title, "list": list, "due_at": dueValue]
+        var body: [String: Any] = ["id": id.uuidString, "title": title, "list": list, "due_at": dueValue]
+        body["sourceNote"] = sourceNote
         let (data, _) = try await post("v1/items/create", base: account.server, token: account.token,
                                        body: JSONSerialization.data(withJSONObject: body))
         struct Response: Decodable { let item: ChecklistItem }

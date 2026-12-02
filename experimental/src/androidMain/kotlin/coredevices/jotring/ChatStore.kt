@@ -67,8 +67,34 @@ internal object ChatStore {
         }
     }
 
-    suspend fun createItem(ctx: Context, account: CloudAccount, id: String, title: String, list: String, due: Long?) = withContext(Dispatchers.IO) {
+    fun listNames(ctx: Context, owner: String): List<String> {
+        val snapshot = state(ctx, owner)
+        val named = snapshot.optJSONArray("lists") ?: JSONArray()
+        return ((0 until named.length()).map(named::getString) + snapshot.getJSONArray("items").records()
+            .filter { it.isNull("due_at") }.map { it.getString("list") }).distinct().sorted()
+    }
+
+    suspend fun createList(ctx: Context, account: CloudAccount, id: String, name: String, titles: List<String>) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            current(ctx, account)
+            CloudApi.request(account, "/v1/lists/create", JSONObject().put("id", id).put("name", name).put("titles", JSONArray(titles)))
+            pull(ctx, account)
+        }
+    }
+
+    suspend fun changeItem(ctx: Context, account: CloudAccount, original: JSONObject, update: JSONObject?) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            current(ctx, account)
+            val body = JSONObject().put("id", original.getString("id")).put("previousTitle", original.getString("title"))
+                .put("previousList", original.getString("list")).put("change", update ?: JSONObject.NULL)
+            CloudApi.request(account, "/v1/items/change", body)
+            pull(ctx, account)
+        }
+    }
+
+    suspend fun createItem(ctx: Context, account: CloudAccount, id: String, title: String, list: String, due: Long?, sourceNote: String? = null) = withContext(Dispatchers.IO) {
         val body = JSONObject().put("id", id).put("title", title.trim()).put("list", list.trim()).put("due_at", due ?: JSONObject.NULL)
+        sourceNote?.let { body.put("sourceNote", it) }
         lock.withLock {
             current(ctx, account)
             CloudApi.request(account, "/v1/items/create", body).getJSONObject("item")

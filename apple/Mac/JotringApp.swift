@@ -315,6 +315,7 @@ struct DeskNotebook: View {
     @State private var chatDraft = ""
     @AppStorage("JotringAccountWelcomeComplete") private var welcomeComplete = false
     @AppStorage("JotringMacCaptureSetupComplete") private var accessSetupComplete = false
+    @State private var cloudNote: String?
     @State private var reading: DeskEntry.ID?
     @State private var devicesOpen = false
     @State private var pairing = false
@@ -387,7 +388,7 @@ struct DeskNotebook: View {
             if ReminderDelegate.openingReminders { openReminder() }
             if account.session != nil || !inbox.phones.isEmpty || !inbox.notebooks.isEmpty { welcomeComplete = true }
         }.onChange(of: account.session?.user) { user in
-            if user != nil { welcomeComplete = true }; page = .notes; selectedItem = nil; chatDraft = ""; reading = nil; endSearch()
+            if user != nil { welcomeComplete = true }; page = .notes; cloudNote = nil; selectedItem = nil; chatDraft = ""; reading = nil; endSearch()
         }
     }
 
@@ -436,13 +437,13 @@ struct DeskNotebook: View {
                 switch page {
                 case .ringControls: RingControlsView(controls: inbox.ringControls, inbox: inbox) { pairing = true }
                 case .account, .recall, .lists, .reminders:
-                    DeskCloudView(account: account, inbox: inbox, page: page, selectedItem: selectedItem, searchingNotes: $searchOpen, query: $chatDraft) { item in
+                    DeskCloudView(account: account, inbox: inbox, page: page, selectedItem: selectedItem, searchingNotes: $searchOpen, query: $chatDraft, openOriginal: { id in cloudNote = id; page = .notes }) { item in
                         selectedItem = item.id
                         page = item.due_at == nil ? .lists : .reminders
                     }.id(page)
                 case .notes:
                     if account.session != nil {
-                        DeskCloudView(account: account, inbox: inbox, page: .notes, searchingNotes: $searchOpen, query: $chatDraft)
+                        DeskCloudView(account: account, inbox: inbox, page: .notes, searchingNotes: $searchOpen, query: $chatDraft, initialNote: cloudNote)
                     } else if let reading, let entry = all.first(where: { $0.id == reading }) {
                         reader(entry)
                     } else {
@@ -488,6 +489,7 @@ struct DeskNotebook: View {
         return Button {
             selectedItem = nil
             page = destination
+            cloudNote = nil
             reading = nil
             search = ""
             searchOpen = false

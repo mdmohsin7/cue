@@ -14,6 +14,7 @@ import { chatMode, itemChange, source, reminderDraft } from "./schema";
 function item(row: Doc<"chatItems">) {
   return {
     id: row._id,
+    ...(row.sourceNote && { sourceNote: row.sourceNote }),
     list: row.list,
     title: row.title,
     due_at: row.due_at,
@@ -77,7 +78,7 @@ export const history = internalQuery({
 export const snapshot = internalQuery({
   args: { owner: v.string(), context: v.boolean() },
   handler: async (ctx, { owner, context }) => {
-    const [current, rows, items] = await Promise.all([
+    const [current, rows, items, namedLists] = await Promise.all([
       book(ctx, owner),
       ctx.db
         .query("chatTurns")
@@ -85,11 +86,13 @@ export const snapshot = internalQuery({
         .order("desc")
         .take(context ? 8 : historyPageSize + 1),
       getItems(ctx, owner),
+      context ? [] : ctx.db.query("namedLists").withIndex("by_owner_name", q => q.eq("owner", owner)).collect(),
     ]);
     return {
       revision: current?.revision ?? 0,
       ...historyPage(rows),
       items,
+      lists: namedLists.map(row => row.name),
       pending: rows[0]?.pending ?? "",
       pendingDay: rows[0]?.reminderDraft?.suggested_due,
       pendingCapture: rows[0]?.reminderDraft ? rows[0]?._id : undefined,
@@ -375,11 +378,12 @@ export const createItem = internalMutation({
   args: {
     owner: v.string(),
     id: v.string(),
+    sourceNote: v.optional(v.string()),
     title: v.string(),
     list: v.string(),
     due_at: v.union(v.number(), v.null()),
   },
-  handler: async (ctx, { owner, id, title, list, due_at }) => {
+  handler: async (ctx, { owner, id, title, list, due_at, sourceNote }) => {
     const receipt = await ctx.db
       .query("itemCreations")
       .withIndex("by_owner_request", (q) =>
@@ -390,10 +394,14 @@ export const createItem = internalMutation({
       if (
         receipt.title !== title ||
         receipt.list !== list ||
-        receipt.due_at !== due_at
+        receipt.due_at !== due_at || receipt.sourceNote !== sourceNote
       )
         return { error: "conflict" };
       return { item: { id: receipt.itemId, title, list, due_at, done: false } };
+    }
+    if (sourceNote) {
+      const note = await ctx.db.query("notes").withIndex("by_owner_id", q => q.eq("owner", owner).eq("id", sourceNote)).unique();
+      if (!note || note.deleted) return {error: "note"};
     }
     const now = Date.now();
     if (due_at !== null && due_at <= now) return { error: "past" };
@@ -411,10 +419,12 @@ export const createItem = internalMutation({
       due_at,
       done: false,
       updated_at: now,
+      sourceNote,
     });
     await ctx.db.insert("itemCreations", {
       owner,
       requestId: id,
+      sourceNote,
       itemId,
       title,
       list,
@@ -424,6 +434,40 @@ export const createItem = internalMutation({
     return { item: { id: itemId, title, list, due_at, done: false } };
   },
 });
+export const changeListItem = internalMutation({
+  args: {owner: v.string(), id: v.string(), previousTitle: v.string(), previousList: v.string(),
+    change: v.union(v.null(), v.object({title: v.string(), list: v.string()}))},
+  handler: async (ctx, {owner, id, previousTitle, previousList, change}) => {
+    const key = ctx.db.normalizeId("chatItems", id);
+    const row = key && await ctx.db.get(key);
+    if (!row) return change ? "missing" : null;
+    if (row.owner !== owner || row.due_at !== null) return "missing";
+    if (change && row.title === change.title && row.list === change.list) return null;
+    if (row.title !== previousTitle || row.list !== previousList) return "changed";
+    if (change) await ctx.db.patch(row._id, {...change, updated_at: Date.now()});
+    else await ctx.db.delete(row._id);
+    await revision(ctx, owner, await book(ctx, owner));
+    return null;
+  },
+});
+
+export const createList = internalMutation({
+  args: {owner: v.string(), id: v.string(), name: v.string(), titles: v.array(v.string())},
+  handler: async (ctx, {owner, id, name, titles}) => {
+    const receipt = await ctx.db.query("namedLists").withIndex("by_owner_request", q => q.eq("owner", owner).eq("requestId", id)).unique();
+    if (receipt) return receipt.name === name && JSON.stringify(receipt.initialTitles) === JSON.stringify(titles) ? null : "Request changed";
+    const existing = await ctx.db.query("namedLists").withIndex("by_owner_name", q => q.eq("owner", owner).eq("name", name)).unique();
+    const legacy = await ctx.db.query("chatItems").withIndex("by_owner_list", q => q.eq("owner", owner).eq("list", name).eq("due_at", null)).first();
+    if (existing || legacy) return "A list with this name already exists";
+    const open = await ctx.db.query("chatItems").withIndex("by_owner_done_updated", q => q.eq("owner", owner).eq("done", false)).take(100);
+    if (open.length + titles.length > 100) return "Open item limit reached";
+    await ctx.db.insert("namedLists", {owner, name, requestId: id, initialTitles: titles});
+    for (const title of titles) await ctx.db.insert("chatItems", {owner, title, list: name, due_at: null, done: false, updated_at: Date.now()});
+    await revision(ctx, owner, await book(ctx, owner));
+    return null;
+  },
+});
+
 export const editReminder = internalMutation({
   args: { owner: v.string(), id: v.string(), title: v.string(), due_at: v.number(),
     previousTitle: v.string(), previousDue: v.number() },

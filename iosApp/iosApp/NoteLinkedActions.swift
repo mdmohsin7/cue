@@ -82,8 +82,8 @@ private struct ActionRows: View {
             }
         }
         .padding(.top, visible ? 12 : 0)
-        .sheet(item: $editing) { item in
-            NewCollectionItem(reminder: true, initialList: item.list, names: [], existing: item) { _ in
+        .sheet(item: $editing, onDismiss: { refresh = UUID() }) { item in
+            NewCollectionItem(reminder: item.isReminder, initialList: item.list, names: account.chat.listNames, existing: item) { _ in
                 editing = nil
                 refresh = UUID()
             }
@@ -116,7 +116,7 @@ private struct ActionRows: View {
             }
             .accessibilityLabel((item.done ? "Mark incomplete: " : "Complete: ") + item.title)
             Button {
-                if item.isReminder { editing = item } else { account.openItem(item) }
+                editing = item
             } label: {
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 3) {
@@ -132,7 +132,7 @@ private struct ActionRows: View {
                     Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
                 }.padding(.vertical, 8).padding(.trailing, 12).frame(minHeight: 44).contentShape(Rectangle())
             }
-            .accessibilityHint(item.isReminder ? "Edit reminder and due date" : "Open list")
+            .accessibilityHint(item.isReminder ? "Edit reminder and due date" : "Edit item")
             if let due = item.due_at, !item.done {
                 Button("Undo") { update(item.title, due: due, item: item.id) }.font(.caption)
                     .accessibilityLabel("Undo reminder " + item.title)

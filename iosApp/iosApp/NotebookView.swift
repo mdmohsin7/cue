@@ -15,6 +15,7 @@ struct NotebookView<Settings: View, Ring: View>: View {
     @State private var sheet: Sheet?
     @State private var section = NotebookSection.notes
     @State private var target: CollectionDestination?
+    @State private var openList: String?
     @State private var addingItem = false
     @State private var search = ""
     @State private var recordingLengths: [String: String] = [:]
@@ -96,7 +97,7 @@ struct NotebookView<Settings: View, Ring: View>: View {
                     .padding(.bottom, 20)
                 }
             } else {
-                NotebookCollections(section: section, destination: target, adding: $addingItem) { ringControls }
+                NotebookCollections(section: section, destination: target, openList: $openList, adding: $addingItem) { ringControls }
                     .id(section.rawValue + (account.session?.generation ?? "guest"))
             }
           }
@@ -149,6 +150,7 @@ struct NotebookView<Settings: View, Ring: View>: View {
             }.tint(IndexStyle.accent)
         }
         .onChange(of: section) { tab in
+            if tab != .lists { openList = nil }
             if target?.section != tab { target = nil }
             closeSearch()
         }
@@ -307,10 +309,16 @@ struct NotebookView<Settings: View, Ring: View>: View {
                     if section == .notes { sheet = .editor(Capture(), true) }
                     else { addingItem = true }
                 } label: {
-                    Image(systemName: "plus").font(.title2.weight(.medium))
-                        .foregroundStyle(card).frame(width: 54, height: 54)
-                        .background(IndexStyle.ink, in: Circle())
-                }.accessibilityLabel(section == .notes ? "New note" : section == .lists ? "Add item" : "New reminder")
+                    if section == .lists && openList == nil {
+                        Label("New list", systemImage: "plus").font(.subheadline.weight(.semibold))
+                            .foregroundStyle(card).padding(.horizontal, 14).frame(minHeight: 48)
+                            .background(IndexStyle.ink, in: Capsule())
+                    } else {
+                        Image(systemName: "plus").font(.title2.weight(.medium))
+                            .foregroundStyle(card).frame(width: 54, height: 54)
+                            .background(IndexStyle.ink, in: Circle())
+                    }
+                }.accessibilityLabel(section == .notes ? "New note" : section == .lists ? (openList == nil ? "New list" : "Add item") : "New reminder")
             }
         }
     }

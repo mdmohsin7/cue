@@ -234,7 +234,7 @@ private enum class Screen(val title: String) {
                             !SpeechProvider.selected(ctx).configured(ctx), { open(Screen.Transcription) },
                             { open(Screen.Ring) }, { open(Screen.Settings) }, { editId = it },
                             { open(Screen.Recall) }, homeTab, { homeTab = it; targetItem = null; targetList = null }) {
-                            CollectionHome(homeTab, revision, targetItem.takeIf { homeTab == HomeTab.Reminders || targetList == null }, null, { targetItem = null }) { name ->
+                            CollectionHome(homeTab, revision, targetItem.takeIf { homeTab == HomeTab.Reminders || targetList == null }, null, { targetItem = null }, { editId = it }) { name ->
                                 targetList = name
                                 targetItem = null
                                 open(Screen.ListDetail)
@@ -255,8 +255,8 @@ private enum class Screen(val title: String) {
                                     modifier = Modifier.clickable { editId = entry.id })
                             }
                         }
-                        Screen.ListDetail -> CollectionHome(HomeTab.Lists, revision, targetItem, targetList, { targetItem = null },
-                            { })
+                        Screen.ListDetail -> CollectionHome(HomeTab.Lists, revision, targetItem, targetList, { targetItem = null }, { editId = it },
+                            { name -> targetList = name })
                         Screen.Setup -> RingGuide(setupStep, { setupStep = it }, pairedID != null, notes, activity, { open(Screen.Ring) },
                             { open(Screen.Transcription) }, { open(Screen.Dictation) }, ::finishSetup)
                         Screen.Dictation -> DictationDestinations({ open(Screen.PhonePractice) }, { open(Screen.MacPractice) })
@@ -334,10 +334,7 @@ private enum class Screen(val title: String) {
             editId?.let { id ->
                 val entry = if (id.isEmpty()) rememberSaveableNewEntry() else allEntries.firstOrNull { it.id == id }
                 if (entry != null) key(entry.id) {
-                    Editor(ctx, entry, playback, id.isEmpty(), { list ->
-                        editId = null
-                        openCollection(HomeTab.Lists, null, list)
-                    }) { editId = null }
+                    Editor(ctx, entry, playback, id.isEmpty()) { editId = null }
                 }
             }
         }
