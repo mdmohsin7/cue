@@ -2,6 +2,7 @@ import CryptoKit
 import SwiftUI
 import Network
 import ApplicationServices
+import OSLog
 
 final class Inbox: ObservableObject {
     struct Contact: Identifiable, Codable {
@@ -102,7 +103,24 @@ final class Inbox: ObservableObject {
     @Published private(set) var dictations: [Dictation] = []
     var latest: String { dictations.first?.text ?? "" }
     var latestDate: Date? { dictations.first?.date }
+    let recoveryPanel = DictationRecoveryPanel()
+    private let deliveryLog = Logger(subsystem: "Jotring", category: "Dictation")
+    private var pendingReceipts: [String: [(String) -> Void]] = [:]
+
+    private func offerCopy(for id: String, reason: String) {
+        status = reason + ". Saved in Recent dictations."
+        guard RingControls.unlocked else { return }
+        recoveryPanel.show(id: id, reason: reason) { [weak self] board in
+            guard let self, let text = self.dictations.first(where: { $0.id == id })?.text else { return false }
+            board.clearContents()
+            guard board.setString(text, forType: .string) else { return false }
+            self.deliveryLog.info("dictation recovery=copied id=\(id, privacy: .private(mask: .hash))")
+            return true
+        }
+    }
+
     func removeDictation(_ id: String) {
+        if recoveryPanel.id == id { recoveryPanel.close() }
         dictations.removeAll { $0.id == id }
         persistDictations()
     }
@@ -188,11 +206,13 @@ final class Inbox: ObservableObject {
         self.port = port
         self.notebookDirectory = notebookDirectory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Jotring/Notebooks")
         self.defaults = defaults
+        defaults.register(defaults: ["autoInsert": true])
         automatic = defaults.bool(forKey: "autoInsert")
         if defaults === UserDefaults.standard {
             do { token = try MacCredential.migrate(defaults: defaults, oldKey: "pairKey", create: true) ?? "" }
             catch { token = ""; status = "Unlock your Keychain and restart Jotring to enable pairing." }
         } else { token = Envelope.newKey() } // Isolated local test receiver
+        deliveryLog.info("Mac dictation ready automatic=\(self.automatic) accessibility=\(self.accessibilityGranted)")
         guard !token.isEmpty else { return }
         if let data = defaults.data(forKey: "knownPhones"), let saved = try? JSONDecoder().decode([Contact].self, from: data) { phones = saved }
         ringControls.hasRingPhone = phones.contains { $0.disconnectedAt == nil && $0.ringControlsEnabled == true }
@@ -416,6 +436,10 @@ final class Inbox: ObservableObject {
                         return
                     }
                 }
+                if note.requestInsertionReceipt == true, self.pendingReceipts[note.id] != nil {
+                    self.pendingReceipts[note.id]?.append(acknowledge)
+                    return
+                }
                 var awaitingInsertion = false
                 if seen[note.id] == nil && deferred[note.id] == nil {
                     let now = Date().timeIntervalSince1970
@@ -425,17 +449,29 @@ final class Inbox: ObservableObject {
                     self.persistDictations()
                     if let field = note.field, field != self.fieldToken || self.history.atPress(note.time, now: now)?.token != field {
                         deferred[note.id] = now
-                        self.status = "Focus changed. Copy your text from Recent dictations."
+                        self.offerCopy(for: note.id, reason: "Text field changed")
                     } else {
                         seen[note.id] = now
                         if self.automatic, note.field != nil, let field = self.field {
+                            self.pendingReceipts[note.id] = note.requestInsertionReceipt == true ? [acknowledge] : []
                             awaitingInsertion = self.insert(note.text, into: field) { verified in
                                 if verified, let index = self.dictations.firstIndex(where: { $0.id == note.id }) {
                                     self.dictations[index].inserted = true
                                     self.persistDictations()
                                 }
-                                if note.requestInsertionReceipt == true { acknowledge(verified ? "inserted:" : "saved:") }
+                                if !verified, self.dictations.contains(where: { $0.id == note.id }) {
+                                    self.offerCopy(for: note.id, reason: "Couldn’t confirm insertion")
+                                }
+                                for reply in self.pendingReceipts.removeValue(forKey: note.id) ?? [] {
+                                    reply(verified ? "inserted:" : "saved:")
+                                }
                             }
+                            if !awaitingInsertion {
+                                self.pendingReceipts.removeValue(forKey: note.id)
+                                self.offerCopy(for: note.id, reason: "Couldn’t insert dictation")
+                            }
+                        } else if self.automatic, note.field != nil {
+                            self.offerCopy(for: note.id, reason: "Text field unavailable")
                         } else { self.status = "Saved in Recent dictations" }
                     }
                     self.defaults.set(seen, forKey: "receipts")

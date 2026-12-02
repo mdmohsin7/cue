@@ -241,11 +241,15 @@ final class VoiceDispatch: ObservableObject {
             note.requestInsertionReceipt = true
             note.field = field
             guard let data = try? JSONEncoder().encode(note) else { saveForPhone(nil); return }
+            let sendMs = Int64(Date().timeIntervalSince1970 * 1000)
             exchange(data) { reply in
                 let inserted = reply == Data(("inserted:" + note.id).utf8)
                 let saved = reply == Data(("saved:" + note.id).utf8)
                 let annotated = reply == Data(("annotated:" + note.id).utf8)
-                if annotated || inserted || saved || reply == Data(("received:" + note.id).utf8) {
+                let received = reply == Data(("received:" + note.id).utf8)
+                let outcome = annotated ? "annotated" : inserted ? "inserted" : saved ? "saved" : received ? "received" : "unconfirmed"
+                NSLog("DictationTiming pressMs=%lld sendMs=%lld receiptMs=%lld outcome=%@", Int64((note.time * 1000).rounded()), sendMs, Int64(Date().timeIntervalSince1970 * 1000), outcome)
+                if annotated || inserted || saved || received {
                     self.prefs.removeObject(forKey: slot)
                     self.lastMacReceipt = MacReceipt(text: note.text, time: note.time, inserted: inserted ? true : (saved ? false : nil))
                     self.status = annotated ? "Added to saved page" : inserted ? "Inserted on Mac" : (saved ? "Saved in Recent dictations on Mac" : "Received by Mac")

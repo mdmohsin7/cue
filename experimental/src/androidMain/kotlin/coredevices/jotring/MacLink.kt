@@ -333,7 +333,16 @@ internal object MacLink {
         if (serviceName(key) != prefs.getString("speech.peer." + entry.id, null)) return Destination.Handled
         val note = JSONObject().put("id", entry.id).put("time", pressed / 1000.0).put("text", entry.text).put("field", field)
             .put("requestInsertionReceipt", true)
+        val sendMs = System.currentTimeMillis()
         val reply = runCatching { exchange(ctx, serviceName(key), key, note) }.getOrNull()
+        val outcome = when (reply) {
+            "annotated:" + entry.id -> "annotated"
+            "inserted:" + entry.id -> "inserted"
+            "saved:" + entry.id -> "saved"
+            "received:" + entry.id -> "received"
+            else -> "unconfirmed"
+        }
+        android.util.Log.i("DictationTiming", "pressMs=$pressed sendMs=$sendMs receiptMs=${System.currentTimeMillis()} outcome=$outcome")
         if (reply == "annotated:" + entry.id) return Destination.Handled
         val inserted = when (reply) {
             "inserted:" + entry.id -> true

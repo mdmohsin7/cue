@@ -53,9 +53,13 @@ import CryptoKit
         precondition(!macWins(phone:prior, mac:prior))
         let suite = "jotring.test." + UUID().uuidString
         let defaults = UserDefaults(suiteName:suite)!
+        defaults.set(false, forKey: "autoInsert") // Keep this receiver from sampling or inserting into the live editor.
         let port = NWEndpoint.Port(rawValue: 50000 + UInt16.random(in: 0...9000))!
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
         let inbox = Inbox(defaults: defaults, port: port, notebookDirectory: directory)
+        precondition(!inbox.automatic)
+        defaults.removeObject(forKey: "autoInsert")
+        precondition(defaults.bool(forKey: "autoInsert"))
         inbox.showPairingCode()
         let key = Envelope.key(inbox.token)!
         let id = UUID().uuidString
@@ -81,17 +85,30 @@ import CryptoKit
         func checkDeliveries() {
             send("must never be inserted", id: "missed-field", field: UUID(), detailed: true) {
                 precondition(inbox.latest == "must never be inserted")
-                send(phrase) {
-                    send("duplicate transmission", detailed: true) {
-                        precondition(inbox.dictations.map(\.text) == [phrase, "must never be inserted"])
-                        inbox.removeDictation("missed-field")
-                        precondition(inbox.dictations.count == 1)
-                        precondition(defaults.dictionary(forKey:"receipts")?.count == 1)
-                        try? FileManager.default.removeItem(at: directory)
-                        defaults.removePersistentDomain(forName:suite)
-                        print("Encrypted probe, historical selection, tie break, expiry, stale-field refusal and duplicate receipts passed.")
-                        exit(0)
-                    }
+                precondition(inbox.recoveryPanel.id == "missed-field")
+                let board = NSPasteboard.withUniqueName()
+                defer { board.releaseGlobally() }
+                precondition(inbox.recoveryPanel.copy(to: board))
+                precondition(board.string(forType: .string) == "must never be inserted")
+                precondition(inbox.recoveryPanel.id == nil)
+                send("duplicate stale packet", id: "missed-field", field: UUID(), detailed: true) {
+                    precondition(inbox.recoveryPanel.id == nil)
+                    checkUntargetedDelivery()
+                }
+            }
+        }
+        func checkUntargetedDelivery() {
+            send(phrase) {
+                send("duplicate transmission", detailed: true) {
+                    precondition(inbox.recoveryPanel.id == nil)
+                    precondition(inbox.dictations.map(\.text) == [phrase, "must never be inserted"])
+                    inbox.removeDictation("missed-field")
+                    precondition(inbox.dictations.count == 1)
+                    precondition(defaults.dictionary(forKey:"receipts")?.count == 1)
+                    try? FileManager.default.removeItem(at: directory)
+                    defaults.removePersistentDomain(forName:suite)
+                    print("Encrypted probe, historical selection, tie break, expiry, stale-field refusal and duplicate receipts passed.")
+                    exit(0)
                 }
             }
         }
@@ -186,7 +203,9 @@ import CryptoKit
                                 guard let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier else { fatalError("No frontmost app") }
                                 let action = RingAction(kind: .script(title: "Gesture fixture", source: "return 42"))
                                 inbox.ringControls.save(app: app, name: "Fixture", action: action)
+                                inbox.ringControls.setTripleTap(app, action: action.id)
                                 var next = packet
+                                next["count"] = 3
                                 next["released"] = Date().timeIntervalSince1970
                                 MacExchange.send(try! JSONSerialization.data(withJSONObject: next), to: endpoint, key: key) { result in
                                     precondition(try! JSONDecoder().decode(Bool.self, from: result!) == true)
@@ -257,6 +276,6 @@ import CryptoKit
             })
         }
         DispatchQueue.main.asyncAfter(deadline:.now()+25) { fatalError("Timed out") }
-        dispatchMain()
+        NSApplication.shared.run()
     }
 }
