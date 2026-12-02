@@ -136,6 +136,7 @@ struct ChatState: Codable, PagedConversation {
     var expandedHistory: Bool?
     var turns: [ChatTurn] = []
     var items: [ChatItem] = []
+    var archivedLists: [String]?
     var lists: [String]?
     var listNames: [String] {
         Set((lists ?? []) + items.filter { !$0.isReminder }.map(\.list)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }

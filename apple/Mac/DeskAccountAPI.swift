@@ -9,6 +9,7 @@ struct AccountNote: Identifiable, Codable, Equatable {
     var updated_at: Int64
     var deleted: Bool
     var image_description: String?
+    var savedSummary: SavedNoteSummary?
 
     func supersedes(_ other: Self) -> Bool {
         if updated_at != other.updated_at { return updated_at > other.updated_at }
@@ -78,6 +79,7 @@ struct DeskConversation: Decodable, PagedConversation {
     var expandedHistory: Bool?
     var turns: [ChatTurn] = []
     var items: [ChecklistItem] = []
+    var archivedLists: [String]?
     var lists: [String]?
     var listNames: [String] {
         Set((lists ?? []) + items.filter { $0.due_at == nil }.map(\.list)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
@@ -256,6 +258,11 @@ final class DeskAccountAPI: NSObject, URLSessionTaskDelegate {
         _ = try await post("v1/notes/reminder", base: account.server, token: account.token, body: body)
     }
 
+    func respondToReminder(_ change: ReminderActions.Change, account: AccountSession) async throws -> ReminderActions.Receipt {
+        let (data, _) = try await post("v1/reminders/respond", base: account.server, token: account.token, body: JSONEncoder().encode(change))
+        return try JSONDecoder().decode(ReminderActions.Receipt.self, from: data)
+    }
+
     func reschedule(_ item: ChecklistItem, to date: Date, title: String? = nil, account: AccountSession) async throws {
         guard let previousDue = item.due_at else { throw AccountError.message("This item has no reminder.") }
         struct Edit: Encodable { let id, title, previousTitle: String; let due_at, previousDue: Int64 }
@@ -291,6 +298,11 @@ final class DeskAccountAPI: NSObject, URLSessionTaskDelegate {
         struct Change: Encodable { let id: String; let done: Bool }
         _ = try await post("v1/chat/item", base: account.server, token: account.token,
                            body: JSONEncoder().encode(Change(id: item.id, done: !item.done)))
+    }
+
+    func library(_ path: String, body: Data, account: AccountSession) async throws -> Data {
+        let (data, _) = try await post(path, base: account.server, token: account.token, body: body)
+        return data
     }
 
     func summarize(_ text: String, account: AccountSession) async throws -> String {

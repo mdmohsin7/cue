@@ -233,8 +233,8 @@ private enum class Screen(val title: String) {
                         Screen.Notebook -> JournalHome(entries, search, { search = it }, notebookAccount, pairedID != null, activity,
                             !SpeechProvider.selected(ctx).configured(ctx), { open(Screen.Transcription) },
                             { open(Screen.Ring) }, { open(Screen.Settings) }, { editId = it },
-                            { open(Screen.Recall) }, homeTab, { homeTab = it; targetItem = null; targetList = null }) {
-                            CollectionHome(homeTab, revision, targetItem.takeIf { homeTab == HomeTab.Reminders || targetList == null }, null, { targetItem = null }, { editId = it }) { name ->
+                            { open(Screen.Recall) }, homeTab, { homeTab = it; targetItem = null; targetList = null }) { page ->
+                            CollectionHome(page, revision, targetItem.takeIf { page == homeTab && (page == HomeTab.Reminders || targetList == null) }, null, { targetItem = null }, { editId = it }) { name ->
                                 targetList = name
                                 targetItem = null
                                 open(Screen.ListDetail)
@@ -256,7 +256,7 @@ private enum class Screen(val title: String) {
                             }
                         }
                         Screen.ListDetail -> CollectionHome(HomeTab.Lists, revision, targetItem, targetList, { targetItem = null }, { editId = it },
-                            { name -> targetList = name })
+                            closeList = { targetItem = null; targetList = null; back() }, openList = { name -> targetList = name })
                         Screen.Setup -> RingGuide(setupStep, { setupStep = it }, pairedID != null, notes, activity, { open(Screen.Ring) },
                             { open(Screen.Transcription) }, { open(Screen.Dictation) }, ::finishSetup)
                         Screen.Dictation -> DictationDestinations({ open(Screen.PhonePractice) }, { open(Screen.MacPractice) })

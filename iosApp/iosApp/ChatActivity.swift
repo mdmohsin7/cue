@@ -36,7 +36,11 @@ import CryptoKit
         let prefix = Self.prefix(session)
         let settings = await center.notificationSettings()
         let pending = await center.pendingNotificationRequests()
+        let delivered = await center.deliveredNotifications()
         guard revision == pass else { return nil }
+        var active = [String: Int64]()
+        for item in items where !item.done { active[item.id] = item.due_at }
+        center.removeDeliveredNotifications(withIdentifiers: ReminderActions.obsolete(delivered, prefix: prefix, active: active))
         let upcoming = items.filter { !$0.done && ($0.due ?? .distantPast) > Date() }
             .sorted { ($0.due_at ?? 0) < ($1.due_at ?? 0) }
         let budget = max(0, 64 - pending.filter { !$0.identifier.hasPrefix(prefix) }.count)
@@ -52,8 +56,9 @@ import CryptoKit
         for item in scheduled {
             guard revision == pass, let due = item.due, let stamp = item.due_at, due > Date() else { continue }
             let id = prefix + item.id
-            if let saved = old[id], saved.body == item.title, saved.userInfo["due"] as? Int64 == stamp { continue }
+            if let saved = old[id], saved.categoryIdentifier == ReminderActions.category, saved.body == item.title, saved.userInfo["due"] as? Int64 == stamp { continue }
             let content = UNMutableNotificationContent()
+            content.categoryIdentifier = ReminderActions.category
             content.title = "Reminder"
             content.body = item.title
             content.sound = .default

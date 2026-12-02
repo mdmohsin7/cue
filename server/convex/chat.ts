@@ -545,10 +545,11 @@ export const respond = internalAction({
           ...(pendingQuery && { pending: pendingQuery }),
         });
       let saved = await save(reply, ops, pending);
-      if (saved.error === "past" || saved.error === "capacity") {
+      if (saved.error === "past" || saved.error === "capacity" || saved.error === "archived") {
         const message =
           saved.error === "past"
             ? "That time has passed. What future time should I use?"
+            : saved.error === "archived" ? "That list is archived. Restore it to add items."
             : "Your notebook has 100 open items. Complete or remove some before adding these.";
         saved = await save(
           { answer: message, sources: [], mode: "model" },

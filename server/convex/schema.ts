@@ -32,15 +32,16 @@ export default defineSchema({
     item_changes:v.optional(v.array(itemChange)), mode:chatMode, created_at:v.number(), sequence:v.number(), pending:v.optional(v.string()), reminderDraft:v.optional(reminderDraft),
   }).index("by_owner_id", ["owner","id"]).index("by_owner_sequence", ["owner","sequence"]),
   namedLists: defineTable({
-    owner: v.string(), name: v.string(), requestId: v.string(), initialTitles: v.array(v.string()),
+    owner: v.string(), name: v.string(), originalName: v.optional(v.string()), archived: v.optional(v.boolean()), requestId: v.string(), initialTitles: v.array(v.string()),
   }).index("by_owner_name", ["owner", "name"]).index("by_owner_request", ["owner", "requestId"]),
   itemCreations: defineTable({
     owner:v.string(), requestId:v.string(), itemId:v.id("chatItems"),
     title:v.string(), list:v.string(), due_at:v.union(v.number(),v.null()), sourceNote: v.optional(v.string()),
   }).index("by_owner_request",["owner","requestId"]),
-  chatItems: defineTable({ owner:v.string(), list:v.string(), title:v.string(), due_at:v.union(v.number(),v.null()), done:v.boolean(), updated_at:v.number(), sourceNote: v.optional(v.string()) })
+  chatItems: defineTable({ owner:v.string(), list:v.string(), title:v.string(), due_at:v.union(v.number(),v.null()), done:v.boolean(), updated_at:v.number(), sourceNote: v.optional(v.string()), captureSource: v.optional(v.string()), archived: v.optional(v.boolean()) })
     .index("by_owner_list", ["owner", "list", "due_at"])
     .index("by_owner_note", ["owner", "sourceNote"])
+    .index("by_owner_visible_done", ["owner","archived","done","updated_at"])
     .index("by_owner_done_updated", ["owner","done","updated_at"]),
   vocabularies: defineTable({ owner: v.string(), rules: v.array(spellingValidator) }).index("by_owner", ["owner"]),
   loginGrants: defineTable({
@@ -54,6 +55,8 @@ export default defineSchema({
     ["owner"],
   ),
   notes: defineTable({ ...noteFields, owner: v.string(), revision: v.number(),
+    summaryLease: v.optional(v.object({id:v.string(), expires:v.number()})),
+    savedSummary: v.optional(v.object({summary: v.string(), sourceText: v.string()})),
     windowImage: v.optional(v.id("_storage")), image_description: v.optional(v.string()),
     captureZone: v.optional(v.string()), captureState: v.optional(v.union(v.literal("pending"), v.literal("done"),v.literal("failed"),v.literal("cancelled"))),
     capacityPlan: v.optional(v.object({

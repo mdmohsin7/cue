@@ -16,9 +16,15 @@ struct NotebookView<Settings: View, Ring: View>: View {
     @State private var section = NotebookSection.notes
     @State private var target: CollectionDestination?
     @State private var openList: String?
-    @State private var addingItem = false
+    @State private var creatingIn: NotebookSection?
+    @State private var visited: Set<NotebookSection> = [.notes]
+    @Namespace private var tabSelection
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var navigationMotion: Animation? { reduceMotion ? nil : .easeOut(duration: 0.16) }
     @State private var search = ""
     @State private var recordingLengths: [String: String] = [:]
+    @State private var searchRefresh = 0
+    @State private var foundItem: ChatItem?
     @State private var searching = false
     @AppStorage("jotring.setup.nextSteps") private var showNextSteps = false
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -41,70 +47,31 @@ struct NotebookView<Settings: View, Ring: View>: View {
     }
 
     var body: some View {
-        let sections = groups
-        ZStack {
-          VStack(spacing: 0) {
-            if section != .lists { ringControls }
-            if section == .notes {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Button { searching = true } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: "magnifyingglass")
-                                Text("Search notes")
-                                Spacer()
-                            }
-                            .foregroundStyle(.secondary)
-                            .modifier(SearchSurface())
-                        }
-                        Text(sections.first?.title ?? "Notes")
-                            .font(.largeTitle.weight(.bold)).tracking(-1)
-                            .accessibilityAddTraits(.isHeader)
-                            .padding(.top, 22).padding(.bottom, 18)
-                        if needsTranscriptionSetup {
-                            Button { sheet = .transcription } label: { Label("Set up transcription", systemImage: "waveform") }
-                                .foregroundStyle(IndexStyle.accent).padding(.vertical, 12)
-                        }
-                        if let issue = notebook.issue {
-                            Text(issue).padding(.top, 10)
-                            Button("Dismiss") { notebook.issue = nil }.foregroundStyle(IndexStyle.accent)
-                        }
-                        if sections.isEmpty { emptyState(noMatches: false) }
-                        LazyVStack(alignment: .leading, spacing: 0) {
-                            ForEach(sections) { group in
-                                if group.id != sections.first?.id {
-                                    Text(group.title).font(.title3.weight(.semibold))
-                                        .padding(.top, 18).padding(.bottom, 12).accessibilityAddTraits(.isHeader)
-                                }
-                                ForEach(group.entries) { item in entryRow(item) }
-                            }
-                        }
-                        if showNextSteps {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Button("Dictate in other apps") { sheet = .keyboard }
-                                    Button("Connect a Mac") { sheet = .mac }
-                                }.font(.subheadline).buttonStyle(.borderless)
-                                Spacer()
-                                Button { showNextSteps = false } label: {
-                                    Image(systemName: "xmark").frame(width: 44, height: 44)
-                                }.accessibilityLabel("Dismiss setup suggestions")
-                            }.padding(.top, 12)
-                        }
+        VStack(spacing: 0) {
+            if section != .lists || openList == nil { ringControls }
+            ZStack {
+                VStack(spacing: 0) {
+                    searchField
+                    ZStack {
+                        notesPage
+                            .opacity(searching ? 0 : 1)
+                            .allowsHitTesting(!searching)
+                            .accessibilityHidden(searching)
+                        if searching { searchResults.transition(.opacity) }
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 22)
-                    .padding(.bottom, 20)
                 }
-            } else {
-                NotebookCollections(section: section, destination: target, openList: $openList, adding: $addingItem) { ringControls }
-                    .id(section.rawValue + (account.session?.generation ?? "guest"))
+                .modifier(LibraryPageVisibility(selected: section == .notes))
+
+                ForEach([NotebookSection.lists, .reminders]) { page in
+                    if visited.contains(page) || section == page {
+                        NotebookCollections(section: page, active: section == page, destination: target,
+                            openList: page == .lists ? $openList : .constant(nil),
+                            adding: Binding(get: { creatingIn == page }, set: { creatingIn = $0 ? page : nil }))
+                            .id(page.rawValue + (account.session?.generation ?? "guest"))
+                            .modifier(LibraryPageVisibility(selected: section == page))
+                    }
+                }
             }
-          }
-          .opacity(searching ? 0 : 1)
-          .allowsHitTesting(!searching)
-          .accessibilityHidden(searching)
-          if searching { searchPage }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !searching {
@@ -150,7 +117,7 @@ struct NotebookView<Settings: View, Ring: View>: View {
             }.tint(IndexStyle.accent)
         }
         .onChange(of: section) { tab in
-            if tab != .lists { openList = nil }
+            visited.insert(tab)
             if target?.section != tab { target = nil }
             closeSearch()
         }
@@ -168,6 +135,59 @@ struct NotebookView<Settings: View, Ring: View>: View {
         .onReceive(notebook.$openedReminder.compactMap { $0 }) { id in
             if let item = notebook.notes.first(where: { $0.id == id }) { sheet = .editor(item, false) }
             notebook.openedReminder = nil
+        }
+    }
+
+    private struct LibraryPageVisibility: ViewModifier {
+        let selected: Bool
+        func body(content: Content) -> some View {
+            content.opacity(selected ? 1 : 0)
+                .allowsHitTesting(selected).accessibilityHidden(!selected)
+                .zIndex(selected ? 1 : 0)
+        }
+    }
+
+    private var notesPage: some View {
+        let sections = groups
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(sections.first?.title ?? "Notes")
+                    .font(.largeTitle.weight(.bold)).tracking(-1)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.top, 22).padding(.bottom, 18)
+                if needsTranscriptionSetup {
+                    Button { sheet = .transcription } label: { Label("Set up transcription", systemImage: "waveform") }
+                        .foregroundStyle(IndexStyle.accent).padding(.vertical, 12)
+                }
+                if let issue = notebook.issue {
+                    Text(issue).padding(.top, 10)
+                    Button("Dismiss") { notebook.issue = nil }.foregroundStyle(IndexStyle.accent)
+                }
+                if sections.isEmpty { emptyState(noMatches: false) }
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(sections) { group in
+                        if group.id != sections.first?.id {
+                            Text(group.title).font(.title3.weight(.semibold))
+                                .padding(.top, 18).padding(.bottom, 12).accessibilityAddTraits(.isHeader)
+                        }
+                        ForEach(group.entries) { item in entryRow(item) }
+                    }
+                }
+                if showNextSteps {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Button("Dictate in other apps") { sheet = .keyboard }
+                            Button("Connect a Mac") { sheet = .mac }
+                        }.font(.subheadline).buttonStyle(.borderless)
+                        Spacer()
+                        Button { showNextSteps = false } label: {
+                            Image(systemName: "xmark").frame(width: 44, height: 44)
+                        }.accessibilityLabel("Dismiss setup suggestions")
+                    }.padding(.top, 12)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 20)
         }
     }
 
@@ -216,61 +236,72 @@ struct NotebookView<Settings: View, Ring: View>: View {
         }
     }
 
-    private var searchPage: some View {
+    private var searchField: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 10) {
+                searchIcon
+                TextField("Search library", text: $search)
+                    .focused($searchFocused)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .submitLabel(.search)
+                if !search.isEmpty {
+                    Button {
+                        search = ""
+                        searchFocused = true
+                    } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                            .frame(width: 44, height: 44)
+                    }.accessibilityLabel("Clear search")
+                    .padding(.trailing, -10)
+                }
+            }.modifier(SearchSurface())
+            if searching {
+                Button("Cancel", action: closeSearch).frame(minHeight: 44).transition(.opacity)
+            }
+        }
+        .padding(.horizontal, 20).padding(.vertical, 8)
+        .onChange(of: searchFocused) { focused in
+            if focused && !searching { withAnimation(navigationMotion) { searching = true } }
+        }
+    }
+
+    private var searchResults: some View {
         let matches = query.isEmpty ? notebook.notes : notebook.notes.filter {
             displayText($0).localizedStandardContains(query) || $0.imageDescription?.localizedStandardContains(query) == true
         }
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                HStack(spacing: 10) {
-                    searchIcon
-                    TextField("Search notes", text: $search)
-                        .focused($searchFocused)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .submitLabel(.search)
-                    if !search.isEmpty {
-                        Button {
-                            search = ""
-                            searchFocused = true
-                        } label: {
-                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                                .frame(width: 44, height: 44)
-                        }.accessibilityLabel("Clear search")
-                        .padding(.trailing, -10)
+        return ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                if !matches.isEmpty {
+                    if !query.isEmpty {
+                        Text("Notes").font(.headline).padding(.top, 12)
                     }
-                }.modifier(SearchSurface())
-                Button("Cancel", action: closeSearch).frame(minHeight: 44)
-            }
-            .padding(.horizontal, 16).padding(.vertical, 8)
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    if !matches.isEmpty {
-                        if !query.isEmpty {
-                            Text("\(matches.count) \(matches.count == 1 ? "match" : "matches")")
-                                .font(.subheadline).foregroundStyle(.secondary).padding(.top, 12)
-                        }
-                        ForEach(grouped(matches)) { day in
-                            Text(day.title).font(.headline).padding(.vertical, 12).accessibilityAddTraits(.isHeader)
-                            ForEach(day.entries) { item in entryRow(item, inSearch: true) }
-                        }
-                    } else { emptyState(noMatches: !query.isEmpty) }
-                }.padding(.horizontal, 20)
-            }
-            .id(query)
+                    ForEach(grouped(matches)) { day in
+                        Text(day.title).font(.headline).padding(.vertical, 12).accessibilityAddTraits(.isHeader)
+                        ForEach(day.entries) { item in entryRow(item, inSearch: true) }
+                    }
+                } else if query.isEmpty || account.session == nil { emptyState(noMatches: !query.isEmpty) }
+                if !query.isEmpty, let active = account.session {
+                    LibraryMatches(query: query, cached: account.chat.items, search: account.searchItems,
+                                   open: { searchFocused = false; foundItem = $0 }, hasNotes: !matches.isEmpty)
+                        .id(active.generation + String(searchRefresh))
+                }
+            }.padding(.horizontal, 20)
         }
         .background(canvas)
-        .onAppear { searchFocused = true }
+        .sheet(item: $foundItem, onDismiss: { searchRefresh += 1 }) { item in
+            NewCollectionItem(reminder: item.isReminder, initialList: item.list, names: account.chat.listNames, existing: item) { _ in foundItem = nil }
+        }
     }
 
     private func closeSearch() {
         searchFocused = false
-        searching = false
+        withAnimation(navigationMotion) { searching = false }
         search = ""
     }
 
     private var searchIcon: some View {
         Group {
-            switch captureActivity {
+            switch searching ? captureActivity : .idle {
             case .idle: Image(systemName: "magnifyingglass").accessibilityHidden(true)
             case .recording: Image(systemName: "waveform").foregroundStyle(IndexStyle.accent)
             case .receiving, .transcribing: ProgressView().controlSize(.small)
@@ -279,7 +310,7 @@ struct NotebookView<Settings: View, Ring: View>: View {
         .foregroundStyle(.secondary)
         .frame(width: 22, height: 22)
         .accessibilityLabel(captureActivity.label)
-        .accessibilityHidden(captureActivity == .idle)
+        .accessibilityHidden(!searching || captureActivity == .idle)
     }
 
     private var libraryBar: some View {
@@ -289,15 +320,26 @@ struct NotebookView<Settings: View, Ring: View>: View {
                 ForEach(NotebookSection.allCases) { destination in
                     let selected = section == destination
                     Button {
-                        section = destination
+                        guard destination != section else {
+                            if destination == .lists { openList = nil }
+                            return
+                        }
+                        withAnimation(navigationMotion) { section = destination }
                     } label: {
                         VStack(spacing: 4) {
                             Image(systemName: symbol(for: destination, selected: selected))
                                 .font(.system(size: 18, weight: selected ? .semibold : .regular))
                             Text(destination.rawValue).font(.caption2.weight(selected ? .bold : .medium))
                         }.foregroundStyle(selected ? IndexStyle.ink : IndexStyle.muted)
-                            .frame(maxWidth: .infinity, minHeight: 52).contentShape(Rectangle())
+                            .frame(maxWidth: .infinity, minHeight: 52)
+                            .background {
+                                if selected {
+                                    Capsule().fill(IndexStyle.ink.opacity(0.08))
+                                        .matchedGeometryEffect(id: "selectedTab", in: tabSelection)
+                                }
+                            }.contentShape(Rectangle())
                     }.accessibilityLabel(destination.rawValue)
+                        .accessibilityIdentifier("library.tab." + destination.rawValue)
                         .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }.padding(.horizontal, 8).padding(.vertical, 3)
@@ -307,17 +349,11 @@ struct NotebookView<Settings: View, Ring: View>: View {
             if section == .notes || (account.session != nil && !account.needsSignIn) {
                 Button {
                     if section == .notes { sheet = .editor(Capture(), true) }
-                    else { addingItem = true }
+                    else { creatingIn = section }
                 } label: {
-                    if section == .lists && openList == nil {
-                        Label("New list", systemImage: "plus").font(.subheadline.weight(.semibold))
-                            .foregroundStyle(card).padding(.horizontal, 14).frame(minHeight: 48)
-                            .background(IndexStyle.ink, in: Capsule())
-                    } else {
-                        Image(systemName: "plus").font(.title2.weight(.medium))
-                            .foregroundStyle(card).frame(width: 54, height: 54)
-                            .background(IndexStyle.ink, in: Circle())
-                    }
+                    Image(systemName: "plus").font(.title2.weight(.medium))
+                        .foregroundStyle(card).frame(width: 54, height: 54)
+                        .background(IndexStyle.ink, in: Circle())
                 }.accessibilityLabel(section == .notes ? "New note" : section == .lists ? (openList == nil ? "New list" : "Add item") : "New reminder")
             }
         }
@@ -439,3 +475,5 @@ struct NotebookView<Settings: View, Ring: View>: View {
         }.frame(maxWidth: .infinity).multilineTextAlignment(.center).padding(.vertical, 42)
     }
 }
+
+extension ChatItem: SearchableLibraryItem {}

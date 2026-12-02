@@ -23,6 +23,7 @@ async function until(fn) {
 }
 test("linked actions recover from real inference failures, validate ownership, and stay invalid after edits or deletion", async () => {
   const fixtures = new Map();
+  let summaryCalls = 0;
   const server = createServer(async (req, res) => {
     let text = "";
     for await (const c of req) text += c;
@@ -31,7 +32,8 @@ test("linked actions recover from real inference failures, validate ownership, a
       input = JSON.parse(body.messages?.at(-1)?.content ?? "{}");
     const f = fixtures.get(input.message);
     let value = { ops: [] };
-    if (system.startsWith("Read the entire") && f) {
+    if (system.startsWith("Summarize this single")) { summaryCalls++; value = {summary:"Summary of " + input.text}; }
+    else if (system.startsWith("Read the entire") && f) {
       f.calls++;
       if (f.fail) {
         res.writeHead(502).end();
@@ -91,6 +93,27 @@ test("linked actions recover from real inference failures, validate ownership, a
     const none = { state: "none", items: [] };
     const sync = (n, token = a.token) =>
       post("/v1/sync", { cursor: 0, changes: [n] }, token);
+    const note = {id:randomUUID(), text:"Ship on Monday", created_at:Date.now(), updated_at:Date.now(), deleted:false};
+    const firstPage = await sync(note);
+    const secondSession = await session(site, a.user);
+    const summary = (generate, token, text = note.text, code = 200) => post("/v1/notes/summary", {id:note.id, text, generate}, token, code);
+    await summary(false,b.token,note.text,404);
+    assert.equal((await summary(false,a.token)).saved,null);
+    const [generated,joined] = await Promise.all([summary(true,a.token), summary(true,secondSession.token)]);
+    const saved = generated.saved;
+    assert.deepEqual(joined.saved,saved);
+    assert.equal(saved.summary,"Summary of Ship on Monday");
+    assert.deepEqual((await summary(true,secondSession.token)).saved,saved);
+    assert.equal(summaryCalls,1);
+    let changes = await post("/v1/sync",{cursor:firstPage.cursor,changes:[]},secondSession.token);
+    assert.deepEqual(changes.changes.find(n => n.id === note.id)?.savedSummary,saved);
+    const edited = {...note,text:"Ship on Tuesday", updated_at:note.updated_at+1};
+    await sync(edited);
+    assert.deepEqual((await summary(false,a.token)).saved,saved);
+    await summary(true,a.token,note.text,409);
+    assert.equal((await summary(true,secondSession.token,edited.text)).saved.sourceText,edited.text);
+    await sync({...edited,deleted:true,updated_at:edited.updated_at+1});
+    await summary(false,a.token,edited.text,404);
     const make = (title) => {
       const text = "Add " + title + " to my Field checklist";
       const f = { fail: true, calls: 0, title };
@@ -196,6 +219,8 @@ test("linked actions recover from real inference failures, validate ownership, a
       assert.equal(linked.items.length, 1);
       const saved = linked.items[0];
       assert.equal(saved.title, f.title);
+      const library = await post("/v1/chat/state", {});
+      assert.equal(library.items.find(i => i.id === saved.id)?.sourceNote, n.id);
       const undo = { ...update, item: saved.id, due: saved.due_at };
       await post(endpoint, { ...undo, due: undo.due + 1000 }, a.token, 409);
       await Promise.all([post(endpoint, undo), post(endpoint, undo)]);
@@ -332,6 +357,12 @@ test("linked actions recover from real inference failures, validate ownership, a
     });
     assert.equal(legacy.f.calls, 1);
     assert.equal(source.items[0].title, "Legacy fixture");
+    const legacyItem = source.items[0].id;
+    await admin.mutation(makeFunctionReference("sessionFixture:clearCaptureLink"), {id: legacyItem});
+    const libraryLink = async () => (await post("/v1/chat/state", {})).items.find(i => i.id === legacyItem)?.sourceNote;
+    assert.equal(await libraryLink(), undefined);
+    await admin.mutation(makeFunctionReference("chatStore:linkExistingCaptures"), {});
+    assert.equal(await until(libraryLink), legacy.n.id);
     const missed = { ...legacy.n, id: randomUUID(), text:"Make a checklist for camp: tent, rope, lamp." };
     await sync({ ...missed, capture_zone: undefined }, other.token);
     await admin.mutation(makeFunctionReference("sessionFixture:legacyCapture"),

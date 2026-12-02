@@ -1,7 +1,8 @@
 import SwiftUI
 
-struct NotebookCollections<Header: View>: View {
+struct NotebookCollections: View {
     let section: NotebookSection
+    let active: Bool
     let destination: CollectionDestination?
     @ObservedObject private var account = JotringAccount.shared
     @Binding var openList: String?
@@ -11,9 +12,10 @@ struct NotebookCollections<Header: View>: View {
     @State private var loading = true
     @State private var issue: String?
     @Binding var adding: Bool
-    @ViewBuilder let header: () -> Header
     @State private var signingIn = false
     @State private var alerts = false
+    @State private var renaming: String?
+    @State private var archiveExpanded = false
     @State private var openedItem: ChatItem?
 
     private var reminders: Bool { section == .reminders }
@@ -28,10 +30,7 @@ struct NotebookCollections<Header: View>: View {
                 collectionPage(list: nil)
             } else {
                 NavigationView {
-                    VStack(spacing: 0) {
-                        header()
-                        collectionPage(list: nil)
-                    }
+                    collectionPage(list: nil)
                     .background(IndexStyle.paper)
                     .navigationTitle("Lists")
                     .navigationBarHidden(true)
@@ -42,9 +41,15 @@ struct NotebookCollections<Header: View>: View {
                         )) {
                             if let list = openList {
                                 collectionPage(list: list)
+                                    .toolbar { ToolbarItem(placement: .primaryAction) {
+                                        Menu {
+                                            Button("Rename list") { renaming = list }
+                                            Button("Archive list") { manage(list, "archive") }
+                                        } label: { Image(systemName: "ellipsis.circle") }.accessibilityLabel("List actions")
+                                    } }
                                     .navigationTitle(list)
                                     .navigationBarTitleDisplayMode(.inline)
-                                    .navigationBarHidden(false)
+                                    .navigationBarHidden(!active)
                             }
                         } label: { EmptyView() }
                         .accessibilityHidden(true)
@@ -52,16 +57,25 @@ struct NotebookCollections<Header: View>: View {
                 }.navigationViewStyle(.stack)
             }
         }
-        .task(id: account.session?.generation) {
+        .task(id: active ? account.session?.generation : nil) {
+            guard active else { return }
             follow(destination)
             if signedIn { await refresh() }
         }
-        .onChange(of: destination?.id) { _ in follow(destination) }
+        .onChange(of: destination?.id) { _ in if active { follow(destination) } }
+        .sheet(isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            if let name = renaming {
+                RenameLibraryList(name: name) { newName in
+                    try await account.manageList(name, "rename", newName: newName)
+                    if openList == name { openList = newName.trimmingCharacters(in: .whitespacesAndNewlines) }
+                }
+            }
+        }
         .sheet(isPresented: $adding) {
             if !reminders && openList == nil {
-                NewNotebookList { name in openList = name; adding = false }
+                NewNotebookList(cancel: { adding = false }) { name in openList = name; adding = false }
             } else {
-                NewCollectionItem(reminder: reminders, initialList: openList, names: names) { item in
+                NewCollectionItem(reminder: reminders, initialList: reminders ? nil : openList, names: names) { item in
                     highlightedID = item.id
                     adding = false
                 }
@@ -76,6 +90,15 @@ struct NotebookCollections<Header: View>: View {
         .sheet(isPresented: $signingIn) { NavigationView { JotringAccountView().toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { signingIn = false } } } }.navigationViewStyle(.stack) }
         .sheet(isPresented: $alerts) { NavigationView { AlertSettings().toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { alerts = false } } } }.navigationViewStyle(.stack) }
         .onChange(of: signedIn) { if $0 { signingIn = false } else { openList = nil; highlightedID = nil; issue = nil; adding = false; openedItem = nil } }
+    }
+
+    private func manage(_ name: String, _ action: String) {
+        Task {
+            do {
+                try await account.manageList(name, action)
+                if action == "archive" && openList == name { openList = nil }
+            } catch { issue = error.localizedDescription }
+        }
     }
 
     private func collectionPage(list: String?) -> some View {
@@ -131,6 +154,13 @@ struct NotebookCollections<Header: View>: View {
                                         if name != names.last { Divider().padding(.leading, 56) }
                                     }
                                 }.background(IndexStyle.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            }
+                        }
+                        if !reminders, list == nil, let archived = account.chat.archivedLists, !archived.isEmpty {
+                            DisclosureGroup("Archived lists", isExpanded: $archiveExpanded) {
+                                ForEach(archived.sorted(), id: \.self) { name in
+                                    HStack { Text(name); Spacer(); Button("Restore") { manage(name, "restore") } }.padding(.vertical, 6)
+                                }
                             }
                         }
                         if reminders, let status = account.reminderStatus {
@@ -447,7 +477,7 @@ struct NewCollectionItem: View {
 }
 
 private struct NewNotebookList: View {
-    @Environment(\.dismiss) private var dismiss
+    let cancel: () -> Void
     let saved: (String) -> Void
     @State private var name = ""
     @State private var lines = ""
@@ -463,7 +493,10 @@ private struct NewNotebookList: View {
             HStack {
                 Text("New list").font(.headline)
                 Spacer()
-                Button("Cancel") { dismiss() }
+                Button(action: cancel) {
+                    Text("Cancel").font(.subheadline).frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
             }
             TextField("List name", text: $name).font(.title3).focused($focused)
             VStack(alignment: .leading, spacing: 2) {

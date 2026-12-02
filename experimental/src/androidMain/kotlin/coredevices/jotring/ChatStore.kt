@@ -74,6 +74,30 @@ internal object ChatStore {
             .filter { it.isNull("due_at") }.map { it.getString("list") }).distinct().sorted()
     }
 
+    suspend fun searchItems(ctx: Context, account: CloudAccount, query: String) = withContext(Dispatchers.IO) {
+        current(ctx, account)
+        val items = CloudApi.request(account, "/v1/items/search", JSONObject().put("query", query)).getJSONArray("items").records()
+        current(ctx, account)
+        items
+    }
+
+    suspend fun manageList(ctx: Context, account: CloudAccount, name: String, action: String, newName: String?) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            current(ctx, account)
+            val change = JSONObject().put("name", name).put("action", action).put("newName", newName)
+            CloudApi.request(account, "/v1/lists/manage", change)
+            pull(ctx, account)
+        }
+    }
+
+    suspend fun noteSummary(ctx: Context, account: CloudAccount, id: String, text: String, generate: Boolean) = withContext(Dispatchers.IO) {
+        current(ctx, account)
+        val request = JSONObject().put("id", id).put("text", text).put("generate", generate)
+        val saved = CloudApi.request(account, "/v1/notes/summary", request).optJSONObject("saved")
+        current(ctx, account)
+        saved
+    }
+
     suspend fun createList(ctx: Context, account: CloudAccount, id: String, name: String, titles: List<String>) = withContext(Dispatchers.IO) {
         lock.withLock {
             current(ctx, account)
@@ -98,6 +122,14 @@ internal object ChatStore {
         lock.withLock {
             current(ctx, account)
             CloudApi.request(account, "/v1/items/create", body).getJSONObject("item")
+            pull(ctx, account)
+        }
+    }
+
+    suspend fun respondToReminder(ctx: Context, account: CloudAccount, body: JSONObject) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            current(ctx, account)
+            CloudApi.request(account, "/v1/reminders/respond", body)
             pull(ctx, account)
         }
     }

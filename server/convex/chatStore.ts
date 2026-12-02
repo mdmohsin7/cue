@@ -12,9 +12,10 @@ import { cancelPending, capacityMessage } from "./capture";
 import { chatMode, itemChange, source, reminderDraft } from "./schema";
 
 function item(row: Doc<"chatItems">) {
+  const sourceNote = row.sourceNote ?? row.captureSource;
   return {
     id: row._id,
-    ...(row.sourceNote && { sourceNote: row.sourceNote }),
+    ...(sourceNote && { sourceNote }),
     list: row.list,
     title: row.title,
     due_at: row.due_at,
@@ -49,8 +50,8 @@ async function getItems(ctx: QueryCtx, owner: string) {
   const query = (done: boolean) =>
     ctx.db
       .query("chatItems")
-      .withIndex("by_owner_done_updated", (q) =>
-        q.eq("owner", owner).eq("done", done),
+      .withIndex("by_owner_visible_done", (q) =>
+        q.eq("owner", owner).eq("archived", undefined).eq("done", done),
       )
       .order("desc");
   const [active, done] = await Promise.all([
@@ -92,7 +93,8 @@ export const snapshot = internalQuery({
       revision: current?.revision ?? 0,
       ...historyPage(rows),
       items,
-      lists: namedLists.map(row => row.name),
+      lists: namedLists.filter(row => !row.archived).map(row => row.name),
+      archivedLists: namedLists.filter(row => row.archived).map(row => row.name),
       pending: rows[0]?.pending ?? "",
       pendingDay: rows[0]?.reminderDraft?.suggested_due,
       pendingCapture: rows[0]?.reminderDraft ? rows[0]?._id : undefined,
@@ -171,11 +173,12 @@ export const commit = internalMutation({
     operations: v.array(op),
     pending: v.optional(v.string()),
     reminderDraft: v.optional(reminderDraft),
+    captureSource: v.optional(v.string()),
     resolves: v.optional(v.id("chatTurns")),
   },
   handler: async (
     ctx,
-    { owner, id, question, expected, operations, resolves, ...reply },
+    { owner, id, question, expected, operations, resolves, captureSource, ...reply },
   ) => {
     const old = await ctx.db
       .query("chatTurns")
@@ -190,6 +193,14 @@ export const commit = internalMutation({
     const now = Date.now();
     const item_changes: Infer<typeof itemChange>[] = [];
     if (operations.length) {
+      if (resolves && !captureSource) {
+        const parent = await ctx.db.get(resolves);
+        if (parent?.owner === owner && parent.id.startsWith("capture-")) {
+          const key = ctx.db.normalizeId("notes", parent.id.slice(8));
+          const note = key && await ctx.db.get(key);
+          if (note && !note.deleted && note.owner === owner && note.captureTurn === resolves) captureSource = note.id;
+        }
+      }
       const items = await getItems(ctx, owner);
       let active = items.filter((i) => !i.done).length;
       for (const o of operations) {
@@ -197,6 +208,7 @@ export const commit = internalMutation({
         if ("due_at" in o && typeof o.due_at === "number" && o.due_at <= now)
           return { error: "past" };
         if (o.action === "add") {
+          if (o.due_at === null && (await namedList(ctx, owner, o.list))?.archived) return {error: "archived"};
           active++;
           continue;
         }
@@ -209,7 +221,7 @@ export const commit = internalMutation({
       for (const o of operations) {
         if (o.action === "add") {
           const newId = await ctx.db.insert("chatItems", {
-            owner,
+            owner, captureSource,
             title: o.title,
             list: o.list,
             due_at: o.due_at,
@@ -218,6 +230,7 @@ export const commit = internalMutation({
           });
           item_changes.push({
             id: newId,
+            ...(captureSource && {sourceNote: captureSource}),
             title: o.title,
             list: o.list,
             due_at: o.due_at,
@@ -323,6 +336,7 @@ export const finishCapture = internalMutation({
         owner: note.owner,
         id,
         question: note.text,
+        captureSource: note.id,
         expected: (await book(ctx, note.owner))?.revision ?? 0,
         sources: [],
         mode: "model" as const,
@@ -341,8 +355,8 @@ export const finishCapture = internalMutation({
             capacityPlan: { items, answer } });
           return { id: "capacity-" + note._id, question: note.text, answer: capacityMessage };
         }
-        if (saved.error !== "past") throw Error("Capture changed");
-        answer = "That time has passed. What future time should I use?";
+        if (saved.error !== "past" && saved.error !== "archived") throw Error("Capture changed");
+        answer = saved.error === "archived" ? "That list is archived. Restore it to add items." : "That time has passed. What future time should I use?";
         const receipt = await ctx.runMutation(internal.chatStore.commit, {
           ...base,
           answer,
@@ -399,6 +413,7 @@ export const createItem = internalMutation({
         return { error: "conflict" };
       return { item: { id: receipt.itemId, title, list, due_at, done: false } };
     }
+    if (due_at === null && (await namedList(ctx, owner, list))?.archived) return {error: "archived"};
     if (sourceNote) {
       const note = await ctx.db.query("notes").withIndex("by_owner_id", q => q.eq("owner", owner).eq("id", sourceNote)).unique();
       if (!note || note.deleted) return {error: "note"};
@@ -407,8 +422,8 @@ export const createItem = internalMutation({
     if (due_at !== null && due_at <= now) return { error: "past" };
     const open = await ctx.db
       .query("chatItems")
-      .withIndex("by_owner_done_updated", (q) =>
-        q.eq("owner", owner).eq("done", false),
+      .withIndex("by_owner_visible_done", (q) =>
+        q.eq("owner", owner).eq("archived", undefined).eq("done", false),
       )
       .take(100);
     if (open.length >= 100) return { error: "capacity" };
@@ -434,6 +449,45 @@ export const createItem = internalMutation({
     return { item: { id: itemId, title, list, due_at, done: false } };
   },
 });
+// Existing captures already record the exact item IDs created by each voice request.
+export const linkExistingCaptures = internalMutation({
+  args: {cursor: v.optional(v.string())},
+  handler: async (ctx, {cursor}) => {
+    const page = await ctx.db.query("notes").paginate({cursor: cursor ?? null, numItems: 32});
+    let linked = 0;
+    for (const note of page.page) {
+      if (note.deleted || note.captureState !== "done") continue;
+      const turn = note.captureTurn ? await ctx.db.get(note.captureTurn) :
+        await ctx.db.query("chatTurns").withIndex("by_owner_id", q => q.eq("owner", note.owner).eq("id", "capture-" + note._id)).unique();
+      if (!turn || turn.owner !== note.owner || turn.id !== "capture-" + note._id) continue;
+      for (const change of turn.item_changes ?? []) {
+        if (change.removed) continue;
+        const row = await ctx.db.get(change.id);
+        if (row && row.owner === note.owner && !row.sourceNote && !row.captureSource) {
+          await ctx.db.patch(row._id, {captureSource: note.id});
+          linked++;
+        }
+      }
+    }
+    if (!page.isDone) await ctx.scheduler.runAfter(0, internal.chatStore.linkExistingCaptures, {cursor: page.continueCursor});
+    return linked;
+  },
+});
+
+export const respondToReminder = internalMutation({
+  args: {owner: v.string(), id: v.string(), expectedDue: v.number(), action: v.union(v.literal("done"), v.literal("snooze")), snoozeUntil: v.optional(v.number())},
+  handler: async (ctx, {owner, id, expectedDue, action, snoozeUntil}) => {
+    const key = ctx.db.normalizeId("chatItems", id);
+    const row = key && await ctx.db.get(key);
+    if (!row || row.owner !== owner || row.done || row.due_at !== expectedDue) return {applied: false};
+    const now = Date.now();
+    if (action === "snooze" && (!snoozeUntil || snoozeUntil <= now)) return {applied: false, expired: true};
+    await ctx.db.patch(row._id, action === "done" ? {done: true, updated_at: now} : {due_at: snoozeUntil!, updated_at: now});
+    await revision(ctx, owner, await book(ctx, owner));
+    return {applied: true};
+  },
+});
+
 export const changeListItem = internalMutation({
   args: {owner: v.string(), id: v.string(), previousTitle: v.string(), previousList: v.string(),
     change: v.union(v.null(), v.object({title: v.string(), list: v.string()}))},
@@ -442,6 +496,7 @@ export const changeListItem = internalMutation({
     const row = key && await ctx.db.get(key);
     if (!row) return change ? "missing" : null;
     if (row.owner !== owner || row.due_at !== null) return "missing";
+    if (change && (row.archived || (await namedList(ctx, owner, change.list))?.archived)) return "changed";
     if (change && row.title === change.title && row.list === change.list) return null;
     if (row.title !== previousTitle || row.list !== previousList) return "changed";
     if (change) await ctx.db.patch(row._id, {...change, updated_at: Date.now()});
@@ -451,15 +506,55 @@ export const changeListItem = internalMutation({
   },
 });
 
+function namedList(ctx: QueryCtx, owner: string, name: string) {
+  return ctx.db.query("namedLists").withIndex("by_owner_name", q => q.eq("owner", owner).eq("name", name)).unique();
+}
+
+export const manageList = internalMutation({
+  args: {owner: v.string(), name: v.string(), action: v.union(v.literal("rename"), v.literal("archive"), v.literal("restore")), newName: v.optional(v.string())},
+  handler: async (ctx, {owner, name, action, newName}) => {
+    const named = await namedList(ctx, owner, name);
+    const members = (list: string) => ctx.db.query("chatItems").withIndex("by_owner_list", q => q.eq("owner", owner).eq("list", list).eq("due_at", null));
+    const rows = await members(name).collect();
+    if (!named && !rows.length) return "List no longer exists";
+    const destination = action === "rename" ? newName! : name;
+    if (action === "rename") {
+      if (named?.archived) return "Restore this list before renaming it";
+      if (destination === name) return null;
+      if (await namedList(ctx, owner, destination) || await members(destination).first()) return "A list with this name already exists";
+    } else if (!!named?.archived === (action === "archive")) return null;
+    if (action === "restore") {
+      const active = (await getItems(ctx, owner)).filter(i => !i.done).length;
+      if (active + rows.filter(i => !i.done).length > 100) return "Complete or archive other items before restoring this list";
+    }
+    const archived = action === "archive" ? true : undefined;
+    if (named) await ctx.db.patch(named._id, {originalName: named.originalName ?? name, name: destination, archived});
+    else await ctx.db.insert("namedLists", {owner, name: destination, archived, requestId: crypto.randomUUID(), initialTitles: []});
+    for (const row of rows) await ctx.db.patch(row._id, {list: destination, archived});
+    await revision(ctx, owner, await book(ctx, owner));
+    return null;
+  },
+});
+
+export const searchItems = internalQuery({
+  args: {owner: v.string(), query: v.string(), cursor: v.union(v.null(), v.string())},
+  handler: async (ctx, {owner, query, cursor}) => {
+    const page = await ctx.db.query("chatItems").withIndex("by_owner_visible_done", q => q.eq("owner", owner).eq("archived", undefined))
+      .paginate({cursor, numItems: 200});
+    const needle = query.toLocaleLowerCase();
+    return {items: page.page.filter(row => row.title.toLocaleLowerCase().includes(needle) || row.list.toLocaleLowerCase().includes(needle)).map(item),
+      cursor: page.isDone ? null : page.continueCursor};
+  },
+});
 export const createList = internalMutation({
   args: {owner: v.string(), id: v.string(), name: v.string(), titles: v.array(v.string())},
   handler: async (ctx, {owner, id, name, titles}) => {
     const receipt = await ctx.db.query("namedLists").withIndex("by_owner_request", q => q.eq("owner", owner).eq("requestId", id)).unique();
-    if (receipt) return receipt.name === name && JSON.stringify(receipt.initialTitles) === JSON.stringify(titles) ? null : "Request changed";
+    if (receipt) return (receipt.originalName ?? receipt.name) === name && JSON.stringify(receipt.initialTitles) === JSON.stringify(titles) ? null : "Request changed";
     const existing = await ctx.db.query("namedLists").withIndex("by_owner_name", q => q.eq("owner", owner).eq("name", name)).unique();
     const legacy = await ctx.db.query("chatItems").withIndex("by_owner_list", q => q.eq("owner", owner).eq("list", name).eq("due_at", null)).first();
     if (existing || legacy) return "A list with this name already exists";
-    const open = await ctx.db.query("chatItems").withIndex("by_owner_done_updated", q => q.eq("owner", owner).eq("done", false)).take(100);
+    const open = await ctx.db.query("chatItems").withIndex("by_owner_visible_done", q => q.eq("owner", owner).eq("archived", undefined).eq("done", false)).take(100);
     if (open.length + titles.length > 100) return "Open item limit reached";
     await ctx.db.insert("namedLists", {owner, name, requestId: id, initialTitles: titles});
     for (const title of titles) await ctx.db.insert("chatItems", {owner, title, list: name, due_at: null, done: false, updated_at: Date.now()});

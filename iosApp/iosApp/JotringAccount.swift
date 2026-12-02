@@ -309,6 +309,27 @@ import UIKit
         try await reloadChat()
     }
 
+    func searchItems(_ query: String) async throws -> [ChatItem] {
+        guard let account = session else { return [] }
+        struct Results: Decodable { let items: [ChatItem] }
+        let data = try await authenticated("v1/items/search", JSONEncoder().encode(["query":query]), account: account)
+        return try JSONDecoder().decode(Results.self, from: data).items
+    }
+
+    func manageList(_ name: String, _ action: String, newName: String? = nil) async throws {
+        guard let account = session else { throw CloudIssue.noAccount }
+        let body = ManageListRequest(name: name, action: action, newName: newName)
+        _ = try await authenticated("v1/lists/manage", JSONEncoder().encode(body), account: account)
+        try await reloadChat()
+    }
+
+    func noteSummary(_ id: String, _ text: String, generate: Bool) async throws -> SavedNoteSummary? {
+        guard let account = session else { throw CloudIssue.noAccount }
+        let body = NoteSummaryRequest(id: id, text: text, generate: generate)
+        let data = try await authenticated("v1/notes/summary", JSONEncoder().encode(body), account: account)
+        return try JSONDecoder().decode(NoteSummaryResponse.self, from: data).saved
+    }
+
     func summary(_ text: String) async throws -> String {
         guard let account = session else { throw CloudIssue.noAccount }
         struct Summary: Decodable { let summary: String }
@@ -390,6 +411,20 @@ import UIKit
         }
         guard session?.token == active.token else { throw CancellationError() }
         return chat.items.first { $0.id == item.id } ?? item
+    }
+
+    func respondToReminder(_ response: UNNotificationResponse) async {
+        guard let active = session, let change = ReminderActions.change(response, prefix: ChatAlerts.prefix(active)) else { return }
+        do {
+            let data = try await authenticated("v1/reminders/respond", JSONEncoder().encode(change), account: active)
+            let receipt = try JSONDecoder().decode(ReminderActions.Receipt.self, from: data)
+            guard session?.generation == active.generation else { return }
+            await ReminderActions.apply(receipt, change: change, to: response.notification.request)
+        } catch {
+            if session?.generation == active.generation { await ReminderActions.showFailure(response.notification.request) }
+            return
+        }
+        if session?.generation == active.generation { try? await reloadChat() }
     }
 
     func openChatReminder(_ identifier: String) {

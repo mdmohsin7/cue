@@ -27,6 +27,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
             setAnalyticsEnabled: { _ in })
         RingHold.shared.start()
         SpeechAnalyzerBridge.register()
+        ReminderActions.register()
         UNUserNotificationCenter.current().delegate = self
         // Attaches a QEMU emulator watch for automated testing:
         //   xcrun simctl launch booted coredevices.coreapp -qemu 127.0.0.1:12344
@@ -85,7 +86,14 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
             return
         }
         if identifier.hasPrefix("jotring.chat.reminder.") {
-            Task { @MainActor in JotringAccount.shared.openChatReminder(identifier); completionHandler() }
+            Task { @MainActor in
+                if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+                    JotringAccount.shared.openChatReminder(identifier)
+                } else {
+                    await JotringAccount.shared.respondToReminder(response)
+                }
+                completionHandler()
+            }
             return
         }
         if identifier.hasPrefix(NotebookAlerts.prefix) {

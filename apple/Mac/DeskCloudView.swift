@@ -23,8 +23,12 @@ struct DeskCloudView: View {
     var initialNote: String?
     var openOriginal: (String) -> Void = { _ in }
     var openItem: (ChecklistItem) -> Void = { _ in }
+    @State private var renaming: String?
+    @State private var listIssue: String?
+    @State private var showArchived = false
     @State private var filter = ""
     @FocusState private var searchFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private struct Draft: Identifiable { let id: String; let text: String; let existing: Bool }
     @State private var draft: Draft?
     @State private var reading: String?
@@ -63,25 +67,26 @@ struct DeskCloudView: View {
                         }.buttonStyle(DeskActionButton()).help("Enable reminder notifications on this Mac")
                             .accessibilityLabel("Enable reminder notifications on this Mac")
                     }
-                    if isCollection {
-                        Button { itemEditor = ItemEditor(reminder: page == .reminders, newList: page == .lists) } label: {
-                            ViewThatFits(in: .horizontal) {
-                                Label(page == .lists ? "New list" : "Add reminder", systemImage: "plus").fixedSize()
-                                Image(systemName: "plus")
-                            }
-                        }.buttonStyle(DeskActionButton(prominent: true))
-                            .accessibilityLabel(page == .lists ? "New list" : "Add reminder")
-                            .help(page == .lists ? "New list" : "Add reminder")
+                    if page == .notes, searchingNotes {
+                        TextField("Search library", text: $filter).textFieldStyle(.roundedBorder)
+                            .frame(maxWidth: 240).focused($searchFocused).onAppear { searchFocused = true }
+                            .onExitCommand { searchingNotes = false }
+                            .transition(.opacity)
+                    }
+                    if page == .notes || isCollection {
+                        let label = page == .notes ? "New note" : page == .lists ? "New list" : "Add reminder"
+                        Button {
+                            if page == .notes { draft = Draft(id: UUID().uuidString, text: "", existing: false) }
+                            else { itemEditor = ItemEditor(reminder: page == .reminders, newList: page == .lists) }
+                        } label: { Image(systemName: "plus") }
+                            .buttonStyle(DeskActionButton(prominent: true)).help(label).accessibilityLabel(label)
                     }
                     if page == .notes {
-                        Button { draft = Draft(id: UUID().uuidString, text: "", existing: false) } label: {
-                            ViewThatFits(in: .horizontal) {
-                                Label("New note", systemImage: "square.and.pencil").fixedSize()
-                                Image(systemName: "square.and.pencil")
-                            }
-                        }.buttonStyle(DeskActionButton(prominent: true)).help("New note").accessibilityLabel("New note")
-                        Button { searchingNotes.toggle() } label: { Image(systemName: "magnifyingglass") }
-                            .buttonStyle(DeskActionButton()).help("Search notes").accessibilityLabel("Search notes")
+                        Button {
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { searchingNotes.toggle() }
+                        } label: { Image(systemName: searchingNotes ? "xmark" : "magnifyingglass") }
+                            .buttonStyle(DeskActionButton()).help(searchingNotes ? "Close search" : "Search library")
+                            .accessibilityLabel(searchingNotes ? "Close search" : "Search library")
                     }
                     Button { showAccount.toggle() } label: { Image(systemName: "person.crop.circle").frame(width: 28, height: 28) }
                         .buttonStyle(DeskRowStyle()).font(.system(size: 16)).foregroundStyle(.secondary)
@@ -100,13 +105,9 @@ struct DeskCloudView: View {
             if account.session == nil { DeskSignIn(account: account) }
             else if isCollection || recall { conversationView }
             else {
-                if searchingNotes {
-                    TextField("Search notes", text: $filter).textFieldStyle(.roundedBorder)
-                        .focused($searchFocused).onAppear { searchFocused = true }.onExitCommand { searchingNotes = false }
-                }
                 let query = searchingNotes ? filter.trimmingCharacters(in: .whitespacesAndNewlines) : ""
                 let notes = query.isEmpty ? account.notes : account.notes.filter { $0.text.localizedStandardContains(query) || $0.image_description?.localizedStandardContains(query) == true }
-                if notes.isEmpty {
+                if notes.isEmpty && query.isEmpty {
                     Spacer()
                     Text(account.notes.isEmpty ? (account.syncing ? "Loading your notes…" : "No notes yet") : "No matching notes").foregroundStyle(.secondary)
                         .multilineTextAlignment(.center).frame(maxWidth: 360).frame(maxWidth: .infinity)
@@ -146,6 +147,9 @@ struct DeskCloudView: View {
                                 } else {
                                     DeskSelectableNote(text: note.text, selection: $selectedPassage)
                                 }
+                                NoteSummaryPanel(text: note.text, cached: note.savedSummary) { generate in
+                                    try await account.noteSummary(note.id, note.text, generate: generate)
+                                }.id(note.id)
                                 LinkedNoteActions(account: account, noteID: note.id).id(note.id + String(actionRevision))
                             }
                         }
@@ -153,6 +157,7 @@ struct DeskCloudView: View {
                         let grouped = Dictionary(grouping: notes) { Calendar.current.startOfDay(for: $0.createdDate) }
                         ScrollView {
                             LazyVStack(alignment: .leading, spacing: 0) {
+                                if !query.isEmpty && !notes.isEmpty { Text("Notes").font(.headline) }
                                 ForEach(grouped.keys.sorted(by: >), id: \.self) { day in
                                     Text(deskDayLabel(day)).font(.headline).foregroundStyle(.secondary)
                                         .accessibilityAddTraits(.isHeader).padding(.top, 18).padding(.bottom, 6)
@@ -191,6 +196,11 @@ struct DeskCloudView: View {
                                         }.buttonStyle(DeskRowStyle())
                                     }
                                 }
+                                if !query.isEmpty {
+                                    LibraryMatches(query: query, cached: account.conversation.items, search: account.searchItems, open: { item in
+                                        itemEditor = ItemEditor(reminder: item.due_at != nil, list: item.list, title: item.title, item: item)
+                                    }, hasNotes: !notes.isEmpty).id(actionRevision)
+                                }
                             }
                         }.scrollIndicators(DeskStyle.readingIndicators)
                     }
@@ -204,16 +214,25 @@ struct DeskCloudView: View {
         .frame(maxWidth: DeskStyle.column)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .sheet(item: $draft) { value in
-            AccountNoteEditor(account: account, noteID: value.id, text: value.text, original: value.text, existing: value.existing, remember: account.remember, summarize: account.summarize) { text, deleted in
+            AccountNoteEditor(account: account, noteID: value.id, text: value.text, original: value.text, existing: value.existing, remember: account.remember) { text, deleted in
                 account.save(id: value.id, text: text, deleted: deleted)
             }
         }
         .onAppear { if let initialNote { reading = initialNote } }
         .onChange(of: reading) { _ in selectedPassage = "" }
+        .sheet(isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            if let name = renaming { RenameLibraryList(name: name) { try await account.manageList(name, "rename", newName: $0) } }
+        }
         .sheet(item: $itemEditor) { editor in
             NewChecklistItem(account: account, reminder: editor.reminder, newList: editor.newList, original: editor.item,
                              sourceNote: editor.sourceNote, initialTitle: editor.title, initialList: editor.list,
-                             openOriginal: openOriginal) { actionRevision += 1 }
+                             openOriginal: { id in
+                                 if page == .notes {
+                                     searchingNotes = false
+                                     filter = ""
+                                     reading = id
+                                 } else { openOriginal(id) }
+                             }) { actionRevision += 1 }
         }
         .sheet(item: $source) { value in
             VStack(alignment: .leading, spacing: 16) {
@@ -243,7 +262,7 @@ struct DeskCloudView: View {
                 }
             }.padding(22).frame(minWidth: 360, minHeight: 210)
         }
-        .onChange(of: filter) { _ in reading = nil }
+        .onChange(of: filter) { _ in if searchingNotes { reading = nil } }
         .onChange(of: account.session?.user) { _ in reading = nil; draft = nil; source = nil; query = ""; itemEditor = nil }
     }
 
@@ -485,6 +504,14 @@ struct DeskCloudView: View {
         let sections = reminders ? ["Overdue", "Today", "Tomorrow", "Later", "Completed"].filter { groups[$0] != nil } : account.conversation.listNames
         return ScrollViewReader { proxy in
             ScrollView {
+                if let listIssue { Text(listIssue).foregroundStyle(.secondary) }
+                if !reminders, let archived = account.conversation.archivedLists, !archived.isEmpty {
+                    DisclosureGroup("Archived lists", isExpanded: $showArchived) {
+                        ForEach(archived.sorted(), id: \.self) { name in
+                            HStack { Text(name); Spacer(); Button("Restore") { manage(name, "restore") }.deskPointer() }
+                        }
+                    }.padding(.horizontal, 8)
+                }
                 if sections.isEmpty {
                     if account.lastConversationFetch == .distantPast {
                         if account.conversationLoadError == nil { ProgressView().controlSize(.small) }
@@ -492,7 +519,6 @@ struct DeskCloudView: View {
                         VStack(spacing: 10) {
                             Image(systemName: reminders ? "bell" : "checklist").font(.title).foregroundStyle(.secondary)
                             Text(reminders ? "No reminders yet" : "No lists yet").font(.headline)
-                            Button(reminders ? "Add a reminder" : "New list") { itemEditor = ItemEditor(reminder: reminders, newList: !reminders) }.buttonStyle(.link).deskPointer()
                         }.padding(.top, 50)
                     }
                 } else {
@@ -507,8 +533,13 @@ struct DeskCloudView: View {
                                     } else { Text(name).font(.headline) }
                                     Spacer()
                                     if !reminders {
-                                        Button { itemEditor = ItemEditor(list: name) } label: { Label("Add item", systemImage: "plus") }
-                                            .buttonStyle(DeskRowStyle())
+                                        Menu {
+                                            Button("Rename list") { renaming = name }
+                                            Button("Archive list") { manage(name, "archive") }
+                                        } label: { Image(systemName: "ellipsis.circle") }.fixedSize().accessibilityLabel("List actions")
+                                        Button { itemEditor = ItemEditor(list: name) } label: {
+                                            Image(systemName: "plus").frame(width: 24, height: 24)
+                                        }.buttonStyle(DeskRowStyle()).help("Add item").accessibilityLabel("Add item to " + name)
                                     }
                                 }.padding(.horizontal, 8).padding(.vertical, 6)
                                 if !reminders || name != "Completed" || showsCompleted {
@@ -545,6 +576,14 @@ struct DeskCloudView: View {
                     proxy.scrollTo(item.id, anchor: .center)
                 }
             }
+        }
+    }
+
+    private func manage(_ name: String, _ action: String) {
+        listIssue = nil
+        Task {
+            do { try await account.manageList(name, action) }
+            catch { listIssue = error.localizedDescription }
         }
     }
 
@@ -903,10 +942,6 @@ private struct AccountNoteEditor: View {
     let original: String
     let existing: Bool
     let remember: (Spelling) -> Void
-    let summarize: (String) async throws -> String
-    @State private var summary: String?
-    @State private var summaryError: String?
-    @State private var summarizing = false
     @State private var chosen: Spelling?
     let commit: (String, Bool) -> Bool
     @State private var confirming = false
@@ -917,37 +952,11 @@ private struct AccountNoteEditor: View {
             TextEditor(text: $text).font(.body)
             if existing {
                 LinkedNoteActions(account: account, noteID: noteID).id(noteID)
-                HStack {
-                    Button("Summarize") {
-                        let snapshot = text
-                        summarizing = true
-                        summaryError = nil
-                        Task {
-                            defer { summarizing = false }
-                            do {
-                                let result = try await summarize(snapshot)
-                                if text == snapshot { summary = result }
-                            } catch { summaryError = error.localizedDescription }
-                        }
-                    }.deskPointer().disabled(summarizing || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    if summarizing { ProgressView().controlSize(.small) }
+                if text == original {
+                    NoteSummaryPanel(text: original, cached: account.mirror.notes[noteID]?.savedSummary) { generate in
+                        try await account.noteSummary(noteID, original, generate: generate)
+                    }.id(noteID)
                 }
-                if let summary {
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack {
-                            Text("Summary").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                            Spacer()
-                            Button {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(summary, forType: .string)
-                            } label: { Image(systemName: "doc.on.doc") }
-                                .buttonStyle(DeskRowStyle()).help("Copy summary").accessibilityLabel("Copy summary")
-                        }
-                        ScrollView { Text(summary).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
-                            .frame(maxHeight: 130)
-                    }
-                }
-                if let summaryError { Text(summaryError).font(.callout).foregroundStyle(.secondary) }
             }
             if existing, let suggestion = Spelling.suggestion(before: original, after: text) {
                 Toggle("Remember “"+suggestion.heard+"” as “"+suggestion.spelling+"”", isOn: Binding(
@@ -967,7 +976,6 @@ private struct AccountNoteEditor: View {
                     .deskPointer().keyboardShortcut(.defaultAction).disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }.padding(20).frame(minWidth: 360, minHeight: 250)
-        .onChange(of: text) { _ in summary = nil; summaryError = nil }
         .alert("Delete this note on all synced devices?", isPresented: $confirming) {
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) { if commit("",true) { dismiss() } }
@@ -1011,3 +1019,5 @@ private struct DeskSelectableNote: NSViewRepresentable {
         return CGSize(width: width, height: ceil(layout.usedRect(for: container).height))
     }
 }
+
+extension ChecklistItem: SearchableLibraryItem {}

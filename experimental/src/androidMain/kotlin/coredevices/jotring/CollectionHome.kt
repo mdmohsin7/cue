@@ -53,7 +53,7 @@ import java.util.UUID
         })
 }
 
-@Composable internal fun CollectionHome(tab: HomeTab, revision: Int, target: String?, targetList: String?, dismissTarget: () -> Unit, openNote: (String) -> Unit, openList: (String) -> Unit) {
+@Composable internal fun CollectionHome(tab: HomeTab, revision: Int, target: String?, targetList: String?, dismissTarget: () -> Unit, openNote: (String) -> Unit, closeList: () -> Unit = {}, openList: (String) -> Unit) {
     val ctx = LocalContext.current
     val account = remember(CloudNotebook.active(ctx)) { CloudAccount.read(ctx) }
     val reminder = tab == HomeTab.Reminders
@@ -64,7 +64,7 @@ import java.util.UUID
             else "Sign in to sync your lists."
         )
     } else key(account.scope, tab) {
-        AccountCollection(ctx, account, reminder, revision, target, targetList, dismissTarget, openNote, openList)
+        AccountCollection(ctx, account, reminder, revision, target, targetList, dismissTarget, openNote, closeList, openList)
     }
 }
 
@@ -79,7 +79,7 @@ import java.util.UUID
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun AccountCollection(ctx: Context, account: CloudAccount, reminder: Boolean, revision: Int, target: String?, targetList: String?, dismissTarget: () -> Unit, openNote: (String) -> Unit, openList: (String) -> Unit) {
+@Composable private fun AccountCollection(ctx: Context, account: CloudAccount, reminder: Boolean, revision: Int, target: String?, targetList: String?, dismissTarget: () -> Unit, openNote: (String) -> Unit, closeList: () -> Unit = {}, openList: (String) -> Unit) {
     val entries = remember(revision) {
         ChatStore.state(ctx, account.owner).getJSONArray("items").records().filter { it.isNull("due_at") != reminder }
             .sortedWith(compareBy<JSONObject> { it.optBoolean("done") }.thenBy { it.optLong("due_at", 0) }.thenBy { it.getString("title").lowercase() })
@@ -109,6 +109,34 @@ import java.util.UUID
     var failure by remember { mutableStateOf<String?>(null) }
     var add by rememberSaveable { mutableStateOf(false) }
     var selection by rememberSaveable { mutableStateOf<String?>(null) }
+    var rename by rememberSaveable(targetList) { mutableStateOf<String?>(null) }
+    var menu by remember { mutableStateOf(false) }
+    var archivedOpen by rememberSaveable { mutableStateOf(false) }
+    val archived = remember(revision) { ChatStore.state(ctx, account.owner).optJSONArray("archivedLists")?.let { arr ->
+        (0 until arr.length()).map(arr::getString).sorted()
+    }.orEmpty() }
+    fun manage(name: String, action: String, newName: String? = null) {
+        if (updating != null) return
+        updating = name; failure = null
+        work.launch {
+            try {
+                ChatStore.manageList(ctx, account, name, action, newName)
+                rename = null
+                if (action == "rename" && targetList == name) openList(newName!!.trim())
+                if (action == "archive" && targetList == name) closeList()
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { failure = e.localizedMessage ?: "Couldn’t change the list." }
+            finally { updating = null }
+        }
+    }
+    if (rename != null && targetList != null) AlertDialog(onDismissRequest = { rename = null },
+        title = { Text("Rename list") }, text = { Column {
+            OutlinedTextField(rename.orEmpty(), { rename = it }, singleLine = true, label = { Text("List name") })
+            failure?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        } },
+        confirmButton = { TextButton(enabled = updating == null && rename.orEmpty().trim().length in 1..80,
+            onClick = { manage(targetList, "rename", rename) }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = { rename = null }) { Text("Cancel") } })
     fun dismiss() { selection = null; dismissTarget() }
     LaunchedEffect(refreshId) {
         refreshing = true
@@ -135,13 +163,30 @@ import java.util.UUID
             TextButton(onClick = { refreshId++ }) { Text("Refresh") }
         }
         if (reminder) Column(Modifier.padding(horizontal = 16.dp)) { ReminderPermissions(ctx, account) }
+        if (overview && archived.isNotEmpty()) {
+            TextButton(onClick = { archivedOpen = !archivedOpen }) { Text("Archived lists (" + archived.size + ")") }
+        }
+        if (!reminder && targetList != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "List actions") }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("Rename list") }, onClick = { menu = false; failure = null; rename = targetList })
+                    DropdownMenuItem(text = { Text("Archive list") }, onClick = { menu = false; manage(targetList, "archive") })
+                }
+            }
+        }
         Box(Modifier.fillMaxWidth().weight(1f)) {
-            if ((overview && names.isEmpty()) || (!overview && visible.isEmpty())) {
+            if ((overview && names.isEmpty() && !(archivedOpen && archived.isNotEmpty())) || (!overview && visible.isEmpty())) {
                 if (refreshing) CircularProgressIndicator(Modifier.align(Alignment.Center), strokeWidth = 2.dp)
                 else if (failure == null) CollectionPlaceholder(if (reminder) "No reminders yet" else if (overview) "No lists yet" else "No items yet", reminder)
             } else LazyColumn(state = listState, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (overview) {
+                    if (archivedOpen) itemsIndexed(archived, key = { _, n -> "archived:$n" }) { _, name ->
+                        ListItem(headlineContent = { Text(name) }, trailingContent = {
+                            TextButton(enabled = updating == null, onClick = { manage(name, "restore") }) { Text("Restore") }
+                        })
+                    }
                     for (name in names) {
                         val members = lists[name].orEmpty()
                         val pending = members.filterNot { it.optBoolean("done") }
@@ -179,8 +224,10 @@ import java.util.UUID
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.End) {
             val label = if (reminder) "Add reminder" else if (overview) "New list" else "Add item"
-            ExtendedFloatingActionButton(onClick = { add = true }, modifier = Modifier.semantics { contentDescription = label }, icon = { Icon(Icons.Outlined.Add, null) },
-                text = { Text(label) })
+            FloatingActionButton(onClick = { add = true }, containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer) {
+                Icon(Icons.Outlined.Add, label)
+            }
         }
     }
     if (add && overview) NewListSheet(ctx, account, { add = false }) { name ->

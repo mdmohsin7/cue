@@ -394,6 +394,11 @@ struct NotebookEditor: View {
                             }
                         }
                         .id(actionRevision)
+                        if let active = account.session, notebook.cloudScope == active.scope, !entry.isDictation, !entry.text.isEmpty {
+                            NoteSummaryPanel(text: entry.text, cached: entry.savedSummary) { generate in
+                                try await account.noteSummary(entry.id, entry.text, generate: generate)
+                            }.id(active.generation + entry.id)
+                        }
                         if summarizing { ProgressView("Summarizing…") }
                         if let summary {
                             VStack(alignment: .leading, spacing: 8) {
@@ -446,7 +451,7 @@ struct NotebookEditor: View {
                                     Button { conversion = .reminders } label: { Label("Remind me", systemImage: "bell") }
                                     Button { conversion = .lists } label: { Label("Add to list", systemImage: "checklist") }
                                 }
-                                if account.session != nil {
+                                if account.session != nil && (entry.isDictation || notebook.cloudScope != account.session?.scope) {
                                     Button {
                                         let original = entry.text
                                         summarizing = true

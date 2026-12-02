@@ -212,8 +212,8 @@ nativePost("/v1/vocabulary", async (ctx, owner, { rules }) => {
   return result ? json({ rules: result }) : json({ error: "Vocabulary has reached its limit" }, 409);
 });
 nativePost("/v1/chat/state", async (ctx, owner) => {
-  const {turns,items,lists,older_before}=await ctx.runQuery(internal.chatStore.snapshot,{owner,context:false});
-  return json({turns,items,lists,...(older_before != null && {older_before})});
+  const {turns,items,lists,archivedLists,older_before}=await ctx.runQuery(internal.chatStore.snapshot,{owner,context:false});
+  return json({turns,items,lists,archivedLists,...(older_before != null && {older_before})});
 });
 nativePost("/v1/chat/history", async (ctx, owner, {before}) => {
   if (typeof before !== "number" || !Number.isSafeInteger(before) || before <= 0)
@@ -225,6 +225,7 @@ nativePost("/v1/items/create",async(ctx,owner,{id,title,list,due_at,sourceNote})
   if(typeof id!=="string"||!id.trim()||id.length>192||typeof title!=="string"||!title.trim()||title.trim().length>240||
      typeof list!=="string"||!list.trim()||list.trim().length>80||!(due_at===null||timestamp(due_at))) return json({error:"Invalid item"},400);
   const result=await ctx.runMutation(internal.chatStore.createItem,{owner,id,title:title.trim(),list:list.trim(),due_at,sourceNote});
+  if(result.error==="archived")return json({error:"Restore the list before adding items"},409);
   if(result.error==="note")return json({error:"Sync the source note before adding this item"},409);
   if(result.item)return json({item:result.item});
   if(result.error==="past")return json({error:"Choose a future time"},400);
@@ -240,12 +241,40 @@ nativePost("/v1/items/change", async (ctx, owner, {id, previousTitle, previousLi
   if (result === "changed") return json({error:"Item changed on another device. Reopen it to edit."}, 409);
   return json({ok:true});
 });
+nativePost("/v1/items/search", async (ctx, owner, {query}) => {
+  if (typeof query !== "string" || !query.trim() || query.length > 240) return json({error:"Enter a search term"},400);
+  const items = [];
+  let cursor: string | null = null;
+  do {
+    const page: {items: {id:string; title:string; list:string; due_at:number|null; done:boolean; sourceNote?:string}[]; cursor:string|null} = await ctx.runQuery(internal.chatStore.searchItems, {owner, query:query.trim(), cursor});
+    items.push(...page.items);
+    cursor = page.cursor;
+  } while (cursor && items.length < 100);
+  return json({items: items.slice(0,100)});
+});
+nativePost("/v1/lists/manage", async (ctx, owner, {name, action, newName}) => {
+  if (typeof name !== "string" || !name.trim() || name.length > 80 ||
+      (action !== "rename" && action !== "archive" && action !== "restore") ||
+      (action === "rename" && (typeof newName !== "string" || !newName.trim() || newName.length > 80)))
+    return json({error:"Invalid list change"},400);
+  const error = await ctx.runMutation(internal.chatStore.manageList, {owner, name, action, ...(typeof newName === "string" && {newName:newName.trim()})});
+  return error ? json({error},409) : json({ok:true});
+});
 nativePost("/v1/lists/create", async (ctx, owner, {id, name, titles}) => {
   if (typeof id !== "string" || !id || id.length > 192 || typeof name !== "string" || !name.trim() || name.trim().length > 80 ||
     !Array.isArray(titles) || titles.length > 100 || titles.some(t => typeof t !== "string" || !t.trim() || t.trim().length > 240))
     return json({error:"Use a list name up to 80 characters and items up to 240 characters each"}, 400);
   const error = await ctx.runMutation(internal.chatStore.createList, {owner, id, name: name.trim(), titles: titles.map(t => t.trim())});
   return error ? json({error}, 409) : json({ok:true});
+});
+nativePost("/v1/reminders/respond", async (ctx, owner, {id, expectedDue, action, snoozeUntil}) => {
+  if (typeof id !== "string" || !id || id.length > 192 || !timestamp(expectedDue) ||
+      (action !== "done" && action !== "snooze") || (action === "snooze" && !timestamp(snoozeUntil)))
+    return json({error: "Invalid reminder action"}, 400);
+  const result = await ctx.runMutation(internal.chatStore.respondToReminder, {
+    owner, id, expectedDue, action, ...(action === "snooze" && timestamp(snoozeUntil) && {snoozeUntil}),
+  });
+  return json(result);
 });
 nativePost("/v1/reminders/edit", async (ctx, owner, {id, title, due_at, previousTitle, previousDue}) => {
   if (typeof id !== "string" || !id || id.length > 192 || typeof title !== "string" || !title.trim() ||
@@ -274,6 +303,37 @@ nativePost("/v1/chat", async(ctx,owner,{id,query,timezone,capture:raw})=>{
   if(result.error==="rate")return json({error:"Try again in a minute"},429);
   if(result.error==="unavailable")return json({error:"The chat model is unavailable. Please retry."},503);
   return json({error:result.error==="id"?"This ID already belongs to another message":"Conversation updated. Retry this message."},409);
+});
+nativePost("/v1/notes/summary", async (ctx, owner, {id, text, generate}) => {
+  if (typeof id !== "string" || !id || id.length > 192 || typeof generate !== "boolean") return json({error:"Invalid note"},400);
+  const note = await ctx.runQuery(internal.notes.recording, {owner,id});
+  if (!note || note.deleted) return json({error:"Sync the note before summarizing it"},404);
+  if (!generate) return json({saved:note.savedSummary ?? null});
+  if (text !== note.text || !note.text.trim()) return json({error:"Save and sync the current text before updating the summary"},409);
+  if (note.savedSummary?.sourceText === text) return json({saved:note.savedSummary});
+  const lease = crypto.randomUUID();
+  const claim = await ctx.runMutation(internal.notes.claimSummary,{id:note._id,owner,text,lease});
+  if (claim === "changed") return json({error:"The note changed. Reopen it to update the summary."},409);
+  if (claim === "busy" || claim === "ready") {
+    // Join an in-flight request from another device instead of paying for a second generation.
+    for (let attempt = 0; attempt < 24; attempt++) {
+      const row = await ctx.runQuery(internal.notes.readNote, {id:note._id});
+      if (!row || row.deleted || row.text !== text) break;
+      if (row.savedSummary?.sourceText === text) return json({saved:row.savedSummary});
+      if (!row.summaryLease) break;
+      await new Promise(resolve => setTimeout(resolve,500));
+    }
+    return json({error:"The summary isn’t ready yet. Reopen the note in a moment."},409);
+  }
+  try {
+    if (!await ctx.runMutation(internal.notes.allowRecall,{owner})) return json({error:"Try again in a minute"},429);
+    const result = await ctx.runAction(internal.chat.summary, {text});
+    if (!result) return json({error:"The summary model is unavailable. Please retry."},503);
+    const saved = await ctx.runMutation(internal.notes.saveSummary,{owner,id:note._id,text,summary:result.summary,lease});
+    return saved ? json({saved}) : json({error:"The note changed while the summary was being written"},409);
+  } finally {
+    await ctx.runMutation(internal.notes.releaseSummary,{id:note._id,lease});
+  }
 });
 nativePost("/v1/summary",async(ctx,owner,{text})=>{
   if(typeof text!=="string"||!text.trim()||text.length>32768)return json({error:"Provide a note of up to 32768 characters"},400);
