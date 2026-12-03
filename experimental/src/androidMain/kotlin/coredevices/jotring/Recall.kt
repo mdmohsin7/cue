@@ -61,7 +61,7 @@ internal object Recall {
         val notificationId = noteId?.hashCode() ?: 3138
         val open = PendingIntent.getActivity(ctx, notificationId, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notification = NotificationCompat.Builder(ctx, "jotring.recall")
-            .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(if (noteId == null) "Jotring replied" else "Ring agent")
+            .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(if (noteId == null) "Cue replied" else "Ring agent")
             .setContentText(answer).setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setContentIntent(open).setAutoCancel(true).build()
         manager.notify(receiptTag, notificationId, notification)
     }

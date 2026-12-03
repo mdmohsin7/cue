@@ -55,7 +55,7 @@ struct RingSetupView: View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 if step == .pair {
-                    Text("Jotring").font(.headline).frame(minHeight: 44)
+                    Text("Cue").font(.headline).frame(minHeight: 44)
                 } else {
                     Button { navigate(to: step == .record ? .speech : .pair, back: true) } label: {
                         Image(systemName: "chevron.left").font(.body.weight(.medium))

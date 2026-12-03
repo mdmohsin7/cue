@@ -73,7 +73,7 @@ class ReminderAlert : BroadcastReceiver() {
         launch.putExtra("jotring.entry", entry.id)
         val open = PendingIntent.getActivity(context, entry.id.hashCode(), launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notice = NotificationCompat.Builder(context, "jotring.reminders").setSmallIcon(android.R.drawable.ic_popup_reminder)
-            .setContentTitle("Jotring reminder").setContentText(entry.text).setAutoCancel(true).setContentIntent(open).build()
+            .setContentTitle("Cue reminder").setContentText(entry.text).setAutoCancel(true).setContentIntent(open).build()
         manager.notify(entry.id, 1, notice)
     }
 }

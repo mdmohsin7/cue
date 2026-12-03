@@ -34,7 +34,7 @@
 /* Begin PBXFileReference section */
 		DA0011040000000000000001 /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Config.xcconfig; path = ../iosApp/Configuration/Config.xcconfig; sourceTree = SOURCE_ROOT; };
         DA0011030000000000000002 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
-		AB8BCCB08AB6572E7D0EEC10 /* Jotring.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Jotring.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		AB8BCCB08AB6572E7D0EEC10 /* Cue.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Cue.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		AFE43594A5B098B316AA3685 /* Envelope.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Envelope.swift; sourceTree = "<group>"; };
 		DA0011000000000000000002 /* MacPairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacPairing.swift; sourceTree = "<group>"; };
 		A41D00000000000000000113 /* BrowserLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserLogin.swift; sourceTree = "<group>"; };
@@ -97,7 +97,7 @@
 		8D641BF8DE2A5DDE324A2780 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				AB8BCCB08AB6572E7D0EEC10 /* Jotring.app */,
+				AB8BCCB08AB6572E7D0EEC10 /* Cue.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -131,7 +131,7 @@
 			packageProductDependencies = (
 			);
 			productName = Jotring;
-			productReference = AB8BCCB08AB6572E7D0EEC10 /* Jotring.app */;
+			productReference = AB8BCCB08AB6572E7D0EEC10 /* Cue.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -252,7 +252,8 @@
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
-				PRODUCT_NAME = Jotring;
+				PRODUCT_NAME = Cue;
+				PRODUCT_MODULE_NAME = Jotring;
 				SDKROOT = macosx;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
@@ -355,7 +356,8 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
-				PRODUCT_NAME = Jotring;
+				PRODUCT_NAME = Cue;
+				PRODUCT_MODULE_NAME = Jotring;
 				SDKROOT = macosx;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";

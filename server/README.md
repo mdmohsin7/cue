@@ -1,4 +1,4 @@
-# Jotring server
+# Cue server
 
 The native apps can share a notebook using this optional Convex backend. Better Auth manages Apple and Google sign-in and revocable sessions. Sync sends note text, IDs, timestamps and deletions. With server transcription selected, the phone uploads audio to this backend. The server operator configures the speech and reasoning models.
 
@@ -37,7 +37,7 @@ To set the default sign-in server in your own builds, set `jotringServerUrl=http
 
 ## Apple and Google sign-in
 
-For Google, create a **Web application** OAuth client for this server in Google Auth Platform. Register the exact HTTPS return URL `<CONVEX_SITE_URL>/api/auth/callback/google`. If your external consent screen is in Testing, add the accounts you want to try under Test users. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in the Convex dashboard for this deployment. Keep the secret server-side. iOS, Android and Mac share that client and open the system browser. A short-lived, single-use code and PKCE verifier deliver the Jotring session back to the initiating app.
+For Google, create a **Web application** OAuth client for this server in Google Auth Platform. Register the exact HTTPS return URL `<CONVEX_SITE_URL>/api/auth/callback/google`. If your external consent screen is in Testing, add the accounts you want to try under Test users. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in the Convex dashboard for this deployment. Keep the secret server-side. iOS, Android and Mac share that client and open the system browser. A short-lived, single-use code and PKCE verifier deliver the Cue session back to the initiating app.
 
 For native Sign in with Apple on iPhone, enable the capability on your Apple team's App ID. Set `JOTRING_APPLE_BUNDLE_ID` on the deployment to the signed app's bundle ID. In the local iOS xcconfig, set `JOTRING_IOS_ENTITLEMENTS = iosApp/SocialSignIn.entitlements`, `JOTRING_APPLE_SIGN_IN = YES`, and your hosted `JOTRING_SERVER_URL`. Refresh the provisioning profile in Xcode. The native flow verifies Apple's signed ID token, including its audience and nonce. This flow needs no Apple web client secret. The iPhone offers Apple sign-in for the configured server origin. For macOS, enable Sign in with Apple on the Mac App ID under the same team and [group it with your iPhone primary App ID](https://developer.apple.com/help/account/capabilities/group-apps-for-sign-in-with-apple). In the same local xcconfig set `JOTRING_MAC_ENTITLEMENTS = Mac/SocialSignIn.entitlements` and `JOTRING_TEAM_ID` to the signing team. Set `JOTRING_APPLE_MAC_BUNDLE_ID` on Convex to that exact Mac bundle identifier. Both apps use the same Apple provider and verify the audience and nonce. Configure Google for Android. An existing user with only a password needs a verified provider linked to the same account before this change rolls out to keep access to that notebook.
 
@@ -109,7 +109,7 @@ A new message uses up to eight prior turns, with up to 1,000 characters of each 
 
 Reminders and list items created from a ring capture link back to the original note. On an existing deployment, run `npx convex run chatStore:linkExistingCaptures '{}'` once after upgrading (add `--env-file .env.self-host` for Docker). The migration uses the item IDs saved with each capture and continues in batches.
 
-Hosted speech accepts an authenticated WAV upload at `POST /v1/audio` (up to 16 MiB). Send `X-Jotring-Destination: text` for literal transcription or review. For a notebook recording send `notebook` plus `X-Jotring-Recording`, `X-Jotring-Recorded-At` (Unix milliseconds) and `X-Jotring-Timezone` (IANA). Jotring forwards the audio to the speech service, normalizes whitespace and applies synced vocabulary. It stores the original note text and extracts requested actions using the recording’s local clock. Clients sending `Prefer: respond-async` receive the saved transcript while analysis runs. They can fetch the resulting actions and optional receipt through `/v1/notes/actions` with the recording ID and `receipt: true`. Other clients receive the inline receipt when available. Raw audio is not persisted by the Jotring backend.
+Hosted speech accepts an authenticated WAV upload at `POST /v1/audio` (up to 16 MiB). Send `X-Jotring-Destination: text` for literal transcription or review. For a notebook recording send `notebook` plus `X-Jotring-Recording`, `X-Jotring-Recorded-At` (Unix milliseconds) and `X-Jotring-Timezone` (IANA). Cue forwards the audio to the speech service, normalizes whitespace and applies synced vocabulary. It stores the original note text and extracts requested actions using the recording’s local clock. Clients sending `Prefer: respond-async` receive the saved transcript while analysis runs. They can fetch the resulting actions and optional receipt through `/v1/notes/actions` with the recording ID and `receipt: true`. Other clients receive the inline receipt when available. Raw audio is not persisted by the Cue backend.
 
 Choose the speech service on the Convex deployment (or in your self-hosted deployment environment). Both phones use the same configuration. `JOTRING_CHAT_MODEL`, `JOTRING_CHAT_URL` and the chat credential configure reminder and list reasoning independently of the speech service.
 
@@ -164,7 +164,7 @@ Saved window images use the authenticated `/v1/screenshot` route and private Con
 
 ## Ring firmware catalog
 
-The catalog starts empty. Checking it requires no account and sends only the hardware revision. Both phones use their configured Jotring server. A check only requests metadata. Confirming installation downloads the selected package and hands it to the ring SDK after verifying its SHA-256, hardware revision and reported version.
+The catalog starts empty. Checking it requires no account and sends only the hardware revision. Both phones use their configured Cue server. A check only requests metadata. Confirming installation downloads the selected package and hands it to the ring SDK after verifying its SHA-256, hardware revision and reported version.
 
 To publish a release, upload the **OTA JSON package** to Convex File Storage, calculate the SHA-256 of that exact file, and set the deployment environment variable `JOTRING_RING_RELEASES` to a JSON object keyed by hardware revision. For example, the entry for hardware 11.0 has the following shape. Replace all example values with the approved package’s metadata.
 

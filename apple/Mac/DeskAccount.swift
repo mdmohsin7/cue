@@ -152,7 +152,7 @@ enum DeskCredentials {
     }
 
     func saveCapture(_ capture: MacCapture) throws -> String {
-        guard let session else { throw RingActionError("Sign in to your Jotring notebook to save for later.") }
+        guard let session else { throw RingActionError("Sign in to your Cue notebook to save for later.") }
         let id = (capture.windowPNG == nil ? "saved-" : "saved-image-") + UUID().uuidString
         let path = windowImageURL(id, account: session)!
         if let image = capture.windowPNG {
@@ -195,7 +195,7 @@ enum DeskCredentials {
     func connectGoogle(url: String) async {
         await connect {
             let origin = try DeskAccountAPI.server(url)
-            guard let window = NSApp.keyWindow else { throw AccountError.message("Open the Jotring window to sign in.") }
+            guard let window = NSApp.keyWindow else { throw AccountError.message("Open the Cue window to sign in.") }
             let proof = try await BrowserLogin(window: window).google(origin: origin)
             return try await self.api.exchange(server: origin, proof: proof)
         }
@@ -277,7 +277,7 @@ enum DeskCredentials {
     }
 
     // Window-scoped polling stops when the notebook closes. Keep pending
-    // attachments moving for people who use Jotring solely from the menu bar.
+    // attachments moving for people who use Cue solely from the menu bar.
     private func scheduleImageRetry() {
         imageRetryTask?.cancel()
         imageRetryTask = nil
@@ -415,7 +415,7 @@ enum DeskCredentials {
                 remindersEnabled = true
                 reminderNotice = nil
                 await loadConversation()
-            } else { reminderNotice = "Allow Jotring notifications in System Settings to receive reminders on this Mac." }
+            } else { reminderNotice = "Allow Cue notifications in System Settings to receive reminders on this Mac." }
         } catch { if session == account { reminderNotice = error.localizedDescription } }
     }
 
@@ -455,7 +455,7 @@ enum DeskCredentials {
         let settings = await center.notificationSettings()
         guard session == account, stateRequest == request else { return }
         if settings.authorizationStatus == .denied {
-            reminderNotice = "Allow Jotring notifications in System Settings to receive reminders on this Mac."
+            reminderNotice = "Allow Cue notifications in System Settings to receive reminders on this Mac."
             return
         }
         reminderNotice = nil
@@ -560,6 +560,16 @@ enum DeskCredentials {
     func noteSummary(_ id: String, _ text: String, generate: Bool) async throws -> SavedNoteSummary? {
         let data = try await library("v1/notes/summary", NoteSummaryRequest(id:id, text:text, generate:generate))
         return try JSONDecoder().decode(NoteSummaryResponse.self, from: data).saved
+    }
+
+    func rewriteSelection(_ text: String, instruction: String) async throws -> String {
+        struct Edit: Decodable { let replacement: String }
+        let data = try await library("v1/dictation/rewrite", ["text": text, "instruction": instruction])
+        let edit = try JSONDecoder().decode(Edit.self, from: data)
+        guard !edit.replacement.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw CocoaError(.coderReadCorrupt)
+        }
+        return edit.replacement
     }
 
     func summarize(_ text: String) async throws -> String {

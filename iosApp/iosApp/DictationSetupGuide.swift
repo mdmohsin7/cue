@@ -15,7 +15,7 @@ struct DictationSetupGuide: View {
                             .foregroundStyle(.secondary)
                         VStack(spacing: 10) {
                             NavigationLink(destination: PhoneDictationPractice(finish: finish)) {
-                                destination("On this iPhone", symbol: "iphone", detail: "Use the Jotring keyboard")
+                                destination("On this iPhone", symbol: "iphone", detail: "Use the Cue keyboard")
                             }
                             NavigationLink(destination: MacDictationPractice(finish: finish)) {
                                 destination("On my Mac", symbol: "laptopcomputer", detail: nil)
@@ -68,9 +68,9 @@ struct PhoneDictationPractice: View {
         Form {
             Section {
                 DisclosureGroup("Set up or switch keyboards", isExpanded: $showKeyboardSetup) {
-                    Text("Settings → General → Keyboard → Keyboards → Add New Keyboard → Jotring.")
+                    Text("Settings → General → Keyboard → Keyboards → Add New Keyboard → Cue.")
                     Text("Turn on “Allow Full Access” to receive ring dictation.")
-                    Text("In a text field, hold the globe key and choose Jotring.")
+                    Text("In a text field, hold the globe key and choose Cue.")
                     if let url = URL(string: UIApplication.openSettingsURLString) {
                         Link("Open Settings", destination: url)
                     }
@@ -123,7 +123,7 @@ private struct MacDictationPractice: View {
                     if let receipt = dispatch.lastMacReceipt, receipt.time >= started.timeIntervalSince1970 {
                         Text(receipt.text).font(.title3).textSelection(.enabled)
                         if receipt.inserted == false {
-                            Text("Copy your text from Jotring → Recent dictations in the Mac menu bar.")
+                            Text("Copy your text from Cue → Recent dictations in the Mac menu bar.")
                                 .foregroundStyle(.secondary)
                         } else {
                             Text(receipt.inserted == true ? "Inserted on your Mac." : "Did the text appear on your Mac?")
@@ -135,7 +135,7 @@ private struct MacDictationPractice: View {
                     }
                 }
                 DisclosureGroup("Words didn’t appear?") {
-                    Text("Turn on Auto-insert text in Jotring’s Mac menu bar. Allow Jotring in System Settings → Privacy & Security → Accessibility.")
+                    Text("Turn on Auto-insert text in Cue’s Mac menu bar. Allow Cue in System Settings → Privacy & Security → Accessibility.")
                 }
             }
         }

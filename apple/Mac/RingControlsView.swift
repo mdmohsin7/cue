@@ -138,7 +138,7 @@ struct RingControlsView: View {
                     } else if online.isEmpty {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Phone offline").font(.subheadline.weight(.medium))
-                            Text("Open Jotring on the same Wi-Fi.").font(.callout).foregroundStyle(.secondary)
+                            Text("Open Cue on the same Wi-Fi.").font(.callout).foregroundStyle(.secondary)
                         }
                     } else {
                         ForEach(online) { contact in

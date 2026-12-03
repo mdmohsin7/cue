@@ -109,7 +109,7 @@ final class AgentApprovalServer {
     private func show(_ request: PermissionPrompt, _ connection: NWConnection) {
         let window = NSPanel(contentRect: .init(x: 0, y: 0, width: 440, height: 310),
             styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
-        window.title = "Jotring"
+        window.title = "Cue"
         window.level = .floating
         window.hidesOnDeactivate = false
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]

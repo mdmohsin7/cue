@@ -63,7 +63,7 @@ class ChatReminders : BroadcastReceiver() {
                     .setData(uri).putExtra("due", time), PendingIntent.FLAG_IMMUTABLE)
             }
             manager.notify("$owner.$id", 3139, NotificationCompat.Builder(ctx, channel)
-                .setSmallIcon(android.R.drawable.ic_popup_reminder).setContentTitle("Jotring reminder")
+                .setSmallIcon(android.R.drawable.ic_popup_reminder).setContentTitle("Cue reminder")
                 .setContentText(item.getString("title")).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .addAction(0, "Done", action("done"))
                 .addAction(0, "In 15 minutes", action("snooze"))

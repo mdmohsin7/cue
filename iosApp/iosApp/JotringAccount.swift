@@ -454,7 +454,7 @@ import UIKit
             try JSONEncoder().encode(result).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         } catch { /* Chat history remains available on the server. */ }
         let content = UNMutableNotificationContent()
-        content.title = "Jotring"
+        content.title = "Cue"
         let excerpt = result.result.answer.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
         content.body = excerpt.count > 220 ? String(excerpt.prefix(219)) + "…" : excerpt
         let request = UNNotificationRequest(identifier: "jotring.recall." + session.generation + "." + (result.turnID ?? result.id.uuidString), content: content, trigger: nil)

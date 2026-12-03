@@ -102,7 +102,7 @@ class RingFirmwareUpdates(private val client: HttpClient, private val scope: Rec
         if (!current.compareAndSet(previous, checking)) return
         scope.launch {
             try {
-                check(server.isNotBlank()) { "Set up a Jotring server to check for updates." }
+                check(server.isNotBlank()) { "Set up a Cue server to check for updates." }
                 val url = Url(server)
                 require(url.protocol.name == "https" || (url.protocol.name == "http" && url.host in setOf("localhost", "127.0.0.1", "10.0.2.2", "::1"))) { "Use a secure firmware server." }
                 val device = ring(id)

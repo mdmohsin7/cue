@@ -71,7 +71,7 @@ import CryptoKit
                 return nil
             }
         }
-        if scheduled.count < upcoming.count { return "iOS has room for \(scheduled.count) upcoming reminders. Open Jotring later to schedule the rest." }
+        if scheduled.count < upcoming.count { return "iOS has room for \(scheduled.count) upcoming reminders. Open Cue later to schedule the rest." }
         return nil
     }
 }

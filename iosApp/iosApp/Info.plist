@@ -109,6 +109,7 @@
 			</array>
 		</dict>
 	</array>
+	<key>CFBundleDisplayName</key><string>$(PRODUCT_NAME)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>FirebaseAppDelegateProxyEnabled</key>
@@ -143,7 +144,7 @@
 		<true/>
 	</dict>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>Jotring uses Bluetooth to pair with your Index 01 and receive your recordings.</string>
+	<string>Cue uses Bluetooth to pair with your Index 01 and receive your recordings.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>$(PRODUCT_NAME) needs access to your calendar to display events on the timeline on your Pebble watch, and respond to invites from your watch.</string>
 	<key>NSCalendarsUsageDescription</key>
@@ -153,7 +154,7 @@
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>$(PRODUCT_NAME) writes health data recorded by your Pebble watch, such as steps and sleep.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Scan the one-time pairing code displayed by Jotring on your Mac.</string>
+	<string>Scan the one-time pairing code displayed by Cue on your Mac.</string>
 	<key>NSBonjourServices</key>
 	<array><string>_indexvoice._tcp</string></array>
 	<key>NSLocalNetworkUsageDescription</key>
@@ -173,7 +174,7 @@
 	<key>NSRemindersUsageDescription</key>
 	<string>$(PRODUCT_NAME) needs access to your reminders to create reminders from your Index.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Jotring uses on-device speech recognition to turn ring recordings into dictation.</string>
+	<string>Cue uses on-device speech recognition to turn ring recordings into dictation.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

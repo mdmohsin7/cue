@@ -88,11 +88,11 @@ private struct RingGesturePicker: View {
         Form {
             Section {
                 choice("Off")
-                if account.session != nil { choice("Ask Jotring") }
-                else { NavigationLink("Set up Jotring chat") { JotringAccountView() } }
+                if account.session != nil { choice("Ask Cue") }
+                else { NavigationLink("Set up Cue chat") { JotringAccountView() } }
                 if configured { choice("Webhook") }
             } header: { Text("Click, then hold") } footer: {
-                Text("Ask Jotring can chat, add list items, and set reminders.")
+                Text("Ask Cue can chat, add list items, and set reminders.")
             }.listRowBackground(IndexStyle.surface)
             Section {
                 NavigationLink(configured ? "Webhook settings" : "Set up webhook") { AgentSettings() }
@@ -118,7 +118,7 @@ private struct RingGesturePicker: View {
                 defer { busy = false }
                 do {
                     let service = IndexAgent()
-                    if name == "Ask Jotring", let account = account.session {
+                    if name == "Ask Cue", let account = account.session {
                         try await service.setAskGesture(scope: account.generation)
                         _ = await ChatAlerts.shared.requestPermission()
                     } else if name == "Webhook" { try await service.setWebhookGesture(enabled: true) }
@@ -269,7 +269,7 @@ struct RingConsole: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(repairing || measuring)
-                    .confirmationDialog("Forget this ring in Jotring?", isPresented: $confirmingForget, titleVisibility: .visible) {
+                    .confirmationDialog("Forget this ring in Cue?", isPresented: $confirmingForget, titleVisibility: .visible) {
                         Button("Forget ring", role: .destructive, action: forget)
                         Button("Cancel", role: .cancel) {}
                     } message: { Text("Your saved notes and recordings stay on this iPhone.") }

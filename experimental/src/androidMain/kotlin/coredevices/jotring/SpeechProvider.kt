@@ -6,7 +6,7 @@ import java.io.IOException
 import java.net.URL
 
 internal enum class SpeechProvider(val key: String, val label: String, val model: String) {
-    Hosted("hosted", "Jotring Cloud", "Hosted transcription"),
+    Hosted("hosted", "Cue Cloud", "Hosted transcription"),
     OnDevice("onDevice", "On this phone", "Cactus Whistle");
 
     class HttpFailure(val code: Int, message: String) : IOException(message)

@@ -5,7 +5,7 @@ enum TranscriptionProvider: String {
 
     var name: String {
         switch self {
-        case .hosted: return "Jotring Cloud"
+        case .hosted: return "Cue Cloud"
         case .onDevice: return "Cactus Whistle"
         case .appleSpeech: return "Apple Speech"
         }

@@ -303,7 +303,7 @@ private data class ChatWindow(val turns: List<JSONObject>, val before: Long?, va
     val ctx = LocalContext.current
     var actions by remember { mutableStateOf(false) }
     fun copy(): Boolean {
-        ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Jotring", text))
+        ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Cue", text))
         actions = false
         return true
     }
@@ -334,7 +334,7 @@ private data class ChatWindow(val turns: List<JSONObject>, val before: Long?, va
     changed: (TextFieldValue) -> Unit, send: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val ready = !posting && value.text.isNotBlank()
-    val hint = "Message Jotring"
+    val hint = "Message Cue"
     Surface(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp),
         shape = RoundedCornerShape(27.dp), color = colors.surfaceContainerLow, border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .65f))) {
         Row(Modifier.heightIn(min = 54.dp).padding(start = 16.dp, end = 3.dp), verticalAlignment = Alignment.CenterVertically) {

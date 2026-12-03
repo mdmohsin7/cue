@@ -20,7 +20,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-internal fun androidGestureLabel(title: String) = if (title == "Ask Jotring") "Chat with Jotring" else title
+internal fun androidGestureLabel(title: String) = if (title == "Ask Cue") "Chat with Cue" else title
 
 @Composable internal fun RingAgentPicker(openWebhook: () -> Unit, accountSettings: () -> Unit) {
     val ctx = LocalContext.current
@@ -41,14 +41,14 @@ internal fun androidGestureLabel(title: String) = if (title == "Ask Jotring") "C
         finally { busy = false }
     }
     fun pick(label: String) {
-        if (label == "Chat with Jotring" && account == null) { accountSettings(); return }
+        if (label == "Chat with Cue" && account == null) { accountSettings(); return }
         if (label == "Webhook" && !webhook) { openWebhook(); return }
         busy = true
         scope.launch {
             try {
-                if (label == "Chat with Jotring") jotringAgent.setAskGesture(requireNotNull(account).scope)
+                if (label == "Chat with Cue") jotringAgent.setAskGesture(requireNotNull(account).scope)
                 else jotringAgent.setGesture(label == "Webhook")
-                if (label == "Chat with Jotring" && Build.VERSION.SDK_INT >= 33 &&
+                if (label == "Chat with Cue" && Build.VERSION.SDK_INT >= 33 &&
                     ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                     notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
@@ -62,9 +62,9 @@ internal fun androidGestureLabel(title: String) = if (title == "Ask Jotring") "C
     Column(Modifier.fillMaxWidth().padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SectionTitle("Ring shortcut")
         Panel { Column(Modifier.selectableGroup()) {
-            listOf("Chat with Jotring", "Webhook", "Off").forEach { name ->
+            listOf("Chat with Cue", "Webhook", "Off").forEach { name ->
                 val detail = when (name) {
-                    "Chat with Jotring" -> if (account == null) "Connect an account" else "Continue your conversation with the ring"
+                    "Chat with Cue" -> if (account == null) "Connect an account" else "Continue your conversation with the ring"
                     "Webhook" -> if (webhook) "Send the transcript to your endpoint" else "Set up an endpoint"
                     else -> null
                 }

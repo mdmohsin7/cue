@@ -305,8 +305,8 @@ private struct Conversation: View {
         let ready = !sending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return HStack(alignment: .bottom, spacing: 6) {
             Group {
-                if #available(iOS 16, *) { TextField("Message Jotring", text: $draft, axis: .vertical).lineLimit(1...5) }
-                else { TextField("Message Jotring", text: $draft) }
+                if #available(iOS 16, *) { TextField("Message Cue", text: $draft, axis: .vertical).lineLimit(1...5) }
+                else { TextField("Message Cue", text: $draft) }
             }.focused($typing).padding(.leading, 17).padding(.vertical, 13)
             Button(action: send) {
                 Image(systemName: "arrow.up").font(.body.weight(.semibold))

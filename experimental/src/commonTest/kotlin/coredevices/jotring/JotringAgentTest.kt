@@ -90,7 +90,7 @@ class JotringAgentTest {
         agent.configure(address, "sample")
         val oldWebhook = assertNotNull(agent.targetAt(now()))
         agent.setAskGesture("session-a")
-        assertEquals("Ask Jotring", agent.gestureTitle())
+        assertEquals("Ask Cue", agent.gestureTitle())
         assertFalse(agent.gestureEnabled())
         assertNull(agent.targetAt(1))
         val askA = assertNotNull(agent.targetAt(now()))

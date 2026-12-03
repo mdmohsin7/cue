@@ -127,7 +127,7 @@ final class DeskAccountAPI: NSObject, URLSessionTaskDelegate {
               parts.path.isEmpty || parts.path == "/",
               parts.scheme == "https" || (parts.scheme == "http" && ["localhost","127.0.0.1","[::1]","::1"].contains(host)),
               !host.hasSuffix(".convex.cloud"), let url = parts.url else {
-            throw AccountError.message("Enter the HTTPS address for your Jotring server. For Convex Cloud, use the .convex.site address.")
+            throw AccountError.message("Enter the HTTPS address for your Cue server. For Convex Cloud, use the .convex.site address.")
         }
         var origin = URLComponents()
         origin.scheme = parts.scheme
@@ -209,7 +209,7 @@ final class DeskAccountAPI: NSObject, URLSessionTaskDelegate {
         let (_, response) = try await session.upload(for: request, from: jpeg)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         if http.statusCode == 401 { throw AccountError.expired }
-        guard http.statusCode == 204 else { throw AccountError.message("Screenshot upload is pending (HTTP \(http.statusCode)). Jotring will retry.") }
+        guard http.statusCode == 204 else { throw AccountError.message("Screenshot upload is pending (HTTP \(http.statusCode)). Cue will retry.") }
     }
 
     func vocabulary(_ account: AccountSession, rules: [Spelling]) async throws -> [Spelling] {

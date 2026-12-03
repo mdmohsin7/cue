@@ -1,0 +1,70 @@
+:root {
+  color-scheme: light dark;
+  --page:#faf9f6; --surface:#efeee9; --field:#fff; --ink:#20211f; --muted:#595c56;
+  --line:#d5d5cf; --accent:#6b4b32; --action:#30342e; --on-action:#fff; --danger:#a43831;
+  font: 16px/1.45 system-ui,sans-serif;
+}
+@media (prefers-color-scheme:dark) {
+  :root { --page:#131313; --surface:#212220; --field:#2d2e2b; --ink:#f1f1ec; --muted:#b6b8b1;
+    --line:#3c3e39; --accent:#e6b996; --action:#e3e4dc; --on-action:#252722; --danger:#ffa89c; }
+}
+* {box-sizing:border-box}
+[hidden], :empty:is(#status,#chips) {display:none!important}
+body {background:var(--page);color:var(--ink);margin:0}
+main {max-width:32rem;margin:auto;padding:20px 20px 32px}
+p {margin:0}
+.group {background:var(--surface);border-radius:20px;overflow:hidden;margin-bottom:16px}
+.destination,.inside,#signedOut {padding:18px}
+label,.label {display:block;font-weight:600}
+.hint,.secondary,#who,footer,#status {color:var(--muted);font-size:.875rem}
+.hint {margin:8px 0 0}
+.select {display:grid;align-items:center;position:relative;margin-top:10px}
+select,input,button {font:inherit;color:inherit}
+select,input {width:100%;min-height:48px;border:1px solid var(--line);border-radius:12px;background:var(--field);padding:10px 14px}
+select {appearance:none;padding-inline-end:42px;font-weight:550}
+.select::after,summary::after {content:"";width:7px;height:7px;border:solid var(--muted);border-width:0 1.75px 1.75px 0;transform:rotate(45deg)}
+.select::after {position:absolute;inset-inline-end:18px;pointer-events:none;top:calc(50% - 6px)}
+summary {list-style:none;display:flex;align-items:center;gap:14px;padding:14px 18px;min-height:62px;cursor:pointer;font-weight:550}
+summary::-webkit-details-marker {display:none}
+summary::after {margin-inline-start:auto;flex:none}
+details[open]>summary::after {transform:rotate(225deg)}
+summary svg {width:21px;height:21px;fill:none;stroke:var(--muted);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+summary .secondary,summary #who {display:block;font-weight:400;margin-top:2px}
+.inside {border-top:1px solid var(--line);padding-top:15px}
+.inside label {font-size:.875rem}
+.inside input {margin:8px 0 14px}
+.inside .select {margin:6px 0 14px}
+button {cursor:pointer;min-height:48px;border:0}
+button:disabled {opacity:.5}
+.primary {width:100%;background:var(--action);color:var(--on-action);font-weight:650;border-radius:12px}
+#signedOut button {margin-top:16px}
+.account-actions {border-top:1px solid var(--line);padding:0 18px}
+.account-actions button {display:block;width:100%;background:transparent;text-align:start;padding:12px 0}
+.account-actions button+button {border-top:1px solid var(--line)}
+#disconnect {color:var(--danger)}
+#chips:not(:empty) {margin-bottom:14px}
+.chip {display:inline-block;margin:2px 6px 2px 0;padding:4px 10px;background:var(--field);border-radius:12px;font-size:.875rem}
+#status,#blocked {margin:8px 2px 16px}
+#blocked {padding:12px;border-radius:12px;background:#ffedce;color:#513714}
+#blocked strong {display:block}
+footer {margin:24px 3px 0;line-height:1.5}
+a {color:var(--accent);text-underline-offset:3px}
+:focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
+main[data-pending] > :not(#blocked, #status) {display:none!important}
+#status {overflow-wrap:anywhere}
+#signedOut .label {font-size:1.125rem}
+#signedOut .hint {margin:4px 0 0;line-height:1.5}
+#signedOut .primary {margin-top:20px}
+.destination .select + label {margin-top:18px}
+.account-actions .select {margin:6px 0 14px}
+.account-actions label {padding-top:12px}
+#signout,#orgDisconnect {color:var(--danger)}
+textarea {font:inherit;color:inherit;width:100%;background:var(--field);border:1px solid var(--line);border-radius:10px;padding:10px}
+code {overflow-wrap:anywhere}
+.orgs label {display:flex;align-items:center;gap:12px;min-height:48px}
+.orgs input {width:18px;min-height:18px;margin:0}
+.quiet {display:block;width:100%;text-align:start;background:transparent;padding:10px 0}
+#computers {padding-inline-start:20px}
+#computers:empty {display:none}
+#enroll p,#pairing p {margin:12px 0}
+#pairing input,#enroll input {margin:6px 0 12px}

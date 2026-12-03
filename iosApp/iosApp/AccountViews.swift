@@ -28,7 +28,7 @@ struct JotringAccountView: View {
                             .keyboardType(.URL).textInputAutocapitalization(.never).disableAutocorrection(true)
                     }
                     if !JotringAccount.hostedOrigin.isEmpty && address != JotringAccount.hostedOrigin {
-                        Button("Use Jotring Cloud") { address = JotringAccount.hostedOrigin; issue = ""; choosingServer = false }
+                        Button("Use Cue Cloud") { address = JotringAccount.hostedOrigin; issue = ""; choosingServer = false }
                     }
                 }
                 .navigationTitle("Server").navigationBarTitleDisplayMode(.inline)
@@ -55,8 +55,9 @@ struct JotringAccountView: View {
         GeometryReader { viewport in
             ScrollView {
                 VStack(spacing: 20) {
-                    Image(systemName: "note.text").font(.system(size: 38, weight: .light)).foregroundStyle(IndexStyle.ink)
-                    Text(account.session == nil ? "Welcome to Jotring" : "Your notebook")
+                    Image("CueIcon").resizable().frame(width: 76, height: 76)
+                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous)).accessibilityHidden(true)
+                    Text(account.session == nil ? "Welcome to Cue" : "Your notebook")
                         .font(.largeTitle.weight(.semibold)).multilineTextAlignment(.center)
                     if let session = account.session {
                         Text(session.user.email).foregroundStyle(.secondary)
@@ -112,7 +113,7 @@ struct JotringAccountView: View {
                 let origin = try CloudTransport.origin(loginAddress)
                 guard let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
                     .first(where: { $0.activationState == .foregroundActive })?.windows.first(where: { $0.isKeyWindow }) else {
-                    throw CloudIssue.server("Open Jotring to sign in.")
+                    throw CloudIssue.server("Open Cue to sign in.")
                 }
                 let body = try await BrowserLogin(window: window).google(origin: origin)
                 try await account.socialLogin(origin: origin, path: "v1/login/exchange", body: body)

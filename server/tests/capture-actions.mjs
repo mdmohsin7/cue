@@ -32,7 +32,10 @@ test("linked actions recover from real inference failures, validate ownership, a
       input = JSON.parse(body.messages?.at(-1)?.content ?? "{}");
     const f = fixtures.get(input.message);
     let value = { ops: [] };
-    if (system.startsWith("Summarize this single")) { summaryCalls++; value = {summary:"Summary of " + input.text}; }
+    if (system.startsWith("Edit the supplied text")) {
+      if (input.text === "We are planning to ship on Monday." && input.instruction === "Make this shorter.")
+        value = {replacement: "We plan to ship Monday."};
+    } else if (system.startsWith("Summarize this single")) { summaryCalls++; value = {summary:"Summary of " + input.text}; }
     else if (system.startsWith("Read the entire") && f) {
       f.calls++;
       if (f.fail) {
@@ -86,6 +89,13 @@ test("linked actions recover from real inference failures, validate ownership, a
       assert.equal(r.status, status, path);
       return r.json();
     };
+    const edit = {text: "We are planning to ship on Monday.", instruction: "Make this shorter."};
+    assert.equal((await post("/v1/dictation/rewrite", edit)).replacement, "We plan to ship Monday.");
+    await post("/v1/dictation/rewrite", edit, null, 401);
+    await post("/v1/dictation/rewrite", {...edit, text: " "}, a.token, 400);
+    await post("/v1/dictation/rewrite", {...edit, text: "x".repeat(16385)}, a.token, 400);
+    await post("/v1/dictation/rewrite", {...edit, instruction: ""}, a.token, 400);
+    await post("/v1/dictation/rewrite", {...edit, text: "Invalid model reply"}, a.token, 503);
     const state = (id, token = a.token) =>
       post("/v1/notes/actions", { id }, token);
     const retry = (id, token = a.token) =>

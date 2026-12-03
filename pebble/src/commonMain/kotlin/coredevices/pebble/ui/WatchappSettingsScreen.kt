@@ -81,6 +81,7 @@ import coredevices.util.rememberUiContext
 import io.ktor.http.URLBuilder
 import io.ktor.http.Url
 import io.ktor.http.decodeURLPart
+import io.ktor.http.encodeURLPathPart
 import io.rebble.libpebblecommon.connection.AppContext
 import io.rebble.libpebblecommon.connection.LibPebble
 import io.rebble.libpebblecommon.permissions.PermissionStatus
@@ -150,6 +151,7 @@ fun WatchappSettingsScreen(
     uuid: String,
     title: String,
     singleTitle: Boolean = false,
+    bundledPageLayout: (suspend (String) -> String)? = null,
 ) {
     val libPebble = koinInject<LibPebble>()
     // Opened from outside the locker (a plugin picked as an Index destination), nothing is cached.
@@ -159,7 +161,15 @@ fun WatchappSettingsScreen(
                 ?.let { libPebble.appConfigPageUrl(it) } ?: ""
         }
     }
-    val url = resolvedUrl?.let(::normalizeWatchappSettingsUrl) ?: return
+    val sourceUrl = resolvedUrl?.let(::normalizeWatchappSettingsUrl) ?: return
+    val url = if (bundledPageLayout != null && sourceUrl.startsWith(URL_DATA_PREFIX)) {
+        val styled by produceState<String?>(null, uuid, sourceUrl) {
+            val html = sourceUrl.removePrefix(URL_DATA_PREFIX).decodeURLPart()
+            val page = bundledPageLayout(html)
+            value = if (page == html) sourceUrl else URL_DATA_PREFIX + page.encodeURLPathPart()
+        }
+        styled ?: return
+    } else sourceUrl
     val closedListener: ConfigPageClosedListener = koinInject()
     DisposableEffect(uuid) {
         onDispose {

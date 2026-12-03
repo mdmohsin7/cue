@@ -43,7 +43,7 @@ final class Notebook: ObservableObject {
             if restoreAccount, let account = CloudSession.read() {
                 try openCloud(scope: account.scope, importing: true)
             }
-        } catch { loaded = false; issue = "Couldn’t open the notebook. Unlock your iPhone and reopen Jotring." }
+        } catch { loaded = false; issue = "Couldn’t open the notebook. Unlock your iPhone and reopen Cue." }
     }
 
     private init(localURL: URL, archiveURL: URL, scope: String?) throws {

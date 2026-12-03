@@ -121,7 +121,7 @@ final class VoiceDispatch: ObservableObject {
                 if prefs.object(forKey: key) != nil { prefs.removeObject(forKey: key); prefs.removeObject(forKey: "voice.pendingScope." + note.id) }
             } catch {
                 if let data = try? JSONEncoder().encode(note) { prefs.set(data, forKey: key); prefs.set(scope, forKey: "voice.pendingScope." + note.id) }
-                Notebook.shared.issue = "Transcript pending. Reopen Jotring to save it."
+                Notebook.shared.issue = "Transcript pending. Reopen Cue to save it."
             }
         }
         for (slot, _, route) in rows where route == "saved" {
@@ -207,7 +207,7 @@ final class VoiceDispatch: ObservableObject {
                     try notebook.queueCapture(note, scope: scope)
                     queuedForAnalysis = true
                 } catch {
-                    Notebook.shared.issue = "Recording pending. Reopen Jotring to sync it."
+                    Notebook.shared.issue = "Recording pending. Reopen Cue to sync it."
                     return
                 }
             }
@@ -504,7 +504,7 @@ final class RingSpeech: ObservableObject {
             do {
                 try Notebook.shared.notebook(for: scope, recording: id).saveRecording(id: id, pressedAt: pressed, target: target)
             } catch {
-                Notebook.shared.issue = "Couldn’t save this recording. Reopen Jotring to retry."
+                Notebook.shared.issue = "Couldn’t save this recording. Reopen Cue to retry."
                 // Keep this WAV for retry without stopping unrelated recordings.
                 if schedule.ready(in: [id: pressed], now: now) != nil {
                     schedule.deferRecording(id, now: now)

@@ -644,7 +644,7 @@ final class RingControls: ObservableObject {
         do {
             switch action {
             case .preset(.savePage):
-                guard let savePage else { throw RingActionError("Open Jotring and sign in to save to Notes.") }
+                guard let savePage else { throw RingActionError("Open Cue and sign in to save to Notes.") }
                 guard !capturingPage else { return false }
                 activeOffer = nil
                 capturingPage = true

@@ -1,0 +1,57 @@
+<section id="signedOut" class="group" hidden>
+  <p class="label">Connect your account</p>
+  <p class="hint">Allow the plugin to list your chats and send messages to ChatGPT, Dot, or Codex.</p>
+  <button id="signin" class="primary">Sign in with ChatGPT</button>
+</section>
+<section id="routes" hidden>
+  <div class="group destination">
+    <label for="destination">Default destination</label>
+    <div class="select"><select id="destination"></select></div>
+    <label for="newTask">Start new tasks on</label>
+    <div class="select"><select id="newTask"></select></div>
+  </div>
+  <details id="nicknames" class="group">
+    <summary>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h8l8 8a2 2 0 0 1 0 3l-4 4a2 2 0 0 1-3 0l-9-9z"/><circle cx="8.5" cy="9" r="1"/></svg>
+      <span>Chat or session nicknames<span class="secondary">Choose a shorter name to say</span></span>
+    </summary>
+    <div class="inside">
+      <div id="chips"></div>
+      <label for="nickChat">Chat or session</label>
+      <div class="select"><select id="nickChat"></select></div>
+      <label for="nickname">Nickname</label>
+      <input id="nickname" maxlength="40" placeholder="e.g. Work">
+      <button id="saveNickname" class="primary">Save nickname</button>
+    </div>
+  </details>
+</section>
+<section id="signedIn" hidden>
+<details id="account" class="group" >
+  <summary><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a7 6 0 0 1 14 0v1"/></svg><span>Account<span id="who"></span></span></summary>
+  <div class="account-actions">
+    <button id="refresh">Refresh chats and computers</button>
+    <button id="signout">Sign out</button>
+  </div>
+</details>
+<details class="group" id="computerSettings">
+  <summary>Codex computers</summary>
+  <div class="inside">
+<p class="hint">Turn on remote control in the Codex app, or run <code>codex remote-control start</code>.</p>
+<button id="codexEnroll" class="primary">Connect to your computers</button>
+<section id="enroll" hidden>
+<p>1. Open this link in your phone’s browser and sign in (OpenAI asks again).</p>
+<textarea id="enrollUrl" rows="4" readonly></textarea>
+<button id="enrollCopy" class="quiet">Copy link</button>
+<p>2. The browser ends on a page that won’t load, at <code>http://localhost:1455…</code>. Paste that address here.</p>
+<input id="enrollCallback" type="url" placeholder="http://localhost:1455/auth/callback?code=…">
+<button id="enrollFinish" class="primary">Finish connecting</button>
+</section>
+<ul id="computers"></ul>
+<section id="pairing" hidden>
+<p class="hint">Pair each computer once: in the Codex app open Settings → Connections, or run <code>codex remote-control pair</code>, then paste the code (or the QR code’s text).</p>
+<input id="pairCode" type="text" placeholder="ABCD-EFGH" autocapitalize="characters" aria-label="Pairing code">
+<button id="pairButton" class="primary">Pair computer</button>
+</section>
+  </div>
+</details>
+</section>

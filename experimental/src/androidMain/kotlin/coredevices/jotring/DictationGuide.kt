@@ -121,7 +121,7 @@ import coredevices.ring.R
 @Composable internal fun DictationDestinations(phone: () -> Unit, mac: () -> Unit) {
     PracticePage("Where would you like to dictate?", "Keep the ring paired to this phone.", Icons.Outlined.Mic) {
         Panel {
-            ControlRow("On this phone", Icons.Outlined.PhoneAndroid, "Use the Jotring keyboard", opensScreen = true, click = phone)
+            ControlRow("On this phone", Icons.Outlined.PhoneAndroid, "Use the Cue keyboard", opensScreen = true, click = phone)
             HorizontalDivider(Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant)
             ControlRow("On my Mac", Icons.Outlined.LaptopMac, opensScreen = true, click = mac)
         }
@@ -154,8 +154,8 @@ import coredevices.ring.R
     val inserted = entries.any { it.time >= started && it.text.isNotBlank() && text.contains(it.text) && ctx.book().getBoolean("inserted.${it.id}", false) }
     PracticePage("Try the keyboard", if (selected) "Tap the field and hold the ring to speak."
         else null, Icons.Outlined.Keyboard) {
-        if (!enabled) FilledTonalButton(onClick = keyboard) { Text("Enable Jotring keyboard") }
-        else if (!selected) FilledTonalButton(onClick = { manager.showInputMethodPicker() }) { Text("Choose Jotring keyboard") }
+        if (!enabled) FilledTonalButton(onClick = keyboard) { Text("Enable Cue keyboard") }
+        else if (!selected) FilledTonalButton(onClick = { manager.showInputMethodPicker() }) { Text("Choose Cue keyboard") }
         if (selected) TextField(text, { text = it }, Modifier.fillMaxWidth(), minLines = 3,
             label = { Text("Practice field") }, placeholder = { Text("Your words go here") },
             shape = MaterialTheme.shapes.large,
@@ -181,7 +181,7 @@ import coredevices.ring.R
             Panel { Text(it.text, Modifier.padding(20.dp), style = MaterialTheme.typography.titleLarge) }
             when (it.inserted) {
                 true -> Text("Inserted on your Mac.")
-                false -> Text("Copy your text from Jotring → Recent dictations in the Mac menu bar.")
+                false -> Text("Copy your text from Cue → Recent dictations in the Mac menu bar.")
                 null -> Text("Did the text appear on your Mac?")
             }
             if (it.inserted != false) Button(onClick = finish) { Text(if (it.inserted == true) "Finish setup" else "Yes, finish setup") }
@@ -189,7 +189,7 @@ import coredevices.ring.R
         if (connected) {
             var help by rememberSaveable { mutableStateOf(false) }
             TextButton(onClick = { help = !help }) { Text(if (help) "Hide help" else "Words didn’t appear?") }
-            if (help) Text("Turn on Auto-insert text in Jotring’s Mac menu bar. Allow Jotring in System Settings → Privacy & Security → Accessibility.")
+            if (help) Text("Turn on Auto-insert text in Cue’s Mac menu bar. Allow Cue in System Settings → Privacy & Security → Accessibility.")
         }
     }
 }

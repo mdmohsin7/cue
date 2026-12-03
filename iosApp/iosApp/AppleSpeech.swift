@@ -9,7 +9,7 @@ enum AppleSpeech {
             switch self {
             case .ready: return "English dictation runs on this iPhone."
             case .needsPermission: return "Allow Speech Recognition to transcribe ring recordings on this iPhone."
-            case .denied: return "Turn on Speech Recognition for Jotring in iPhone Settings."
+            case .denied: return "Turn on Speech Recognition for Cue in iPhone Settings."
             case .restricted: return "Speech Recognition is restricted on this iPhone."
             case .unsupported: return "On-device English recognition is unavailable on this iPhone. Choose another provider."
             }

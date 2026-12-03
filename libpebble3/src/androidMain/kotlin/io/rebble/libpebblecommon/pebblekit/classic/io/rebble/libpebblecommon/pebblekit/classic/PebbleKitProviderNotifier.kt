@@ -19,6 +19,8 @@ class PebbleKitProviderNotifier(
     }
 
     fun init() {
+        val authority = PebbleKitProvider.URI_CONTENT_BASALT.authority ?: return
+        if (context.packageManager.resolveContentProvider(authority, 0)?.packageName != context.packageName) return
         libPebbleCoroutineScope.launch {
             watches.watches.map {
                 it.any { it is ConnectedPebbleDevice }

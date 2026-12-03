@@ -10,7 +10,7 @@ import authConfig from "./auth.config";
 export const authComponent = createClient<DataModel>(components.betterAuth);
 export const createAuth = (ctx: GenericCtx<DataModel>) =>
   betterAuth({
-    appName: "Jotring",
+    appName: "Cue",
     baseURL: process.env.CONVEX_SITE_URL,
     emailAndPassword: { enabled: false },
     disabledPaths: [

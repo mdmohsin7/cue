@@ -10,7 +10,7 @@ enum CloudIssue: LocalizedError {
     case address, invalidReply, unauthorized, noAccount, keychain, http(Int, String), server(String)
     var errorDescription: String? {
         switch self {
-        case .address: return "Enter the HTTPS address of your Jotring server."
+        case .address: return "Enter the HTTPS address of your Cue server."
         case .invalidReply: return "The server returned an unreadable response."
         case .unauthorized: return "Your session has expired. Sign in again."
         case .noAccount: return "Sign in to use Recall."

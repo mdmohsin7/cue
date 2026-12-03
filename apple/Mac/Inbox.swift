@@ -96,7 +96,7 @@ final class Inbox: ObservableObject {
     }
     struct Dictation: Codable, Identifiable {
         let id: String
-        let text: String
+        var text: String
         let date: Date
         var inserted: Bool? = nil
     }
@@ -156,6 +156,20 @@ final class Inbox: ObservableObject {
     @Published var automatic: Bool {
         didSet { defaults.set(automatic, forKey: "autoInsert"); sampleFocus(reset: true) }
     }
+    @Published var voiceEdits: Bool {
+        didSet {
+            defaults.set(voiceEdits, forKey: "voiceEdits")
+            if !voiceEdits { selectedPassages.removeAll() }
+        }
+    }
+    var rewriteSelection: (@MainActor (String, String) async throws -> String)?
+    private struct SelectedPassage {
+        let field: UUID
+        let press: Double
+        let text: String?
+    }
+    private var selectedPassages: [SelectedPassage] = []
+
     private var history = FocusHistory()
     private var field: AXUIElement?
     private var targetPID: pid_t?
@@ -172,7 +186,7 @@ final class Inbox: ObservableObject {
 
     func showPairingCode() {
         startListening()
-        guard listener != nil, !token.isEmpty else { status = "Restart Jotring after unlocking your Keychain."; return }
+        guard listener != nil, !token.isEmpty else { status = "Restart Cue after unlocking your Keychain."; return }
         let invite = PairingInvite(token: token)
         invitation = invite
         expires = Date().addingTimeInterval(120)
@@ -206,11 +220,12 @@ final class Inbox: ObservableObject {
         self.port = port
         self.notebookDirectory = notebookDirectory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Jotring/Notebooks")
         self.defaults = defaults
-        defaults.register(defaults: ["autoInsert": true])
+        defaults.register(defaults: ["autoInsert": true, "voiceEdits": true])
+        voiceEdits = defaults.bool(forKey: "voiceEdits")
         automatic = defaults.bool(forKey: "autoInsert")
         if defaults === UserDefaults.standard {
             do { token = try MacCredential.migrate(defaults: defaults, oldKey: "pairKey", create: true) ?? "" }
-            catch { token = ""; status = "Unlock your Keychain and restart Jotring to enable pairing." }
+            catch { token = ""; status = "Unlock your Keychain and restart Cue to enable pairing." }
         } else { token = Envelope.newKey() } // Isolated local test receiver
         deliveryLog.info("Mac dictation ready automatic=\(self.automatic) accessibility=\(self.accessibilityGranted)")
         guard !token.isEmpty else { return }
@@ -260,6 +275,8 @@ final class Inbox: ObservableObject {
     private func sampleFocus(reset: Bool = false) {
         let now = Date().timeIntervalSince1970
         if reset { fieldToken = nil }
+        if !awake { selectedPassages.removeAll() }
+        selectedPassages.removeAll { now - $0.press > FocusHistory.maxAge }
         let trusted = AXIsProcessTrusted()
         if accessibilityGranted != trusted { accessibilityGranted = trusted }
         guard automatic, awake, trusted,
@@ -286,6 +303,75 @@ final class Inbox: ObservableObject {
         let activity = floor((now-idle)*4)/4
         history.observe(token: fieldToken, at: now, activity: activity)
     }
+    // Only read selected text for a ring press directed at this exact editable field.
+    private func selectedPassage(field token: UUID, press: Double) -> SelectedPassage? {
+        if let saved = selectedPassages.last(where: { $0.field == token && $0.press == press }) { return saved }
+        guard token == fieldToken, let field, let length = selectedLength, length > 0 else { return nil }
+        let text = length <= 16384 ? attribute(field, kAXSelectedTextAttribute as CFString) as? String : nil
+        let snapshot = SelectedPassage(field: token, press: press, text: text?.utf16.count == length ? text : nil)
+        if selectedPassages.count >= 16 { selectedPassages.removeFirst() }
+        selectedPassages.append(snapshot)
+        return snapshot
+    }
+
+    private var selectedLength: Int? {
+        guard let selection, CFGetTypeID(selection) == AXValueGetTypeID() else { return nil }
+        var range = CFRange()
+        guard AXValueGetValue(selection as! AXValue, .cfRange, &range), range.length >= 0 else { return nil }
+        return range.length
+    }
+
+    // Require an instruction directed at the selection. Ordinary replacement dictation stays literal.
+    static func isVoiceEdit(_ words: String) -> Bool {
+        let prefix = #"(?i)^\s*(?:(?:can|could|would) you\s+)?(?:please[,\s]+)?"#
+        let object = #"(?:this|that|it|the (?:selection|selected (?:text|passage)|highlighted text))"#
+        let editVerb = #"(?:rewrite|rephrase|reword|shorten|condense|simplify|translate|summarize|expand|polish|format)\s+"#
+        let style = #"(?:(?:sound|read|a (?:bit|little)|more|less|much)\s+)*(?:shorter|longer|polite|formal|casual|concise|clearer|clear|friendly|friendlier|professional|direct)"#
+        let end = #"(?:[,\s]+please)?[.!?\s]*$"#
+        let patterns = [
+            editVerb + object + #"(?:\s+(?:in|into|as|to|for|using|without|with|so)\b.*)?"# + end,
+            #"make\s+"# + object + #"\s+"# + style + end,
+            #"(?:make|turn)\s+"# + object + #"\s+into\s+.+$"#,
+            #"(?:fix|correct)\s+(?:(?:the|its)\s+)?(?:typos?|grammar|spelling|punctuation)(?:\s+in\s+"# + object + #")?"# + end,
+        ]
+        return patterns.contains { words.range(of: prefix + $0, options: .regularExpression) != nil }
+    }
+
+    @MainActor func runVoiceEdit(_ note: Utterance, source: String?, target: UUID) async {
+        guard let source, !source.isEmpty, note.text.utf16.count <= 2048 else {
+            offerCopy(for: note.id, reason: "Couldn’t read this selection or instruction")
+            return
+        }
+        status = "Rewriting selection…"
+        do {
+            guard let rewriteSelection else { throw CocoaError(.featureUnsupported) }
+            let replacement = try await rewriteSelection(source, note.text)
+            guard let index = dictations.firstIndex(where: { $0.id == note.id }) else { return }
+            dictations[index].text = replacement
+            persistDictations()
+            sampleFocus()
+            guard voiceEdits, fieldToken == target, let field,
+                  attribute(field, kAXSelectedTextAttribute as CFString) as? String == source else {
+                offerCopy(for: note.id, reason: "Selection changed. Copy your edit")
+                return
+            }
+            if replacement == source { status = "Selection already matches"; return }
+            guard insert(replacement, into: field, expectedSelection: source, completion: { verified in
+                guard let i = self.dictations.firstIndex(where: { $0.id == note.id }) else { return }
+                if verified {
+                    self.dictations[i].inserted = true
+                    self.persistDictations()
+                } else { self.offerCopy(for: note.id, reason: "Couldn’t confirm edit") }
+            }) else {
+                offerCopy(for: note.id, reason: "Couldn’t replace selection")
+                return
+            }
+        } catch {
+            guard dictations.contains(where: { $0.id == note.id }) else { return }
+            offerCopy(for: note.id, reason: "Edit failed. " + error.localizedDescription)
+        }
+    }
+
     deinit {
         timer?.invalidate()
         observers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
@@ -350,7 +436,7 @@ final class Inbox: ObservableObject {
                 }
                 if let clicks = try? JSONDecoder().decode(MacClicks.self, from: plain), ["ring.command", "ring.clicks"].contains(clicks.type) {
                     let paired = self.phones.contains { $0.id == clicks.phone.id && $0.disconnectedAt == nil }
-                    if !paired { self.ringControls.feedback = "Pair this phone with Jotring before using ring controls." }
+                    if !paired { self.ringControls.feedback = "Pair this phone with Cue before using ring controls." }
                     let handled = paired && self.awake && self.ringControls.accept(clicks)
                     if clicks.wantsPageReceipt == true {
                         self.respond(PageGestureReply(accepted: handled, savingPage: self.ringControls.isSaving(phone: clicks.phone.id, gesture: clicks.released), pickerUntil: self.ringControls.pickerDeadline(for: clicks.phone.id)), key: key, to: conn)
@@ -397,7 +483,11 @@ final class Inbox: ObservableObject {
                        let id = self.ringControls.savedCaptureID(phone: phone.id, gesture: gesture), self.ownsCapture(id, scope) {
                         captureID = id
                     }
-                    let reply = FocusReply(savedCaptureID: captureID, pageAnnotation: annotation == nil ? nil : true, durableAnnotation: annotation == nil ? nil : true, nonce: probe.nonce, focus: annotation ?? self.history.atPress(probe.pressedAt, now: Date().timeIntervalSince1970))
+                    let focus = self.history.atPress(probe.pressedAt, now: Date().timeIntervalSince1970)
+                    if self.voiceEdits, annotation == nil, probe.savedGesture == nil, let focus {
+                        _ = self.selectedPassage(field: focus.token, press: probe.pressedAt)
+                    }
+                    let reply = FocusReply(savedCaptureID: captureID, pageAnnotation: annotation == nil ? nil : true, durableAnnotation: annotation == nil ? nil : true, nonce: probe.nonce, focus: annotation ?? focus)
                     guard let payload = try? JSONEncoder().encode(reply), let data = try? Envelope.seal(payload, key: key) else {conn.cancel(); return}
                     conn.send(content: data, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in })
                     return
@@ -447,6 +537,16 @@ final class Inbox: ObservableObject {
                     self.dictations.insert(Dictation(id: note.id, text: note.text, date: Date(timeIntervalSince1970: note.time)), at: 0)
                     self.dictations = Array(self.dictations.prefix(50))
                     self.persistDictations()
+                    if self.automatic, self.voiceEdits, let token = note.field, Self.isVoiceEdit(note.text),
+                       self.history.atPress(note.time, now: now)?.token == token,
+                       let passage = self.selectedPassage(field: token, press: note.time) {
+                        seen[note.id] = now
+                        self.defaults.set(seen, forKey: "receipts")
+                        // Model latency can exceed the phone's delivery timeout. The Mac owns this request now.
+                        acknowledge("received:")
+                        Task { @MainActor in await self.runVoiceEdit(note, source: passage.text, target: token) }
+                        return
+                    }
                     if let field = note.field, field != self.fieldToken || self.history.atPress(note.time, now: now)?.token != field {
                         deferred[note.id] = now
                         self.offerCopy(for: note.id, reason: "Text field changed")
@@ -487,7 +587,7 @@ final class Inbox: ObservableObject {
             }
         }
     }
-    @discardableResult private func insert(_ text: String, into field: AXUIElement, completion: ((Bool) -> Void)? = nil) -> Bool {
+    @discardableResult private func insert(_ text: String, into field: AXUIElement, expectedSelection: String? = nil, completion: ((Bool) -> Void)? = nil) -> Bool {
         guard let pid = targetPID,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
               let token = fieldToken,
@@ -505,6 +605,7 @@ final class Inbox: ObservableObject {
             // Native text fields may be writable even in an app with no Edit menu.
             sampleFocus()
             guard fieldToken == token,
+                  expectedSelection.map({ attribute(field, kAXSelectedTextAttribute as CFString) as? String == $0 }) ?? true,
                   AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString) == .success else {
                 status = "This editor did not accept dictation. Use Copy dictation."
                 return false
@@ -531,6 +632,7 @@ final class Inbox: ObservableObject {
         }
         sampleFocus()
         guard board.changeCount == oldCount, fieldToken == token,
+              expectedSelection.map({ attribute(field, kAXSelectedTextAttribute as CFString) as? String == $0 }) ?? true,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
             status = "Focus or clipboard changed. Use Copy dictation."
             return false

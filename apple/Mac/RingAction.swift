@@ -28,7 +28,7 @@ struct RingKey: Codable, Equatable {
 
     static func send(code: UInt16, flags: UInt, to app: NSRunningApplication) throws {
         guard AXIsProcessTrusted() else {
-            throw RingActionError("Allow Accessibility for Jotring in System Settings, then try again.")
+            throw RingActionError("Allow Accessibility for Cue in System Settings, then try again.")
         }
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier,
               let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),

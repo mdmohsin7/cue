@@ -57,6 +57,9 @@ struct JotringApp: App {
             capture.annotation = [capture.annotation, words].filter { !$0.isEmpty }.joined(separator: "\n\n")
             return account.save(id: id, text: capture.text, pageReceipt: receipt) ? .added : .retry
         }
+        inbox.rewriteSelection = { text, instruction in
+            try await account.rewriteSelection(text, instruction: instruction)
+        }
         inbox.ownsCapture = { id, scope in
             account.notebookScope == scope && account.mirror.notes[id] != nil
         }
@@ -74,7 +77,7 @@ struct JotringApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("Jotring", id: "notebook") {
+        WindowGroup("Cue", id: "notebook") {
             DeskNotebook(inbox: inbox, account: account)
                 .task(id: account.session) {
                     guard account.session != nil else { return }
@@ -104,7 +107,7 @@ struct JotringApp: App {
         } label: {
             Group {
                 if inbox.capture == .idle {
-                    Image(nsImage: Self.menuIcon).accessibilityLabel("Jotring")
+                    Image("CueMark").renderingMode(.template).accessibilityLabel("Cue")
                 } else {
                     Label(inbox.captureLabel, systemImage: inbox.capture == .recording ? "record.circle" : "waveform")
                         .labelStyle(.titleAndIcon)
@@ -115,27 +118,6 @@ struct JotringApp: App {
         }
 
     }
-    private static let menuIcon: NSImage = {
-        let image = NSImage(size: NSSize(width: 20, height: 20), flipped: false) { _ in
-            NSColor.black.setStroke()
-            let outline = NSBezierPath()
-            outline.lineWidth = 1.5
-            outline.lineJoinStyle = .round
-            outline.move(to: NSPoint(x: 3, y: 16))
-            outline.line(to: NSPoint(x: 15, y: 18))
-            outline.line(to: NSPoint(x: 17, y: 8))
-            outline.line(to: NSPoint(x: 12, y: 2))
-            outline.line(to: NSPoint(x: 5, y: 1))
-            outline.close()
-            outline.move(to: NSPoint(x: 12, y: 2))
-            outline.line(to: NSPoint(x: 11, y: 7))
-            outline.line(to: NSPoint(x: 17, y: 8))
-            outline.stroke()
-            return true
-        }
-        image.isTemplate = true
-        return image
-    }()
 
 }
 
@@ -143,7 +125,7 @@ private struct DeskMenu: View {
     @ObservedObject var inbox: Inbox
     @Environment(\.openWindow) private var openWindow
     var body: some View {
-        Button("Open Jotring") {
+        Button("Open Cue") {
             NSApp.activate(ignoringOtherApps: true)
             openWindow(id: "notebook")
         }
@@ -159,9 +141,10 @@ private struct DeskMenu: View {
             openWindow(id: "dictation-history")
         }
         Toggle("Auto-insert text", isOn: $inbox.automatic)
+        if inbox.automatic { Toggle("Voice edits with my server", isOn: $inbox.voiceEdits) }
         if inbox.automatic && !inbox.accessibilityGranted { MacAccessibilityButton() }
         Divider()
-        Button("Quit Jotring") { NSApp.terminate(nil) }
+        Button("Quit Cue") { NSApp.terminate(nil) }
     }
 }
 
@@ -385,7 +368,7 @@ struct DeskNotebook: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
                         Image(nsImage: NSApplication.shared.applicationIconImage).resizable().frame(width: 54, height: 54)
-                        Text("Welcome to Jotring").font(.largeTitle.weight(.semibold))
+                        Text("Welcome to Cue").font(.largeTitle.weight(.semibold))
                         DeskSignIn(account: account)
                         if let message = account.message { Text(message).font(.callout).foregroundStyle(.secondary) }
                         Button("Continue without an account") { welcomeComplete = true }
@@ -410,7 +393,7 @@ struct DeskNotebook: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
                     Image(nsImage: NSApplication.shared.applicationIconImage).resizable().frame(width: 32, height: 32)
-                    Text("Jotring").font(.system(size: 20, weight: .bold, design: .rounded)).tracking(-0.7)
+                    Text("Cue").font(.system(size: 20, weight: .bold, design: .rounded)).tracking(-0.7)
                 }.padding(.leading, 7).padding(.bottom, 24)
                 Text("Library").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     .padding(.leading, 11).padding(.bottom, 5)
@@ -556,7 +539,7 @@ struct DeskNotebook: View {
                 VStack(spacing: 8) {
                     Text(all.isEmpty ? "Your notebook is empty" : "No matching entries").font(.headline)
                     if all.isEmpty {
-                        Text("Open Jotring on your paired iPhone to sync entries.").foregroundStyle(.secondary)
+                        Text("Open Cue on your paired iPhone to sync entries.").foregroundStyle(.secondary)
                     } else {
                         Button("Show all entries") { page = .notes; endSearch() }.deskPointer()
                     }

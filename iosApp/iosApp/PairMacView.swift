@@ -211,7 +211,7 @@ final class PairedMac: ObservableObject {
                     if let reply, let accepted = (try? JSONDecoder().decode(PageGestureReply.self, from: reply))?.accepted ?? (try? JSONDecoder().decode(Bool.self, from: reply)) {
                         self.clickStatus = accepted ? "Mac received the gesture." : "Mac received the gesture. Check Ring controls on the Mac."
                     } else {
-                        self.clickStatus = "Mac didn’t answer. Open Jotring on your Mac and check the Wi-Fi connection."
+                        self.clickStatus = "Mac didn’t answer. Open Cue on your Mac and check the Wi-Fi connection."
                     }
                 }
             }
@@ -260,7 +260,7 @@ final class PairedMac: ObservableObject {
                 self.reachable = false
                 self.checkedAt = nil
                 self.syncIssue = ""
-                self.message = "Mac unavailable. Open Jotring on the same local network and allow Local Network access."
+                self.message = "Mac unavailable. Open Cue on the same local network and allow Local Network access."
                 return
             }
             self.prefs.removeObject(forKey: "voice.host")
@@ -275,7 +275,7 @@ final class PairedMac: ObservableObject {
             if reply.notebookVersion == 1 {
                 self.syncNotebook(remoteDigest: reply.notebookDigest, credential: credential)
             } else {
-                self.syncIssue = "Update Jotring on your Mac to sync your notebook."
+                self.syncIssue = "Update Cue on your Mac to sync your notebook."
             }
         }
     }
@@ -372,7 +372,7 @@ final class PairedMac: ObservableObject {
 
     func pair(code: String) {
         guard let invite = PairingInvite.scan(code), let key = Envelope.key(invite.secret) else {
-            message = "Scan the pairing code shown in Jotring."
+            message = "Scan the pairing code shown in Cue."
             return
         }
         let request = PairRequest(claim: UUID())
@@ -381,7 +381,7 @@ final class PairedMac: ObservableObject {
         requestID = id
         connecting = true
         checkingManually = false
-        message = "Pairing with Jotring…"
+        message = "Pairing with Cue…"
         MacExchange.send(data, to: MacService.endpoint(invite.service), key: key, timeout: 12) { response in
             guard self.requestID == id else { return }
             self.connecting = false
@@ -428,10 +428,10 @@ struct PairMacSection: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Image(systemName: "laptopcomputer").font(.largeTitle).accessibilityHidden(true)
                     Text("Connect a Mac").font(.title2.weight(.semibold))
-                    Text("On the same Wi-Fi, open Jotring on your Mac and choose Pair phone.")
+                    Text("On the same Wi-Fi, open Cue on your Mac and choose Pair phone.")
                         .font(.body).foregroundStyle(.secondary)
                     MacScannerButton(title: "Scan Mac code", primary: true)
-                    Link("Install Jotring on your Mac", destination: URL(string: "https://github.com/mdmohsin7/jotring#macos")!)
+                    Link("Install Cue on your Mac", destination: URL(string: "https://github.com/mdmohsin7/jotring#macos")!)
                         .font(.subheadline).frame(minHeight: 44)
                     if !mac.message.isEmpty { Text(mac.message).font(.footnote).foregroundStyle(.secondary) }
                 }.padding(.vertical, 12)
@@ -502,7 +502,7 @@ private struct MacScannerButton: View {
                     showingScanner = false
                     PairedMac.shared.pair(code: code)
                 }
-                .navigationTitle("Scan Jotring code").navigationBarTitleDisplayMode(.inline)
+                .navigationTitle("Scan Cue code").navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("Cancel") { showingScanner = false } }
             }.navigationViewStyle(.stack)
         }
@@ -550,7 +550,7 @@ private final class Scanner: UIViewController, AVCaptureMetadataOutputObjectsDel
             DispatchQueue.main.async {
                 guard self.active else { return }
                 if allowed { self.startCamera() }
-                else { self.label.text = "Allow camera access for Jotring in Settings to scan a Mac code." }
+                else { self.label.text = "Allow camera access for Cue in Settings to scan a Mac code." }
             }
         }
     }

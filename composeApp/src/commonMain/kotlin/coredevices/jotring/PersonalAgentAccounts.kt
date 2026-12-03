@@ -106,7 +106,8 @@ fun PersonalAgentAccounts(scope: String, horizontalInset: Dp = 0.dp) {
         Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
                 val nav = remember(uuid) { object : CoreNav by NoOpCoreNav { override fun goBack() = close() } }
-                WatchappSettingsScreen(nav, uuid.toString(), title, singleTitle = true)
+                WatchappSettingsScreen(nav, uuid.toString(), title, singleTitle = true,
+                    bundledPageLayout = ::agentSettingsLayout)
             }
         }
     }

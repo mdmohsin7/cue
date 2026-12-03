@@ -7,6 +7,12 @@ import CryptoKit
 @main struct TransferCheck {
     static func main() {
         _ = NSApplication.shared
+        for instruction in ["Make this shorter.", "Please translate this into French.", "Could you rephrase the selected text?", "Fix the grammar.", "Make it a little more formal.", "Turn this into bullet points."] {
+            precondition(Inbox.isVoiceEdit(instruction), instruction)
+        }
+        for literal in ["The meeting starts at five.", "I said make this shorter.", "Make this shorter cable reach the desk.", "Rewrite this chapter tomorrow.", "Fix the grammar checker."] {
+            precondition(!Inbox.isVoiceEdit(literal), literal)
+        }
         let panel = DeskRecallPreview()
         let source = RecallSource(id: "fixture", text: "Cedar Hall", created_at: 1)
         var accepted = 0
@@ -105,10 +111,24 @@ import CryptoKit
                     inbox.removeDictation("missed-field")
                     precondition(inbox.dictations.count == 1)
                     precondition(defaults.dictionary(forKey:"receipts")?.count == 1)
-                    try? FileManager.default.removeItem(at: directory)
-                    defaults.removePersistentDomain(forName:suite)
-                    print("Encrypted probe, historical selection, tie break, expiry, stale-field refusal and duplicate receipts passed.")
-                    exit(0)
+                    Task { @MainActor in
+                        let source = "I wanted to let you know we ship Monday."
+                        inbox.rewriteSelection = { selected, instruction in
+                            precondition(selected == source && instruction == phrase)
+                            return "We ship Monday."
+                        }
+                        let note = Utterance(id: id, text: phrase, time: Date().timeIntervalSince1970)
+                        await inbox.runVoiceEdit(note, source: source, target: UUID())
+                        precondition(inbox.recoveryPanel.id == id)
+                        let board = NSPasteboard.withUniqueName()
+                        precondition(inbox.recoveryPanel.copy(to: board))
+                        precondition(board.string(forType: .string) == "We ship Monday.")
+                        board.releaseGlobally()
+                        try? FileManager.default.removeItem(at: directory)
+                        defaults.removePersistentDomain(forName: suite)
+                        print("Encrypted delivery, duplicate receipts, and copying the rewritten passage after a focus change passed.")
+                        exit(0)
+                    }
                 }
             }
         }

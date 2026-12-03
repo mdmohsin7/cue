@@ -57,7 +57,7 @@ class JotringAgent internal constructor(
 
     suspend fun gestureEnabled() = settings.getStringOrNull(askScope) == null && connection()?.gesture == true
     suspend fun gestureTitle() = when {
-        settings.getStringOrNull(askScope) != null -> "Ask Jotring"
+        settings.getStringOrNull(askScope) != null -> "Ask Cue"
         gestureEnabled() -> "Webhook"
         else -> "Off"
     }

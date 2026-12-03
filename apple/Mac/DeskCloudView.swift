@@ -296,7 +296,7 @@ struct DeskCloudView: View {
 
     private var composer: some View {
         HStack(alignment: .bottom, spacing: 12) {
-            TextField("Message Jotring", text: $query, axis: .vertical)
+            TextField("Message Cue", text: $query, axis: .vertical)
                 .font(.system(size: 14)).lineLimit(1...5).textFieldStyle(.plain)
                 .padding(.vertical, 5).focused($composerFocused).onSubmit(ask)
             Group {
@@ -792,7 +792,7 @@ struct DeskSignIn: View {
                 TextField("Server address", text: $serverDraft, prompt: Text("https://notes.example.com"))
                 HStack {
                     if Self.defaultServer != nil && customServer {
-                        Button("Use Jotring Cloud") { savedServer = ""; choosingServer = false }.deskPointer()
+                        Button("Use Cue Cloud") { savedServer = ""; choosingServer = false }.deskPointer()
                     }
                     Spacer()
                     Button("Cancel") { choosingServer = false }.deskPointer().keyboardShortcut(.cancelAction)

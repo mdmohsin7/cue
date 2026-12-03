@@ -162,7 +162,7 @@ for (const [path, retry] of [
       return json({ error: "Enter a clarification of up to 2,000 characters." }, 400);
     if (!retry) return json(await ctx.runMutation(internal.capture.snapshot, { owner, id, receipt: receipt === true }));
     if (answer !== undefined && (typeof question_id !== "string" || !question_id || question_id.length > 200))
-      return json({ error: "Refresh the note to answer its latest question. If this persists, update Jotring." }, 409);
+      return json({ error: "Refresh the note to answer its latest question. If this persists, update Cue." }, 409);
     const result = await ctx.runMutation(internal.capture.retry, { owner, id, answer: answer?.trim(), question_id: typeof question_id === "string" ? question_id : undefined });
     if ("stale" in result) return json({ error: "The question changed. Check the latest question before answering." }, 409);
     return json(result);
@@ -334,6 +334,15 @@ nativePost("/v1/notes/summary", async (ctx, owner, {id, text, generate}) => {
   } finally {
     await ctx.runMutation(internal.notes.releaseSummary,{id:note._id,lease});
   }
+});
+nativePost("/v1/dictation/rewrite", async (ctx, owner, {text, instruction}) => {
+  if (typeof text !== "string" || !text.trim() || text.length > 16384 ||
+      typeof instruction !== "string" || !instruction.trim() || instruction.length > 2048)
+    return json({error: "Select a shorter passage or shorten the edit instruction."}, 400);
+  if (!await ctx.runMutation(internal.notes.allowRecall, {owner}))
+    return json({error: "Try again in a minute."}, 429);
+  const replacement = await ctx.runAction(internal.chat.rewriteSelection, {text, instruction});
+  return replacement === null ? json({error: "Couldn’t rewrite the selection."}, 503) : json({replacement});
 });
 nativePost("/v1/summary",async(ctx,owner,{text})=>{
   if(typeof text!=="string"||!text.trim()||text.length>32768)return json({error:"Provide a note of up to 32768 characters"},400);

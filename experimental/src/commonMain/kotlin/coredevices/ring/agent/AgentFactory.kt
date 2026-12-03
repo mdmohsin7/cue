@@ -29,7 +29,7 @@ class AgentFactory: KoinComponent {
                 remote(existingConversation)
             }
             // A saved offline-only choice must never forward a conversation to a server.
-            ChatMode.Local -> throw IllegalStateException("The legacy offline Index agent is unavailable in Jotring")
+            ChatMode.Local -> throw IllegalStateException("The legacy offline Index agent is unavailable in Cue")
             // Always online, because, well, search
             ChatMode.Search -> {
                 if (!signedIn) {

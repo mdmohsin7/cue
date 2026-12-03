@@ -33,7 +33,7 @@ import kotlinx.coroutines.*
     var busy by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
     if (account == null) {
-        SignInPanel(if (continueSetup == null) "Your Jotring account" else "Welcome to Jotring",
+        SignInPanel(if (continueSetup == null) "Your Cue account" else "Welcome to Cue",
             "Sync notes, lists, and reminders across devices.", continueSetup, notice)
         return
     }
@@ -101,7 +101,7 @@ import kotlinx.coroutines.*
             Column(Modifier.widthIn(max = 360.dp).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 if (!compact) {
-                    Image(painterResource(coredevices.ring.R.drawable.jotring_mark), null,
+                    Image(painterResource(coredevices.ring.R.drawable.cue_icon), null,
                         Modifier.size(84.dp).clip(RoundedCornerShape(24.dp)))
                     Spacer(Modifier.height(20.dp))
                 }
@@ -145,7 +145,7 @@ import kotlinx.coroutines.*
                 OutlinedTextField(serverDraft, { serverDraft = it }, label = { Text("Server address") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
                 if (BuildKonfig.JOTRING_SERVER_URL.isNotEmpty() && server != BuildKonfig.JOTRING_SERVER_URL) {
-                    TextButton(onClick = { useServer(defaultServer) }) { Text("Use Jotring Cloud") }
+                    TextButton(onClick = { useServer(defaultServer) }) { Text("Use Cue Cloud") }
                 }
             } },
             confirmButton = { TextButton(enabled = origin != null, onClick = { if (origin != null) { useServer(origin) } }) { Text("Use server") } },

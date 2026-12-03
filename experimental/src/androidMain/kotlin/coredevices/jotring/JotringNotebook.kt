@@ -71,7 +71,7 @@ internal fun day(time: Long): String {
     return if (label == fmt.format(calendar.time)) "Yesterday" else label
 }
 private enum class Screen(val title: String) {
-    Welcome("Welcome"), Account("Account"), Recall("Chat"), Notebook("Jotring"), ListDetail("List"), Settings("Settings"), Replies("Replies & notifications"), Agent("Webhook"), AgentAccounts("Agent accounts"), GestureAgent("Click, then hold"), Transcription("Transcription"), Keyboard("Keyboard"),
+    Welcome("Welcome"), Account("Account"), Recall("Chat"), Notebook("Cue"), ListDetail("List"), Settings("Settings"), Replies("Replies & notifications"), Agent("Webhook"), AgentAccounts("Agent accounts"), GestureAgent("Click, then hold"), Transcription("Transcription"), Keyboard("Keyboard"),
     Mac("Mac connection"), Ring("Your ring"), Setup("Getting started"), Dictation("Universal dictation"), History("Recent dictations"), PhonePractice("On this phone"), MacPractice("On my Mac")
 }
 
@@ -307,9 +307,9 @@ private enum class Screen(val title: String) {
                         Screen.Keyboard -> Column(Modifier.verticalScroll(rememberScrollState()).padding(top = 10.dp)) {
                             SectionTitle("Keyboard setup")
                             Panel {
-                                ControlRow("Enable Jotring", Icons.Outlined.Keyboard, "Open Android keyboard settings", opensScreen = true) { ctx.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
+                                ControlRow("Enable Cue", Icons.Outlined.Keyboard, "Open Android keyboard settings", opensScreen = true) { ctx.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
                                 HorizontalDivider(color = colors.outlineVariant)
-                                ControlRow("Choose keyboard", Icons.Outlined.SwapHoriz, "Select Jotring for typing and dictation") { ctx.getSystemService(InputMethodManager::class.java).showInputMethodPicker() }
+                                ControlRow("Choose keyboard", Icons.Outlined.SwapHoriz, "Select Cue for typing and dictation") { ctx.getSystemService(InputMethodManager::class.java).showInputMethodPicker() }
                             }
                         }
                         Screen.Mac -> MacSettings(ctx, remember(revision) { prefs.all.keys.any { it.startsWith("speech.waitingPage.") } })
@@ -708,7 +708,7 @@ private enum class Screen(val title: String) {
         dismissButton = { TextButton(onClick = { forget = false }) { Text("Cancel") } })
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        if (!paired) Text("On the same Wi-Fi, open Jotring on your Mac and choose Pair phone.",
+        if (!paired) Text("On the same Wi-Fi, open Cue on your Mac and choose Pair phone.",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Panel {
             if (!paired) {
@@ -727,7 +727,7 @@ private enum class Screen(val title: String) {
                     scope.launch {
                         withContext(Dispatchers.IO) { MacLink.refresh(ctx) }
                         val result = MacLink.presence.value
-                        message = if (result.label == "Connected") "Connected to ${result.name}." else "Mac unavailable. Open Jotring on your Mac and check that both devices are on the same Wi-Fi."
+                        message = if (result.label == "Connected") "Connected to ${result.name}." else "Mac unavailable. Open Cue on your Mac and check that both devices are on the same Wi-Fi."
                     }
                 }
                 if (waitingForPage) Text("Saved page comment · Waiting for Mac", modifier = Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)

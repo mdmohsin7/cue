@@ -1,0 +1,42 @@
+<section id="signedOut" class="group" hidden>
+  <p class="label">Connect your account</p>
+  <p class="hint">Send ring messages to Claude chats, Claude Code sessions, or Duet.</p>
+  <button id="signin" class="primary">Sign in to Claude</button>
+</section>
+<section id="pickOrg" class="inside group" hidden>
+  <p class="label">Choose an organization</p>
+  <div class="orgs" id="orgChoices"></div>
+  <button id="orgContinue" class="primary">Continue</button>
+  <button id="orgDisconnect" class="quiet">Disconnect Claude</button>
+</section>
+<section id="routes" hidden>
+  <div class="group destination">
+    <label for="destination">Default destination</label>
+    <div class="select"><select id="destination"></select></div>
+    <label for="environment">Start new tasks on</label>
+    <div class="select"><select id="environment"></select></div>
+  </div>
+  <details id="nicknames" class="group">
+    <summary>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h8l8 8a2 2 0 0 1 0 3l-4 4a2 2 0 0 1-3 0l-9-9z"/><circle cx="8.5" cy="9" r="1"/></svg>
+      <span>Chat or session nicknames<span class="secondary">Choose a shorter name to say</span></span>
+    </summary>
+    <div class="inside">
+      <div id="chips"></div>
+      <label for="nickSession">Chat or session</label>
+      <div class="select"><select id="nickSession"></select></div>
+      <label for="nickname">Nickname</label>
+      <input id="nickname" maxlength="40" placeholder="e.g. Work">
+      <button id="saveNickname" class="primary">Save nickname</button>
+    </div>
+  </details>
+</section>
+<details id="account" class="group" hidden>
+  <summary><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a7 6 0 0 1 14 0v1"/></svg><span>Account</span></summary>
+  <div class="account-actions">
+    <label for="organization">Organization</label>
+    <div class="select"><select id="organization"></select></div>
+    <button id="refresh">Refresh chats and computers</button>
+    <button id="disconnect">Disconnect Claude</button>
+  </div>
+</details>
