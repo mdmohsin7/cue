@@ -175,7 +175,7 @@ import coredevices.ring.R
         Icons.Outlined.LaptopMac) {
         if (!connected) {
             Button(onClick = pairing) { Text("Pair your Mac") }
-            TextButton(onClick = { uri.openUri("https://github.com/mdmohsin7/jotring#macos") }) { Text("Mac build instructions") }
+            TextButton(onClick = { uri.openUri("https://github.com/mdmohsin7/cue#macos") }) { Text("Mac build instructions") }
         }
         else receipt?.takeIf { it.pressed >= started }?.let {
             Panel { Text(it.text, Modifier.padding(20.dp), style = MaterialTheme.typography.titleLarge) }

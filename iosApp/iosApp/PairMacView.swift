@@ -431,7 +431,7 @@ struct PairMacSection: View {
                     Text("On the same Wi-Fi, open Cue on your Mac and choose Pair phone.")
                         .font(.body).foregroundStyle(.secondary)
                     MacScannerButton(title: "Scan Mac code", primary: true)
-                    Link("Install Cue on your Mac", destination: URL(string: "https://github.com/mdmohsin7/jotring#macos")!)
+                    Link("Install Cue on your Mac", destination: URL(string: "https://github.com/mdmohsin7/cue#macos")!)
                         .font(.subheadline).frame(minHeight: 44)
                     if !mac.message.isEmpty { Text(mac.message).font(.footnote).foregroundStyle(.secondary) }
                 }.padding(.vertical, 12)

@@ -1,6 +1,6 @@
 # Contributing to Cue
 
-Open a [Cue issue or pull request](https://github.com/mdmohsin7/jotring). For a code change, describe what changed, which platforms it affects, and how you tested it.
+Open a [Cue issue or pull request](https://github.com/mdmohsin7/cue). For a code change, describe what changed, which platforms it affects, and how you tested it.
 
 ## Contributing upstream
 
