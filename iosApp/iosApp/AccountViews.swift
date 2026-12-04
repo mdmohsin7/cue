@@ -4,6 +4,7 @@ import CryptoKit
 
 struct JotringAccountView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @ScaledMetric(relativeTo: .body) private var providerHeight: CGFloat = 52
     var continueSetup: (() -> Void)? = nil
     @State private var choosingServer = false
     @State private var serverDraft = ""
@@ -18,7 +19,11 @@ struct JotringAccountView: View {
 
     var body: some View {
         Group {
-            if let continueSetup { welcome(continueSetup) } else { settings }
+            if continueSetup != nil || account.session == nil {
+                welcome.navigationTitle("").navigationBarTitleDisplayMode(.inline)
+            } else {
+                settings
+            }
         }
         .sheet(isPresented: $choosingServer) {
             NavigationView {
@@ -45,37 +50,84 @@ struct JotringAccountView: View {
     }
 
     private var serverOption: some View {
-        Button(address.isEmpty || address == JotringAccount.hostedOrigin ? "Use a self-hosted server" : "Server · " + (URL(string: address)?.host ?? address)) {
-            serverDraft = address == JotringAccount.hostedOrigin ? "" : address
+        let custom = !address.isEmpty && address != JotringAccount.hostedOrigin
+        return Button {
+            serverDraft = custom ? address : ""
             choosingServer = true
-        }.font(.footnote).disabled(working)
+        } label: {
+            Label(custom ? (URL(string: address)?.host ?? "Server") : "Server", systemImage: "server.rack")
+                .font(.subheadline.weight(.medium)).lineLimit(1)
+                .padding(.horizontal, 12).padding(.vertical, 7)
+                .background(IndexStyle.surface, in: Capsule())
+                .frame(minHeight: 44)
+        }
+        .buttonStyle(.plain).disabled(working)
+        .accessibilityLabel("Choose server")
+        .accessibilityValue(custom ? address : "Cue Cloud")
     }
 
-    private func welcome(_ next: @escaping () -> Void) -> some View {
+    private var welcome: some View {
         GeometryReader { viewport in
             ScrollView {
-                VStack(spacing: 20) {
-                    Image("CueIcon").resizable().frame(width: 76, height: 76)
-                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous)).accessibilityHidden(true)
-                    Text(account.session == nil ? "Welcome to Cue" : "Your notebook")
-                        .font(.largeTitle.weight(.semibold)).multilineTextAlignment(.center)
-                    if let session = account.session {
-                        Text(session.user.email).foregroundStyle(.secondary)
-                        ProgressView().task { next() }
-                    } else {
-                        Text("Sync notes across devices. Recordings stay on this iPhone.")
-                            .multilineTextAlignment(.center).foregroundStyle(.secondary)
-                        VStack(spacing: 12) { signInChoices }
-                            .buttonStyle(.bordered).controlSize(.large)
-                        Button("Continue without an account", action: next).disabled(working)
-                        serverOption.foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack {
+                        Image("CueIcon").resizable().frame(width: 30, height: 30)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .accessibilityHidden(true)
+                        Text("Cue").font(.title3.weight(.bold))
+                        Spacer(minLength: 12)
+                        serverOption
                     }
-                    if working { ProgressView() }
-                    if !issue.isEmpty { Text(issue).font(.footnote).foregroundStyle(.red) }
-                }.frame(maxWidth: 360).padding(28)
-                    .frame(maxWidth: .infinity, minHeight: viewport.size.height)
+                    Spacer(minLength: 24)
+                    Image("IndexSketch").resizable().scaledToFit()
+                        .frame(height: min(202, viewport.size.height * 0.23))
+                        .frame(maxWidth: .infinity)
+                        .accessibilityHidden(true)
+                    Spacer(minLength: 32)
+                    if let session = account.session {
+                        ProgressView().frame(maxWidth: .infinity)
+                            .task(id: session.user.email) { continueSetup?() }
+                    } else {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Sign in to Cue")
+                                .font(.largeTitle.weight(.bold)).tracking(-1)
+                                .accessibilityAddTraits(.isHeader)
+                            Text("Keep your notes, lists, and reminders in sync across devices.")
+                                .font(.body).foregroundStyle(IndexStyle.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        VStack(spacing: 10) { signInChoices }
+                            .padding(.top, 24)
+                        accountFeedback
+                        if let next = continueSetup {
+                            Button(action: next) {
+                                Text("Continue without an account")
+                                    .font(.subheadline.weight(.medium))
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain).foregroundStyle(IndexStyle.muted)
+                            .padding(.top, 6).disabled(working)
+                        }
+                    }
+                }
+                .padding(.horizontal, 26).padding(.top, 12).padding(.bottom, 16)
+                .frame(maxWidth: 460, minHeight: viewport.size.height)
+                .frame(maxWidth: .infinity)
             }
-        }.background(IndexStyle.paper.ignoresSafeArea()).tint(IndexStyle.accent)
+        }
+        .foregroundStyle(IndexStyle.ink)
+        .background(IndexStyle.paper.ignoresSafeArea()).tint(IndexStyle.accent)
+    }
+
+    @ViewBuilder private var accountFeedback: some View {
+        if working {
+            ProgressView("Signing in…").font(.footnote)
+                .frame(maxWidth: .infinity).padding(.top, 12)
+        }
+        if !issue.isEmpty {
+            Text(issue).font(.footnote).foregroundStyle(.red).padding(.top, 10)
+        }
     }
 
     @ViewBuilder private var signInChoices: some View {
@@ -106,9 +158,11 @@ struct JotringAccountView: View {
                     await account.refresh()
                 }
             }.signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
-                .frame(height: 44).disabled(working)
+                .id(colorScheme)
+                .frame(maxWidth: .infinity).frame(height: providerHeight)
+                .clipShape(Capsule()).disabled(working)
         }
-        Button("Continue with Google") {
+        Button {
             run {
                 let origin = try CloudTransport.origin(loginAddress)
                 guard let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
@@ -119,7 +173,21 @@ struct JotringAccountView: View {
                 try await account.socialLogin(origin: origin, path: "v1/login/exchange", body: body)
                 await account.refresh()
             }
-        }.disabled(working || loginAddress.isEmpty)
+        } label: {
+            HStack(spacing: 10) {
+                Image("GoogleMark").renderingMode(.original).resizable().scaledToFit()
+                    .frame(width: 20, height: 20).accessibilityHidden(true)
+                Text("Continue with Google").font(.title3.weight(.medium))
+            }
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity, minHeight: providerHeight)
+            .foregroundStyle(IndexStyle.ink)
+            .background(IndexStyle.surface, in: Capsule())
+            .overlay { Capsule().strokeBorder(IndexStyle.rule, lineWidth: 1) }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain).disabled(working || loginAddress.isEmpty)
+        .opacity(working || loginAddress.isEmpty ? 0.55 : 1)
     }
 
     private var settings: some View {
@@ -133,7 +201,8 @@ struct JotringAccountView: View {
                 }
                 if account.needsSignIn {
                     Section {
-                        signInChoices
+                        VStack(spacing: 10) { signInChoices }
+                            .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
                     } header: { Text("Session expired") } footer: {
                         Text("Sign in with the same account to resume sync.")
                     }
@@ -141,9 +210,6 @@ struct JotringAccountView: View {
                     Section { Text(account.syncStatus).foregroundStyle(.secondary) }
                 }
                 Section { Button("Sign out", role: .destructive) { logout = true } }
-            } else {
-                Section { signInChoices }
-                Section { serverOption }
             }
             if working { ProgressView() }
             if !issue.isEmpty { Text(issue).foregroundStyle(.red) }
@@ -164,5 +230,43 @@ struct JotringAccountView: View {
             catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {}
             catch { issue = error.localizedDescription }
         }
+    }
+}
+
+struct CuePrimaryActionStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.body.weight(.semibold))
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 18).padding(.vertical, 12)
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .foregroundStyle(IndexStyle.surface)
+            .background(IndexStyle.ink, in: Capsule())
+            .contentShape(Capsule())
+            .opacity(enabled ? (configuration.isPressed ? 0.76 : 1) : 0.45)
+    }
+}
+
+struct CueAccountPrompt<Action: View>: View {
+    let symbol: String
+    let title: String
+    let detail: String
+    @ViewBuilder var action: () -> Action
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Image(systemName: symbol).font(.title2.weight(.medium))
+                .foregroundStyle(IndexStyle.ink).accessibilityHidden(true)
+            Text(title).font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                .padding(.top, 18)
+            Text(detail).font(.body).foregroundStyle(IndexStyle.muted)
+                .fixedSize(horizontal: false, vertical: true).padding(.top, 6)
+            action().buttonStyle(CuePrimaryActionStyle()).padding(.top, 22)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(22)
+        .background(IndexStyle.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 }

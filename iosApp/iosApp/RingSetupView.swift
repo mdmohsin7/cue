@@ -317,11 +317,8 @@ struct RingSetupView: View {
 
     private func primary(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title).font(.body.weight(.semibold))
-                .padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 48)
-                .foregroundStyle(IndexStyle.surface)
-                .background(IndexStyle.ink, in: Capsule())
-        }.buttonStyle(.plain).frame(maxWidth: 300)
+            Text(title)
+        }.buttonStyle(CuePrimaryActionStyle()).frame(maxWidth: 330)
     }
 }
 

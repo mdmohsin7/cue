@@ -417,95 +417,162 @@ final class PairedMac: ObservableObject {
     }
 }
 
-struct PairMacSection: View {
+struct MacConnectionView: View {
+    @ObservedObject private var mac = PairedMac.shared
     @ObservedObject private var delivery = VoiceDispatch.shared
-    @ObservedObject var mac = PairedMac.shared
+    @State private var scanning = false
     @State private var confirmingForget = false
 
+    private var paired: Bool { mac.credential != nil }
+
     var body: some View {
-        if mac.credential == nil {
-            Section {
-                VStack(alignment: .leading, spacing: 12) {
-                    Image(systemName: "laptopcomputer").font(.largeTitle).accessibilityHidden(true)
-                    Text("Connect a Mac").font(.title2.weight(.semibold))
-                    Text("On the same Wi-Fi, open Cue on your Mac and choose Pair phone.")
-                        .font(.body).foregroundStyle(.secondary)
-                    MacScannerButton(title: "Scan Mac code", primary: true)
-                    Link("Install Cue on your Mac", destination: URL(string: "https://github.com/mdmohsin7/cue#macos")!)
-                        .font(.subheadline).frame(minHeight: 44)
-                    if !mac.message.isEmpty { Text(mac.message).font(.footnote).foregroundStyle(.secondary) }
-                }.padding(.vertical, 12)
-            }.listRowBackground(IndexStyle.surface)
-        } else {
-            Section {
-                HStack(spacing: 14) {
-                    Image(systemName: "laptopcomputer").font(.title2).accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(mac.computerName).font(.headline)
-                        HStack(spacing: 6) {
-                            Circle().fill(mac.reachable == true ? IndexStyle.connected : Color.secondary)
-                                .frame(width: 7, height: 7).accessibilityHidden(true)
-                            Text(mac.checkingManually ? "Checking…" : mac.statusLabel)
-                            if let time = mac.checkedAt, mac.reachable == true && !mac.checkingManually {
-                                Text("· " + time.formatted(date: .omitted, time: .shortened))
+        GeometryReader { viewport in
+            ScrollView {
+                VStack(spacing: 0) {
+                    Spacer(minLength: 26)
+                    MacPairingArtwork(paired: paired)
+                        .frame(height: min(178, viewport.size.height * 0.26))
+                    VStack(spacing: 10) {
+                        Text(paired ? mac.computerName : "Pair your Mac")
+                            .font(.largeTitle.weight(.bold)).tracking(-1)
+                            .accessibilityAddTraits(.isHeader)
+                        if paired {
+                            HStack(spacing: 7) {
+                                if mac.checkingManually || mac.reachable == nil {
+                                    ProgressView().controlSize(.small)
+                                } else {
+                                    Circle().fill(mac.reachable == true ? IndexStyle.connected : IndexStyle.muted)
+                                        .frame(width: 7, height: 7)
+                                }
+                                Text(mac.checkingManually ? "Checking…" : mac.statusLabel)
+                            }.font(.subheadline.weight(.medium))
+                        } else {
+                            Text("Open Cue on your Mac and choose **Pair phone**. Keep both devices on the same Wi-Fi.")
+                                .foregroundStyle(IndexStyle.muted)
+                                .frame(maxWidth: 324)
+                        }
+                    }
+                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 25)
+                    if paired {
+                        feedback.padding(.top, 12)
+                        pairedControls.padding(.top, 8)
+                    }
+                    Spacer(minLength: 30)
+                    if paired {
+                        Button { scanning = true } label: {
+                            Label("Pair a different Mac", systemImage: "plus")
+                                .font(.body.weight(.medium)).frame(maxWidth: .infinity, minHeight: 48)
+                                .contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                    } else {
+                        feedback
+                        Button { scanning = true } label: { Label("Scan Mac code", systemImage: "qrcode.viewfinder") }
+                            .buttonStyle(CuePrimaryActionStyle()).disabled(mac.connecting)
+                        Link(destination: URL(string: "https://github.com/mdmohsin7/cue#macos")!) {
+                            HStack(spacing: 5) {
+                                Text("Install Cue on your Mac")
+                                Image(systemName: "arrow.up.right").font(.caption).accessibilityHidden(true)
                             }
-                        }.font(.subheadline).foregroundStyle(.secondary)
+                            .font(.subheadline.weight(.medium)).foregroundStyle(IndexStyle.muted)
+                            .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                        }.padding(.top, 5)
                     }
-                    Spacer(minLength: 0)
-                    Button { mac.check(manual: true) } label: {
-                        Group {
-                            if mac.checkingManually { ProgressView() }
-                            else { Image(systemName: "arrow.clockwise") }
-                        }.frame(width: 44, height: 44).contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityLabel("Check connection").disabled(mac.checkingManually)
-                }.padding(.vertical, 6)
-                if !mac.message.isEmpty && mac.reachable != nil {
-                    Text(mac.message).font(.footnote).foregroundStyle(.secondary)
-                } else if !mac.syncIssue.isEmpty {
-                    Text(mac.syncIssue).font(.footnote).foregroundStyle(.secondary)
                 }
-                if delivery.hasPendingPageComment {
-                    Label("Saved page comment · Waiting for Mac", systemImage: "clock").font(.footnote).foregroundStyle(.secondary)
-                }
-                Button("Forget Mac", role: .destructive) { confirmingForget = true }
-                    .confirmationDialog("Forget " + mac.computerName + "?", isPresented: $confirmingForget, titleVisibility: .visible) {
-                        Button("Forget Mac", role: .destructive) { mac.forget() }
-                        Button("Cancel", role: .cancel) { }
-                    } message: {
-                        Text("This iPhone will stop sending dictation and notes to this Mac.")
-                    }
-            }.listRowBackground(IndexStyle.surface)
-            Section {
-                MacScannerButton(title: "Pair a different Mac", primary: false)
-            }.listRowBackground(IndexStyle.surface)
+                .padding(.horizontal, 25).padding(.bottom, 16)
+                .frame(maxWidth: 460, minHeight: viewport.size.height)
+                .frame(maxWidth: .infinity)
+            }
         }
+        .background(IndexStyle.paper.ignoresSafeArea())
+        .foregroundStyle(IndexStyle.ink).tint(IndexStyle.accent)
+        .navigationTitle("Mac connection").navigationBarTitleDisplayMode(.inline)
+        .onAppear { if paired { mac.check() } }
+        .sheet(isPresented: $scanning) {
+            NavigationView {
+                PairingCamera { code in scanning = false; mac.pair(code: code) }
+                    .navigationTitle("Scan Mac code").navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { scanning = false } } }
+            }.navigationViewStyle(.stack)
+        }
+    }
+
+    private var pairedControls: some View {
+        HStack(spacing: 18) {
+            Button { mac.check(manual: true) } label: {
+                Label("Check connection", systemImage: "arrow.clockwise")
+                    .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .disabled(mac.checkingManually)
+            Button(role: .destructive) { confirmingForget = true } label: {
+                Text("Forget Mac").foregroundStyle(.red)
+                    .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .confirmationDialog("Forget " + mac.computerName + "?", isPresented: $confirmingForget, titleVisibility: .visible) {
+                Button("Forget Mac", role: .destructive) { mac.forget() }
+                Button("Cancel", role: .cancel) {}
+            } message: { Text("This iPhone will stop sending dictation and notes to this Mac.") }
+        }
+        .font(.subheadline.weight(.medium)).multilineTextAlignment(.center)
+    }
+
+    @ViewBuilder private var feedback: some View {
+        if !mac.message.isEmpty && (!paired || mac.reachable != nil) {
+            feedbackText(mac.message)
+        } else if !mac.syncIssue.isEmpty {
+            feedbackText(mac.syncIssue)
+        } else if paired, let time = mac.checkedAt, mac.reachable == true, !mac.checkingManually {
+            feedbackText("Last checked " + time.formatted(date: .omitted, time: .shortened))
+        }
+        if paired && delivery.hasPendingPageComment { feedbackText("Saved page comment · Waiting for Mac") }
+    }
+
+    private func feedbackText(_ message: String) -> some View {
+        Text(message).font(.footnote).foregroundStyle(IndexStyle.muted)
+            .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).padding(.bottom, 12)
     }
 }
 
-private struct MacScannerButton: View {
-    let title: String
-    let primary: Bool
-    @State private var showingScanner = false
+// A small illustration of the same pairing code the user will see on the Mac.
+private struct MacPairingArtwork: View {
+    let paired: Bool
 
     var body: some View {
-        Button { showingScanner = true } label: {
-            Label(title, systemImage: "qrcode.viewfinder")
-                .padding(.horizontal, primary ? 16 : 0)
-                .frame(minHeight: 44)
-                .foregroundStyle(primary ? IndexStyle.surface : IndexStyle.ink)
-                .background(primary ? IndexStyle.ink : .clear, in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .sheet(isPresented: $showingScanner) {
-            NavigationView {
-                PairingCamera { code in
-                    showingScanner = false
-                    PairedMac.shared.pair(code: code)
+        GeometryReader { area in
+            let scale = min(area.size.width / 272, area.size.height / 172)
+            ZStack {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 11).fill(Color(white: 0.12))
+                    RoundedRectangle(cornerRadius: 11).strokeBorder(Color(white: 0.52), lineWidth: 1.4)
+                    RoundedRectangle(cornerRadius: 7)
+                        .fill(LinearGradient(colors: [Color(red: 0.97, green: 0.94, blue: 0.88),
+                                                       Color(red: 0.82, green: 0.79, blue: 0.72)],
+                                             startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .padding(6)
+                    if paired {
+                        Image("CueIcon").resizable().frame(width: 46, height: 46)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                    } else {
+                        Image(systemName: "qrcode").font(.system(size: 37))
+                            .foregroundStyle(Color(white: 0.13)).padding(9)
+                            .background(.white, in: RoundedRectangle(cornerRadius: 8))
+                    }
                 }
-                .navigationTitle("Scan Cue code").navigationBarTitleDisplayMode(.inline)
-                .toolbar { Button("Cancel") { showingScanner = false } }
-            }.navigationViewStyle(.stack)
-        }
+                .frame(width: 196, height: 125).position(x: 124, y: 76)
+                Capsule().fill(LinearGradient(colors: [.gray, Color(white: 0.73), .gray], startPoint: .top, endPoint: .bottom))
+                    .frame(width: 234, height: 7).position(x: 124, y: 141)
+                ZStack {
+                    RoundedRectangle(cornerRadius: 11).fill(Color(white: 0.13))
+                    RoundedRectangle(cornerRadius: 11).strokeBorder(Color(white: 0.57), lineWidth: 1.5)
+                    Capsule().fill(Color(white: 0.38)).frame(width: 13, height: 3).offset(y: -35)
+                    Image(systemName: paired ? "link" : "viewfinder").font(.system(size: 24, weight: .medium))
+                        .foregroundStyle(Color(white: 0.94))
+                }
+                .frame(width: 46, height: 88).rotationEffect(.degrees(6)).position(x: 230, y: 119)
+            }
+            .frame(width: 272, height: 172)
+            .scaleEffect(scale).position(x: area.size.width / 2, y: area.size.height / 2)
+        }.accessibilityHidden(true)
     }
 }
 

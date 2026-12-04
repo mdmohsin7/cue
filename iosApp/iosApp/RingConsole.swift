@@ -189,7 +189,7 @@ struct RingConsole: View {
                         }
                     } else {
                         Divider()
-                        NavigationLink(destination: Form { PairMacSection() }.indexFormSurface().navigationTitle("Mac connection")) {
+                        NavigationLink(destination: MacConnectionView()) {
                             gestureRow("Pair a Mac for ring controls", nil, "desktopcomputer")
                         }.buttonStyle(.plain)
                     }
@@ -338,9 +338,7 @@ struct RingPairingActions: View {
 
     private func action(_ title: String, icon: String, run: @escaping () -> Void) -> some View {
         Button(action: run) {
-            Label(title, systemImage: icon).font(.subheadline.weight(.semibold))
-                .frame(maxWidth: .infinity, minHeight: 48)
-                .foregroundStyle(IndexStyle.surface).background(IndexStyle.action, in: Capsule())
-        }.buttonStyle(.plain)
+            Label(title, systemImage: icon)
+        }.buttonStyle(CuePrimaryActionStyle())
     }
 }

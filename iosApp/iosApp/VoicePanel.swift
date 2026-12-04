@@ -665,7 +665,7 @@ struct VoicePanel: View {
             Section {
                 NavigationLink(destination: PersonalAgentsView().navigationTitle("Agent accounts").navigationBarTitleDisplayMode(.inline)) { row("bubble.left.and.bubble.right", "Agent accounts") }
                 NavigationLink(destination: AgentSettings()) { row("paperplane", "Webhook") }
-                NavigationLink(destination: Form { PairMacSection() }.indexFormSurface().navigationTitle("Mac connection")) {
+                NavigationLink(destination: MacConnectionView()) {
                     row("laptopcomputer", "Mac connection", mac.statusLabel)
                 }
             } header: { Text("Connections").textCase(nil).font(.subheadline.weight(.medium)) }

@@ -8,21 +8,12 @@ private enum ChatStyle {
     static let secondary = IndexStyle.adaptive(0x6D6F67, 0xB2B3A9)
 }
 
-private struct PaperFold: View {
-    var size: CGFloat
+private struct CueChatMark: View {
+    let size: CGFloat
     var body: some View {
-        Canvas { context, area in
-            let w = area.width, h = area.height
-            var page = Path()
-            page.move(to: CGPoint(x: 0.15*w, y: 0.13*h)); page.addLine(to: CGPoint(x: 0.84*w, y: 0.06*h))
-            page.addLine(to: CGPoint(x: 0.88*w, y: 0.63*h)); page.addLine(to: CGPoint(x: 0.59*w, y: 0.92*h))
-            page.addLine(to: CGPoint(x: 0.23*w, y: 0.96*h)); page.closeSubpath()
-            context.fill(page, with: .linearGradient(Gradient(colors: [Color(red:0.98,green:0.91,blue:0.72), Color(red:0.88,green:0.77,blue:0.56)]), startPoint:.zero,endPoint:CGPoint(x:w,y:h)))
-            var fold = Path()
-            fold.move(to:CGPoint(x:0.59*w,y:0.92*h)); fold.addLine(to:CGPoint(x:0.63*w,y:0.68*h))
-            fold.addLine(to:CGPoint(x:0.88*w,y:0.63*h)); fold.closeSubpath()
-            context.fill(fold, with:.color(Color(red:0.77,green:0.37,blue:0.14)))
-        }.frame(width:size,height:size).accessibilityHidden(true)
+        Image("CueIcon").resizable().frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.23, style: .continuous))
+            .accessibilityHidden(true)
     }
 }
 
@@ -47,17 +38,14 @@ struct JotringChatView: View {
         if let session = account.session, !account.needsSignIn {
             Conversation(session: session).id(session.generation)
         } else {
-            VStack(spacing: 18) {
-                PaperFold(size: 52)
-                Text("Chat with your notebook").font(.title2.weight(.semibold))
-                Text("Ask questions about your saved notes.")
-                    .foregroundStyle(.secondary).multilineTextAlignment(.center)
-                NavigationLink {
-                    JotringAccountView()
-                } label: {
-                    Text("Sign in").foregroundStyle(IndexStyle.surface)
-                }.buttonStyle(.borderedProminent).tint(IndexStyle.ink)
-            }.padding(32).frame(maxWidth: .infinity, maxHeight: .infinity).background(ChatStyle.canvas)
+            ScrollView {
+                CueAccountPrompt(symbol: "bubble.left.and.bubble.right", title: "Chat with your notebook",
+                                 detail: "Sign in to ask questions about your saved notes.") {
+                    NavigationLink("Sign in", destination: JotringAccountView())
+                }
+                .frame(maxWidth: 460).padding(20).frame(maxWidth: .infinity)
+            }
+            .background(IndexStyle.paper)
         }
     }
 }
@@ -106,7 +94,7 @@ private struct Conversation: View {
         .background(ChatStyle.canvas.ignoresSafeArea()).tint(IndexStyle.ink)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                HStack(spacing: 5) { PaperFold(size: 22); Text("Chat").font(.headline) }
+                HStack(spacing: 5) { CueChatMark(size: 22); Text("Chat").font(.headline) }
                     .accessibilityElement(children: .ignore).accessibilityLabel("Chat").accessibilityAddTraits(.isHeader)
             }
         }
@@ -238,7 +226,7 @@ private struct Conversation: View {
 
     private var welcome: some View {
         VStack(alignment: .leading, spacing: 18) {
-            PaperFold(size: 42)
+            CueChatMark(size: 42)
             Text("Ask your notebook").font(.largeTitle.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: 0) {
                 starter("Find a note", icon: "text.magnifyingglass", prompt: "What did I save about ")

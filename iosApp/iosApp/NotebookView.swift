@@ -101,7 +101,7 @@ struct NotebookView<Settings: View, Ring: View>: View {
                             }
                     }.navigationViewStyle(.stack).tint(IndexStyle.ink)
                 case .keyboard: setupSheet("iPhone keyboard") { KeyboardSettings() }
-                case .mac: setupSheet("Mac connection") { Form { PairMacSection() }.indexFormSurface() }
+                case .mac: setupSheet("Mac connection", displayMode: .inline) { MacConnectionView() }
                 case .ring: ring()
                 case .transcription: setupSheet("Transcription") { TranscriptionSettings() }
                 case .settings: setupSheet("Settings") { settings() }
@@ -174,16 +174,22 @@ struct NotebookView<Settings: View, Ring: View>: View {
                     }
                 }
                 if showNextSteps {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Button("Dictate in other apps") { sheet = .keyboard }
-                            Button("Connect a Mac") { sheet = .mac }
-                        }.font(.subheadline).buttonStyle(.borderless)
-                        Spacer()
-                        Button { showNextSteps = false } label: {
-                            Image(systemName: "xmark").frame(width: 44, height: 44)
-                        }.accessibilityLabel("Dismiss setup suggestions")
-                    }.padding(.top, 12)
+                    VStack(spacing: 0) {
+                        HStack {
+                            Text("Dictation setup").font(.headline)
+                            Spacer()
+                            Button { showNextSteps = false } label: {
+                                Image(systemName: "xmark").font(.footnote.weight(.medium))
+                                    .frame(width: 44, height: 44).contentShape(Rectangle())
+                            }.accessibilityLabel("Dismiss setup suggestions")
+                        }
+                        setupRow("Dictate in other apps", icon: "keyboard", destination: .keyboard)
+                        Divider()
+                        setupRow("Connect a Mac", icon: "laptopcomputer", destination: .mac)
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 4)
+                    .background(card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .padding(.top, 12)
                 }
             }
             .padding(.horizontal, 20)
@@ -193,6 +199,17 @@ struct NotebookView<Settings: View, Ring: View>: View {
 
     private var query: String {
         search.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func setupRow(_ title: String, icon: String, destination: Sheet) -> some View {
+        Button { sheet = destination } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon).frame(width: 24).accessibilityHidden(true)
+                Text(title)
+                Spacer()
+                Image(systemName: "chevron.right").font(.footnote).foregroundStyle(IndexStyle.muted)
+            }.frame(minHeight: 48).contentShape(Rectangle())
+        }
     }
 
     private var ringControls: some View {
@@ -367,9 +384,9 @@ struct NotebookView<Settings: View, Ring: View>: View {
         }
     }
 
-    private func setupSheet<V: View>(_ title: String, @ViewBuilder content: () -> V) -> some View {
+    private func setupSheet<V: View>(_ title: String, displayMode: NavigationBarItem.TitleDisplayMode = .large, @ViewBuilder content: () -> V) -> some View {
         NavigationView {
-            content().navigationTitle(title).navigationBarTitleDisplayMode(.large)
+            content().navigationTitle(title).navigationBarTitleDisplayMode(displayMode)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { sheet = nil } } }
         }.navigationViewStyle(.stack)
     }

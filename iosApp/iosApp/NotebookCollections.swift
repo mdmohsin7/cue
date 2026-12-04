@@ -109,8 +109,12 @@ struct NotebookCollections: View {
                         Text(section.rawValue).font(.largeTitle.weight(.bold)).tracking(-1).accessibilityAddTraits(.isHeader)
                     }
                     if !signedIn {
-                        placeholder(reminders ? "bell" : "checklist", reminders ? "Sync your reminders across devices" : "Sync your lists across devices")
-                        Button("Sign in") { signingIn = true }.buttonStyle(.bordered)
+                        CueAccountPrompt(symbol: reminders ? "bell" : "checklist",
+                                         title: reminders ? "Sync your reminders" : "Sync your lists",
+                                         detail: reminders ? "See what’s due on your phone and Mac." : "Check off items from your phone or Mac.") {
+                            Button("Sign in") { signingIn = true }
+                        }
+                        .frame(maxWidth: 460)
                     } else {
                         if let issue {
                             VStack(alignment: .leading, spacing: 8) {

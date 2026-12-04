@@ -109,37 +109,47 @@ private struct MacDictationPractice: View {
     @State private var started = Date()
 
     var body: some View {
-        Form {
-            if mac.credential == nil || mac.reachable != true {
-                PairMacSection()
+        Group {
+            if mac.credential == nil {
+                MacConnectionView()
             } else {
-                Section {
-                    Label(mac.computerName, systemImage: "laptopcomputer")
-                } header: { Text("Connected") }
-            }
-            if mac.credential != nil {
-                Section("Try it in a Mac app") {
-                    Text("Click in a Mac text field, then hold the ring and speak.")
-                    if let receipt = dispatch.lastMacReceipt, receipt.time >= started.timeIntervalSince1970 {
-                        Text(receipt.text).font(.title3).textSelection(.enabled)
-                        if receipt.inserted == false {
-                            Text("Copy your text from Cue → Recent dictations in the Mac menu bar.")
-                                .foregroundStyle(.secondary)
-                        } else {
-                            Text(receipt.inserted == true ? "Inserted on your Mac." : "Did the text appear on your Mac?")
-                                .foregroundStyle(.secondary)
-                            Button(receipt.inserted == true ? "Finish setup" : "Yes, finish setup", action: finish)
-                        }
-                    } else if activity != .idle {
-                        CaptureIndicator(activity: activity)
-                    }
-                }
-                DisclosureGroup("Words didn’t appear?") {
-                    Text("Turn on Auto-insert text in Cue’s Mac menu bar. Allow Cue in System Settings → Privacy & Security → Accessibility.")
-                }
+                practiceForm
             }
         }
-        .indexFormSurface().navigationTitle("On my Mac").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("On my Mac").navigationBarTitleDisplayMode(.inline)
         .onAppear { mac.check() }
+    }
+
+    private var practiceForm: some View {
+        Form {
+            Section {
+                NavigationLink(destination: MacConnectionView()) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label(mac.computerName, systemImage: "laptopcomputer")
+                        Text(mac.statusLabel).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            Section("Try it in a Mac app") {
+                Text("Click in a Mac text field, then hold the ring and speak.")
+                if let receipt = dispatch.lastMacReceipt, receipt.time >= started.timeIntervalSince1970 {
+                    Text(receipt.text).font(.title3).textSelection(.enabled)
+                    if receipt.inserted == false {
+                        Text("Copy your text from Cue → Recent dictations in the Mac menu bar.")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text(receipt.inserted == true ? "Inserted on your Mac." : "Did the text appear on your Mac?")
+                            .foregroundStyle(.secondary)
+                        Button(receipt.inserted == true ? "Finish setup" : "Yes, finish setup", action: finish)
+                    }
+                } else if activity != .idle {
+                    CaptureIndicator(activity: activity)
+                }
+            }
+            DisclosureGroup("Words didn’t appear?") {
+                Text("Turn on Auto-insert text in Cue’s Mac menu bar. Allow Cue in System Settings → Privacy & Security → Accessibility.")
+            }
+        }
+        .indexFormSurface()
     }
 }
