@@ -2,11 +2,14 @@ package coredevices.jotring
 
 import coredevices.ring.BuildKonfig
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -33,8 +36,8 @@ import kotlinx.coroutines.*
     var busy by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
     if (account == null) {
-        SignInPanel(if (continueSetup == null) "Your Cue account" else "Welcome to Cue",
-            "Sync notes, lists, and reminders across devices.", continueSetup, notice)
+        SignInPanel("Sign in to Cue",
+            "Keep your notes, lists, and reminders in sync across devices.", continueSetup, notice)
         return
     }
     if (continueSetup != null) {
@@ -95,47 +98,68 @@ import kotlinx.coroutines.*
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            val compact = maxHeight < 260.dp
-            Column(Modifier.widthIn(max = 360.dp).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally) {
-                if (!compact) {
-                    Image(painterResource(coredevices.ring.R.drawable.cue_icon), null,
-                        Modifier.size(84.dp).clip(RoundedCornerShape(24.dp)))
-                    Spacer(Modifier.height(20.dp))
+    val colors = MaterialTheme.colorScheme
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        val availableHeight = maxHeight
+        Column(
+            Modifier.widthIn(max = 460.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+                .heightIn(min = availableHeight).padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Image(painterResource(coredevices.ring.R.drawable.cue_icon), null,
+                    Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)))
+                Spacer(Modifier.width(8.dp))
+                Text("Cue", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.weight(1f))
+                TextButton(enabled = !pending, onClick = {
+                    serverDraft = if (server == defaultServer) "" else server
+                    chooseServer = true
+                }) {
+                    Icon(Icons.Outlined.Dns, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (server.isBlank() || server == defaultServer) "Server"
+                         else android.net.Uri.parse(server).host ?: "Server",
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+            }
+            Image(painterResource(coredevices.ring.R.drawable.jotring_index), null,
+                Modifier.fillMaxWidth().padding(vertical = 20.dp)
+                    .height((availableHeight * 0.23f).coerceIn(56.dp, 202.dp)))
+            Column(Modifier.fillMaxWidth()) {
                 Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineLarge,
-                    fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
-                Spacer(Modifier.height(10.dp))
-                Text(detail, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center)
-            }
-        }
-        Column(Modifier.widthIn(max = 400.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally) {
-            val message = notice.ifBlank { accountNotice }
-            if (message.isNotEmpty()) Text(message, Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error)
-            Button(onClick = {
-                if (pending) return@Button
-                if (server.isBlank()) { serverDraft = ""; chooseServer = true; return@Button }
-                pending = true
-                notice = ""
-                scope.launch {
-                    try { GoogleLogin.signIn(ctx, server) }
-                    catch (cancel: CancellationException) { throw cancel }
-                    catch (error: Exception) { notice = error.localizedMessage ?: "Couldn’t sign in. Try again." }
-                    finally { pending = false }
+                    fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(6.dp))
+                Text(detail, style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
+                Spacer(Modifier.height(22.dp))
+                OutlinedButton(onClick = {
+                    if (server.isBlank()) { serverDraft = ""; chooseServer = true; return@OutlinedButton }
+                    pending = true
+                    notice = ""
+                    scope.launch {
+                        try { GoogleLogin.signIn(ctx, server) }
+                        catch (cancel: CancellationException) { throw cancel }
+                        catch (error: Exception) { notice = error.localizedMessage ?: "Couldn’t sign in. Try again." }
+                        finally { pending = false }
+                    }
+                }, enabled = !pending, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.surfaceContainerLow,
+                        contentColor = colors.onSurface),
+                    border = BorderStroke(1.dp, colors.outline)) {
+                    if (pending) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    else if (server.isNotBlank()) Image(painterResource(coredevices.ring.R.drawable.cue_google_mark),
+                        null, Modifier.size(20.dp))
+                    if (pending || server.isNotBlank()) Spacer(Modifier.width(10.dp))
+                    Text(if (pending) "Signing in…" else if (server.isBlank()) "Choose a server" else "Continue with Google",
+                        style = MaterialTheme.typography.titleMedium)
                 }
-            }, enabled = !pending, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                Text(if (pending) "Signing in…" else if (server.isBlank()) "Choose a server" else "Continue with Google",
-                    style = MaterialTheme.typography.titleMedium)
+                val message = notice.ifBlank { accountNotice }
+                if (message.isNotBlank()) Text(message, Modifier.padding(top = 8.dp), color = colors.error)
+                if (skip != null) TextButton(enabled = !pending, onClick = skip,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Text("Continue without an account", color = colors.onSurfaceVariant)
+                }
             }
-            if (skip != null) TextButton(enabled = !pending, onClick = skip) { Text("Continue without an account") }
-            TextButton(enabled = !pending, onClick = {
-                serverDraft = if (server == defaultServer) "" else server
-                chooseServer = true
-            }) { Text(if (server == defaultServer) "Use a self-hosted server" else "Server · " + android.net.Uri.parse(server).host) }
         }
     }
     if (chooseServer) {

@@ -99,12 +99,7 @@ internal object MacLink {
         checkLock.withLock {
             val key = Secrets.read(ctx, "mac")
             check(ctx.getSharedPreferences("jotring.credentials", Context.MODE_PRIVATE).edit().remove("mac").commit())
-            ctx.getSharedPreferences("jotring.device", Context.MODE_PRIVATE).edit().remove("macName").apply()
-            val prefs = ctx.book()
-            val edit = prefs.edit().remove("mac.ringControls").remove("mac.pageGestures").remove("mac.pageRecovery").remove("mac.pickerGesture").remove("mac.pickerUntil")
-            prefs.all.keys.filter { it.startsWith("mac.field.") }.forEach(edit::remove)
-            edit.apply()
-            delivered.value = null
+            clearMacState(ctx)
             state.value = Presence()
             if (key != null) runCatching {
                 exchange(ctx, serviceName(key), key, JSONObject().put("disconnectedAt", appleTime()))
@@ -112,6 +107,15 @@ internal object MacLink {
             Unit
         }
     }
+    private fun clearMacState(ctx: Context) {
+        ctx.getSharedPreferences("jotring.device", Context.MODE_PRIVATE).edit().remove("macName").apply()
+        val prefs = ctx.book()
+        val edit = prefs.edit().remove("mac.ringControls").remove("mac.pageGestures").remove("mac.pageRecovery").remove("mac.pickerGesture").remove("mac.pickerUntil")
+        prefs.all.keys.filter { it.startsWith("mac.field.") }.forEach(edit::remove)
+        edit.apply()
+        delivered.value = null
+    }
+
     private val checkLock = kotlinx.coroutines.sync.Mutex()
     private var identity: JSONObject? = null
     @Synchronized private fun phone(ctx: Context): JSONObject {
@@ -211,8 +215,14 @@ internal object MacLink {
         val reply = JSONObject(exchange(ctx, name, invite.getString("secret"), JSONObject().put("claim", nonce)))
         val key = reply.getString("credential")
         require(reply.getString("claim").equals(nonce, true) && Base64.decode(key, Base64.DEFAULT).size == 32 && serviceName(key) == name)
-        if (Secrets.read(ctx, "mac") != key) ctx.book().edit().remove("mac.ringControls").remove("mac.pageGestures").remove("mac.pageRecovery").remove("mac.pickerGesture").remove("mac.pickerUntil").apply()
-        Secrets.save(ctx, "mac", key)
+        checkLock.withLock {
+            val changingMac = Secrets.read(ctx, "mac") != key
+            Secrets.save(ctx, "mac", key)
+            if (changingMac) {
+                clearMacState(ctx)
+                state.value = Presence("Mac", "Checking…")
+            }
+        }
     }
 
     suspend fun check(ctx: Context): String = withContext(Dispatchers.IO) {

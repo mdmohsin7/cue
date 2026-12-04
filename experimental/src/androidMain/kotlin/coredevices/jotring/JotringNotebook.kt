@@ -15,6 +15,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -261,7 +267,9 @@ private enum class Screen(val title: String) {
                             { open(Screen.Transcription) }, { open(Screen.Dictation) }, ::finishSetup)
                         Screen.Dictation -> DictationDestinations({ open(Screen.PhonePractice) }, { open(Screen.MacPractice) })
                         Screen.PhonePractice -> PhonePractice(allEntries, { open(Screen.Keyboard) }, ::finishSetup)
-                        Screen.MacPractice -> MacPractice(mac, { open(Screen.Mac) }, ::finishSetup)
+                        Screen.MacPractice -> if (mac.label == "Not paired") {
+                            MacSettings(ctx, waitingForPage = false)
+                        } else MacPractice(mac, { open(Screen.Mac) }, ::finishSetup)
                         Screen.Ring -> RingPage(ctx, index, paired, rings) { open(Screen.GestureAgent) }
                         Screen.GestureAgent -> RingAgentPicker({ open(Screen.Agent) }, { open(Screen.Account) })
                         Screen.Settings -> Column(Modifier.verticalScroll(rememberScrollState()).padding(top = 10.dp)) {
@@ -673,13 +681,28 @@ private enum class Screen(val title: String) {
     var message by remember { mutableStateOf("") }
     val file = remember { File(File(ctx.cacheDir, "jotring-pair").apply { mkdirs() }, "code.jpg") }
     val uri = remember { FileProvider.getUriForFile(ctx,ctx.packageName + ".fileprovider",file) }
+    var pairing by remember { mutableStateOf(false) }
+    var checking by remember { mutableStateOf(false) }
+    var checkedAt by remember { mutableStateOf<Long?>(null) }
+    val handler = LocalUriHandler.current
     fun pair(read: suspend () -> String?) {
+        if (pairing) return
+        pairing = true
+        checkedAt = null
+        message = "Reading pairing code…"
         scope.launch {
-            message = "Reading pairing code…"
-            message = runCatching {
+            try {
                 val code = withContext(Dispatchers.IO) { read() } ?: error("Unreadable code")
-                MacLink.pair(ctx,code); withContext(Dispatchers.IO) { MacLink.refresh(ctx) }; ""
-            }.fold({ it }, { "Couldn’t pair. Open a fresh code on the Mac and use the same Wi-Fi." })
+                MacLink.pair(ctx, code)
+                MacLink.refresh(ctx)
+                message = ""
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                message = "Couldn’t pair. Open a fresh code in Cue on your Mac and check that both devices are on the same Wi-Fi."
+            } finally {
+                pairing = false
+            }
         }
     }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
@@ -706,34 +729,96 @@ private enum class Screen(val title: String) {
             }
         }) { Text("Forget Mac", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = { forget = false }) { Text("Cancel") } })
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        if (!paired) Text("On the same Wi-Fi, open Cue on your Mac and choose Pair phone.",
-            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Panel {
-            if (!paired) {
-                ControlRow("Scan Mac code", Icons.Outlined.QrCodeScanner, enabled = !forgetting) { runCatching { camera.launch(uri) }.onFailure { message = "Camera unavailable. Choose a QR image instead." } }
-                HorizontalDivider()
-                ControlRow("Choose QR image", Icons.Outlined.Image, enabled = !forgetting) { photo.launch("image/*") }
-            } else {
-                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Icon(Icons.Outlined.LaptopMac, null)
-                    Column { Text(mac.name, fontWeight = FontWeight.SemiBold); Text(mac.label, style = MaterialTheme.typography.bodySmall) }
+    val colors = MaterialTheme.colorScheme
+    val enabled = !pairing && !forgetting && !checking
+    fun scan() {
+        runCatching { camera.launch(uri) }.onFailure { message = "Camera unavailable. Choose a QR image instead." }
+    }
+    fun pickImage() {
+        runCatching { photo.launch("image/*") }.onFailure { message = "Couldn’t open the image picker." }
+    }
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        val viewport = maxHeight
+        Column(Modifier.widthIn(max = 440.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+            .heightIn(min = viewport).padding(horizontal = 8.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween) {
+            Spacer(Modifier.height(12.dp))
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                MacPairingArtwork(paired, (viewport * 0.26f).coerceIn(70.dp, 176.dp))
+                Spacer(Modifier.height(22.dp))
+                Text(if (paired) mac.name else "Pair your Mac", style = MaterialTheme.typography.headlineLarge,
+                    fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                Spacer(Modifier.height(8.dp))
+                if (paired) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (checking || mac.label == "Checking…") CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                        else Box(Modifier.size(7.dp).background(if (mac.label == "Connected") colors.primary else colors.outline,
+                            androidx.compose.foundation.shape.CircleShape))
+                        Text(if (checking) "Checking…" else mac.label, style = MaterialTheme.typography.labelLarge)
+                    }
+                    if (mac.label == "Connected" && !checking) checkedAt?.let { time ->
+                        val formatted = android.text.format.DateFormat.getTimeFormat(ctx).format(Date(time))
+                        Text("Last checked $formatted", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    }
+                    if (mac.label == "Unavailable" && !checking) Text("Open Cue on your Mac and check that both devices are on the same Wi-Fi.",
+                        Modifier.padding(top = 8.dp), color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
+                    Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = {
+                            checking = true
+                            message = ""
+                            scope.launch {
+                                try { MacLink.refresh(ctx); checkedAt = System.currentTimeMillis() }
+                                catch (cancel: CancellationException) { throw cancel }
+                                catch (_: Exception) { message = "Couldn’t check the connection." }
+                                finally { checking = false }
+                            }
+                        }, enabled = enabled) { Text("Check connection") }
+                        TextButton(onClick = { forget = true }, enabled = enabled,
+                            colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) { Text("Forget Mac") }
+                    }
+                    if (waitingForPage) Text("Saved page comment · Waiting for Mac", style = MaterialTheme.typography.bodySmall)
+                } else {
+                    Text("Open Cue on your Mac and choose Pair phone. Keep both devices on the same Wi-Fi.",
+                        Modifier.widthIn(max = 324.dp), textAlign = TextAlign.Center, color = colors.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyLarge)
                 }
-                HorizontalDivider()
-                ControlRow("Check connection", Icons.Outlined.LaptopMac, enabled = message != "Checking connection…") {
-                    message = "Checking connection…"
-                    scope.launch {
-                        withContext(Dispatchers.IO) { MacLink.refresh(ctx) }
-                        val result = MacLink.presence.value
-                        message = if (result.label == "Connected") "Connected to ${result.name}." else "Mac unavailable. Open Cue on your Mac and check that both devices are on the same Wi-Fi."
+                if (message.isNotBlank()) Text(message, Modifier.padding(top = 8.dp),
+                    style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+            }
+            Column(Modifier.fillMaxWidth().padding(top = 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (paired) {
+                    OutlinedButton(onClick = ::scan, enabled = enabled,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) { Text("Pair a different Mac") }
+                } else {
+                    Button(onClick = ::scan, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                        Icon(Icons.Outlined.QrCodeScanner, null, Modifier.size(20.dp))
+                        Spacer(Modifier.width(9.dp))
+                        Text("Scan Mac code", style = MaterialTheme.typography.titleMedium)
                     }
                 }
-                if (waitingForPage) Text("Saved page comment · Waiting for Mac", modifier = Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
-                ControlRow("Forget Mac", Icons.Outlined.LinkOff, destructive = true, enabled = !forgetting) { forget = true }
+                TextButton(onClick = ::pickImage, enabled = enabled) { Text("Choose QR image") }
+                if (!paired) {
+                    TextButton(onClick = { handler.openUri("https://github.com/mdmohsin7/cue#macos") }) {
+                        Text("Install Cue on your Mac", color = colors.onSurfaceVariant)
+                    }
+                }
             }
         }
-        if (message.isNotBlank()) Text(message)
+    }
+}
+
+@Composable private fun MacPairingArtwork(paired: Boolean, height: Dp) {
+    BoxWithConstraints(Modifier.widthIn(max = 272.dp).height(height).aspectRatio(272f / 172f)) {
+        val unit = maxWidth / 272
+        Image(painterResource(coredevices.ring.R.drawable.cue_pair_devices), null, Modifier.fillMaxSize())
+        Box(Modifier.absoluteOffset(x = unit * 98, y = unit * 49).size(unit * 52)
+            .clip(RoundedCornerShape(unit * 8)).background(if (paired) Color.Transparent else Color.White),
+            contentAlignment = Alignment.Center) {
+            if (paired) Image(painterResource(coredevices.ring.R.drawable.cue_icon), null,
+                Modifier.size(unit * 46).clip(RoundedCornerShape(unit * 10)))
+            else Icon(Icons.Outlined.QrCode, null, Modifier.size(unit * 40), tint = Color(0xFF252525))
+        }
+        Icon(if (paired) Icons.Outlined.Link else Icons.Outlined.CropFree, null,
+            Modifier.absoluteOffset(x = unit * 219, y = unit * 108).size(unit * 22).rotate(6f), tint = Color.White)
     }
 }
