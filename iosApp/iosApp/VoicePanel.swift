@@ -1008,6 +1008,7 @@ private struct VocabularySettings: View {
 
 struct CalendarPermissionControl: View {
     var continueSetup: (() -> Void)? = nil
+    var addEvent: (() -> Void)? = nil
     @Environment(\.scenePhase) private var phase
     @State private var access = CaptureCalendar.access
     @State private var requesting = false
@@ -1023,7 +1024,13 @@ struct CalendarPermissionControl: View {
 
     @ViewBuilder var body: some View {
         Group {
-            if let next = continueSetup {
+            if let addEvent {
+                switch access {
+                case .enabled: Button("Add to Calendar", action: addEvent)
+                case .restricted: Text("Calendar access is restricted on this iPhone.").font(.footnote)
+                default: Button("Enable Calendar", action: manage).disabled(requesting)
+                }
+            } else if let next = continueSetup {
                 if access == .available {
                     Button("Connect Calendar", action: manage).buttonStyle(CuePrimaryActionStyle())
                         .frame(maxWidth: 330).disabled(requesting)

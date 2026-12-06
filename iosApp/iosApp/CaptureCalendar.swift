@@ -11,9 +11,12 @@ struct CaptureCalendarEvent: Decodable {
     var displayDate: String {
         let formatter = DateFormatter()
         formatter.timeZone = all_day ? TimeZone(secondsFromGMT: 0) : TimeZone(identifier: zone)
-        formatter.dateStyle = .medium
-        formatter.timeStyle = all_day ? .none : .short
-        return formatter.string(from: Date(timeIntervalSince1970: Double(start) / 1000))
+        formatter.locale = .autoupdatingCurrent
+        let date = Date(timeIntervalSince1970: Double(start) / 1000)
+        let otherZone = !all_day && formatter.timeZone.secondsFromGMT(for: date) != TimeZone.current.secondsFromGMT(for: date)
+        formatter.setLocalizedDateFormatFromTemplate(all_day ? "EEE MMM d y" : (otherZone ? "EEE MMM d y jm z" : "EEE MMM d y jm"))
+        let day = formatter.string(from: date)
+        return all_day ? day + " · " + String(localized: "All day") : day
     }
 }
 
@@ -58,7 +61,7 @@ enum CaptureCalendar {
         }
         if try alreadySaved() { return }
         let store = EKEventStore()
-        guard access == .enabled else { throw problem("Enable Calendar in Cue Settings to save this event.") }
+        guard access == .enabled else { throw problem("Calendar access is off.") }
         guard let calendar = store.defaultCalendarForNewEvents, let zone = TimeZone(identifier: plan.zone)
         else { throw problem("Choose a writable default calendar on this iPhone, then retry.") }
         guard JotringAccount.shared.session?.scope == scope else { throw CancellationError() }

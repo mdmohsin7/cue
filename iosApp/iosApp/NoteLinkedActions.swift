@@ -49,19 +49,15 @@ private struct ActionRows: View {
                     if event.saved {
                         Text("Added to Calendar").font(.footnote).foregroundStyle(.secondary)
                     } else if event.device == CaptureCalendar.device {
-                        if CaptureCalendar.access == .enabled {
-                            Button("Add to Calendar") {
-                                guard let session = account.session else { return }
-                                updating = noteID
-                                Task { @MainActor in
-                                    defer { updating = nil }
-                                    do { try await account.saveCalendar(event, note: noteID, account: session); refresh = UUID() }
-                                    catch { issue = error.localizedDescription }
-                                }
-                            }.disabled(updating != nil)
-                        } else {
-                            Text("Enable Calendar in Cue Settings to add this event.").font(.footnote).foregroundStyle(.secondary)
-                        }
+                        CalendarPermissionControl(addEvent: {
+                            guard let session = account.session, updating == nil else { return }
+                            updating = noteID
+                            Task { @MainActor in
+                                defer { updating = nil }
+                                do { try await account.saveCalendar(event, note: noteID, account: session); refresh = UUID() }
+                                catch { issue = error.localizedDescription }
+                            }
+                        }).disabled(updating != nil)
                     } else { Text("Waiting for the recording phone").font(.footnote) }
                 }
                 if let draft = results.clarification {

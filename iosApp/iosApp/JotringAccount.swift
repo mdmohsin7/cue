@@ -220,11 +220,11 @@ import UIKit
         return display
     }
 
-    func deliverCapture(_ receipt: CaptureReceipt, account: CloudSession) {
+    func deliverCapture(_ receipt: CaptureReceipt, account: CloudSession, noteID: String? = nil) {
         guard session?.generation == account.generation,
               CaptureDeliveryJournal(scope: account.scope).takeReceipt(receipt.id) else { return }
         presentRingAnswer(RecallDisplay(turnID: receipt.id, question: receipt.question,
-            result: RecallAnswer(answer: receipt.answer, sources: [], mode: "model")), showChat: false)
+            result: RecallAnswer(answer: receipt.answer, sources: [], mode: "model")), showChat: false, noteID: noteID)
     }
 
     func trackCapture(_ id: String, account: CloudSession, newAttempt: Bool = false) {
@@ -260,7 +260,7 @@ import UIKit
                                 try await saveCalendar(event, note: id, account: account)
                             } catch let error as NSError where error.domain == "CueCalendar" || error.domain == EKErrorDomain {
                                 deliverCapture(CaptureReceipt(id: "calendar-action-" + event.key, question: event.title,
-                                    answer: error.localizedDescription + " Open the note to retry."), account: account)
+                                    answer: error.localizedDescription + " Open the note to retry."), account: account, noteID: id)
                             }
                         }
                         if let receipt = actions.receipt {
@@ -289,7 +289,7 @@ import UIKit
         let body = try JSONEncoder().encode(["id": note, "device": CaptureCalendar.device])
         _ = try await authenticated("v1/notes/calendar/saved", body, account: account)
         deliverCapture(CaptureReceipt(id: "calendar-saved-" + event.key, question: event.title,
-            answer: "Added to Calendar · " + event.title), account: account)
+            answer: "Added to Calendar · " + event.title + " · " + event.displayDate), account: account, noteID: note)
     }
 
     func noteActions(id: String, includeReceipt: Bool = false) async throws -> NoteActions {
@@ -461,7 +461,7 @@ import UIKit
 
     func consumeTurnSelection() { selectedTurn = nil }
 
-    func presentRingAnswer(_ result: RecallDisplay, showChat: Bool) {
+    func presentRingAnswer(_ result: RecallDisplay, showChat: Bool, noteID: String? = nil) {
         guard let session else { return }
         lastAnswer = result; ringNotice = nil
         if showChat { ringPresentation = result.id }
@@ -472,6 +472,7 @@ import UIKit
             try JSONEncoder().encode(result).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         } catch { /* Chat history remains available on the server. */ }
         let content = UNMutableNotificationContent()
+        if let noteID { content.userInfo["cue.noteID"] = noteID }
         content.title = "Cue"
         let excerpt = result.result.answer.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
         content.body = excerpt.count > 220 ? String(excerpt.prefix(219)) + "…" : excerpt
@@ -484,10 +485,15 @@ import UIKit
         ringPresentation = display.id
     }
 
-    func openRingNotification(_ identifier: String) {
+    func openRingNotification(_ identifier: String, noteID: String?) {
         guard let session else { return }
         let base = "jotring.recall." + session.generation
         guard identifier == base || identifier.hasPrefix(base + ".") else { return }
+        if let noteID {
+            guard Notebook.shared.cloudScope == session.scope else { return }
+            Notebook.shared.openedReminder = noteID
+            return
+        }
         selectedTurn = identifier == base ? nil : String(identifier.dropFirst(base.count + 1))
         if let data = try? Data(contentsOf: answerURL(session)), let display = try? JSONDecoder().decode(RecallDisplay.self, from: data) { lastAnswer = display }
          ringNotice = nil; ringPresentation = UUID()

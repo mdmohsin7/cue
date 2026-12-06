@@ -43,13 +43,13 @@ class CaptureConfirmation(ctx: Context, params: WorkerParameters) : CoroutineWor
             WorkManager.getInstance(ctx).enqueueUniqueWork("capture.confirm.$attempt", ExistingWorkPolicy.KEEP, request)
         }
 
-        internal fun deliver(ctx: Context, account: CloudAccount, receipt: JSONObject) {
+        internal fun deliver(ctx: Context, account: CloudAccount, receipt: JSONObject, noteId: String? = null) {
             synchronized(CloudNotebook) {
                 if (CloudAccount.read(ctx)?.scope != account.scope) return
                 val id = receipt.getString("id")
                 val key = "capture.received.${account.owner}.$id"
                 if (ctx.book().getBoolean(key, false)) return
-                Recall.notifyReply(ctx, receipt.getString("answer"), receiptTag = key)
+                Recall.notifyReply(ctx, receipt.getString("answer"), noteId = noteId, receiptTag = key)
                 check(ctx.book().edit().putBoolean(key, true).commit())
             }
         }
@@ -70,10 +70,12 @@ class CaptureConfirmation(ctx: Context, params: WorkerParameters) : CoroutineWor
                 val actions = ChatStore.noteActions(ctx, account, id, receipt = true)
                 var receipt = actions.optJSONObject("receipt")
                 val event = actions.optJSONObject("calendar")
+                var localNote: String? = null
                 if (event != null && !event.getBoolean("saved") && event.getString("device") == CaptureCalendar.device(ctx)) {
+                    localNote = CloudNotebook.localSourceId(ctx, account, id)
                     receipt = try {
                         CaptureCalendar.save(ctx, account, id, event)
-                        CaptureCalendar.receipt(event, true, "Added to Calendar · " + event.getString("title"))
+                        CaptureCalendar.savedReceipt(ctx, event)
                     } catch (e: CaptureCalendar.NeedsAttention) {
                         CaptureCalendar.receipt(event, false, e.message.orEmpty())
                     }
@@ -83,7 +85,7 @@ class CaptureConfirmation(ctx: Context, params: WorkerParameters) : CoroutineWor
                 val finished = synchronized(CloudNotebook) {
                     if (ctx.book().getString(key, null) != attempt || CloudAccount.read(ctx)?.scope != account.scope)
                         return@withContext Result.success()
-                    receipt?.let { deliver(ctx, account, it) }
+                    receipt?.let { deliver(ctx, account, it, localNote) }
                     if (!waiting) check(ctx.book().edit().remove(key).commit())
                     !waiting
                 }

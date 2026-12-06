@@ -136,7 +136,10 @@ import java.util.Date
         busy = true
         scope.launch {
             try {
-                withContext(Dispatchers.IO) { CaptureCalendar.save(ctx, account, remote, event) }
+                withContext(Dispatchers.IO) {
+                    CaptureCalendar.save(ctx, account, remote, event)
+                    CaptureConfirmation.deliver(ctx, account, CaptureCalendar.savedReceipt(ctx, event), noteId = local)
+                }
                 mutationError = null
                 reload++
             } catch (e: CancellationException) { throw e }
@@ -148,18 +151,11 @@ import java.util.Date
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (event != null) {
                 Text(event.getString("title"), style = MaterialTheme.typography.titleSmall)
-                val date = remember(event.toString()) {
-                    val allDay = event.getBoolean("all_day")
-                    val format = if (allDay) DateFormat.getDateInstance() else DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
-                    format.timeZone = java.util.TimeZone.getTimeZone(if (allDay) "UTC" else event.getString("zone"))
-                    format.format(Date(event.getLong("start")))
-                }
-                Text(date, style = MaterialTheme.typography.bodySmall)
+                Text(CaptureCalendar.displayDate(ctx, event), style = MaterialTheme.typography.bodySmall)
                 when {
                     event.getBoolean("saved") -> Text("Added to Calendar")
                     event.getString("device") != CaptureCalendar.device(ctx) -> Text("Waiting for the recording phone")
-                    !CaptureCalendar.allowed(ctx) -> Text("Enable Calendar in Cue Settings to add this event.")
-                    else -> TextButton(enabled = !busy, onClick = ::saveCalendar) { Text("Add to Calendar") }
+                    else -> CalendarPermissionControl(addEvent = ::saveCalendar, busy = busy)
                 }
             }
             if (draft != null) {

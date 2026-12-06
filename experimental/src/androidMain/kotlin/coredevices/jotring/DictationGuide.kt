@@ -113,7 +113,7 @@ import coredevices.ring.R
     }
 }
 
-@Composable internal fun CalendarPermissionControl(continueSetup: (() -> Unit)? = null) {
+@Composable internal fun CalendarPermissionControl(continueSetup: (() -> Unit)? = null, addEvent: (() -> Unit)? = null, busy: Boolean = false) {
     val ctx = LocalContext.current
     val prefs = ctx.book()
     var connected by remember { mutableStateOf(CaptureCalendar.allowed(ctx)) }
@@ -135,7 +135,11 @@ import coredevices.ring.R
             permission.launch(CaptureCalendar.permissions)
         }
     }
-    if (continueSetup == null) {
+    if (addEvent != null) {
+        TextButton(enabled = !busy, onClick = if (connected) addEvent else manage) {
+            Text(if (connected) "Add to Calendar" else "Enable Calendar")
+        }
+    } else if (continueSetup == null) {
         ControlRow("Calendar", Icons.Outlined.DateRange, if (connected) "Connected" else "Off", opensScreen = true, click = manage)
     } else if (connected || requested) {
         Text(if (connected) "Calendar connected" else "Calendar access is off")

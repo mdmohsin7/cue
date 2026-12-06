@@ -1,4 +1,5 @@
 <resources>
+    <string name="calendar_all_day">All day</string>
     <string name="voice_widget_description">Voice Note</string>
     <string name="reminders_widget_description">Upcoming Index reminders</string>
     <string name="reminders_widget_title">Reminders</string>

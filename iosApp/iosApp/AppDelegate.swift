@@ -82,7 +82,8 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
         let identifier = response.notification.request.identifier
         if identifier.hasPrefix("jotring.recall.") {
-            Task { @MainActor in JotringAccount.shared.openRingNotification(identifier); completionHandler() }
+            let noteID = response.notification.request.content.userInfo["cue.noteID"] as? String
+            Task { @MainActor in JotringAccount.shared.openRingNotification(identifier, noteID: noteID); completionHandler() }
             return
         }
         if identifier.hasPrefix("jotring.chat.reminder.") {

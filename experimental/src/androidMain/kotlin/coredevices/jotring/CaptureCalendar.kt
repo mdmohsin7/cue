@@ -7,7 +7,12 @@ import android.content.pm.PackageManager
 import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
 import androidx.core.content.ContextCompat
+import android.text.format.DateFormat
+import android.text.format.DateUtils
+import java.util.Formatter
+import java.util.TimeZone
 import java.util.UUID
+import coredevices.ring.R
 import org.json.JSONObject
 
 internal object CaptureCalendar {
@@ -24,13 +29,34 @@ internal object CaptureCalendar {
         ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED
     }
 
+    fun displayDate(ctx: Context, plan: JSONObject): String {
+        val allDay = plan.getBoolean("all_day")
+        val start = plan.getLong("start")
+        val zone = TimeZone.getTimeZone(if (allDay) "UTC" else plan.getString("zone"))
+        val dateFlags = DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_WEEKDAY or
+            DateUtils.FORMAT_ABBREV_ALL or DateUtils.FORMAT_SHOW_YEAR
+        val clock = if (DateFormat.is24HourFormat(ctx)) DateUtils.FORMAT_24HOUR else DateUtils.FORMAT_12HOUR
+        val flags = if (allDay) dateFlags else dateFlags or DateUtils.FORMAT_SHOW_TIME or clock
+        val locale = ctx.resources.configuration.locales[0]
+        val date = DateUtils.formatDateRange(ctx, Formatter(locale), start, start, flags, zone.id).toString()
+        return when {
+            allDay -> "$date · ${ctx.getString(R.string.calendar_all_day)}"
+            zone.getOffset(start) != TimeZone.getDefault().getOffset(start) ->
+                "$date ${zone.getDisplayName(zone.inDaylightTime(java.util.Date(start)), TimeZone.SHORT, locale)}"
+            else -> date
+        }
+    }
+
+    fun savedReceipt(ctx: Context, plan: JSONObject) =
+        receipt(plan, true, "Added to Calendar · ${plan.getString("title")} · ${displayDate(ctx, plan)}")
+
     class NeedsAttention(message: String) : Exception(message)
 
     @Synchronized private fun write(ctx: Context, account: CloudAccount, plan: JSONObject) {
         check(CloudAccount.read(ctx)?.scope == account.scope && plan.getString("device") == device(ctx))
         val key = "calendar.saved.${account.owner}.${plan.getString("key")}"
         if (ctx.book().getBoolean(key, false)) return
-        if (!allowed(ctx)) throw NeedsAttention("Enable Calendar in Cue Settings to save this event.")
+        if (!allowed(ctx)) throw NeedsAttention("Calendar access is off. Open the note to enable it.")
         val resolver = ctx.contentResolver
         val uri = "cue://calendar/${plan.getString("key")}"
         // A process restart between the provider insert and the local commit must
