@@ -37,7 +37,7 @@ export const sync = internalMutation({
     changes: v.array(noteValidator),
     background: v.optional(v.boolean()),
     captures: v.optional(
-      v.array(v.object({ id: v.string(), zone: v.string() })),
+      v.array(v.object({ id: v.string(), zone: v.string(), device: v.optional(v.string()) })),
     ),
   },
   handler: async (ctx, { owner, cursor, changes, captures, background }) => {
@@ -47,7 +47,7 @@ export const sync = internalMutation({
       .unique();
     let revision = book?.revision ?? 0;
     if (cursor > revision) return { invalidCursor: true as const };
-    const zones = new Map(captures?.map((c) => [c.id, c.zone]));
+    const zones = new Map(captures?.map((c) => [c.id, c]));
     const captureIds = [];
     const winners = new Map<string, Note>();
     // Read conflicts before writing. Receipts can be larger than the submitted
@@ -75,7 +75,8 @@ export const sync = internalMutation({
       const stored = storedNotes.get(n.id);
       const changed = !stored || newer(n, stored);
       const current = changed ? n : stored;
-      const zone = zones.get(n.id);
+      const capture = zones.get(n.id);
+      const zone = capture?.zone;
       const eligible =
         !!zone &&
         !current.deleted &&
@@ -108,6 +109,9 @@ export const sync = internalMutation({
       const metadata: Partial<Doc<"notes">> = captureState
         ? {
             captureState,
+            calendarDevice: startCapture ? capture?.device : stored?.calendarDevice,
+            calendarPlan: !n.deleted && (n.text === stored?.text || stored?.calendarSaved) ? stored?.calendarPlan : undefined,
+            calendarSaved: !n.deleted ? stored?.calendarSaved : undefined,
             captureZone: stored?.captureZone ?? zone!,
             capacityPlan: invalidated ? undefined : stored?.capacityPlan,
             captureQuestion: invalidated ? undefined : stored?.captureQuestion,

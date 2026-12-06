@@ -1,3 +1,4 @@
+import MediaPlayer
 import SwiftUI
 import ComposeApp
 import UserNotifications
@@ -150,6 +151,9 @@ struct RingConsole: View {
     let repair: () -> Void
     let forget: () -> Void
     @State private var gestureTitle = "…"
+    @AppStorage("ring.appleMusic") private var appleMusic = false
+    @AppStorage("ring.macFirst") private var macFirst = false
+    @State private var musicDenied = false
     @AppStorage("mac.ringControls") private var macRingControls = false
     @ObservedObject private var mac = PairedMac.shared
     let update: RingFirmwareReading?
@@ -177,13 +181,36 @@ struct RingConsole: View {
                             Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(IndexStyle.muted)
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain)
+                    Divider()
+                    Toggle(isOn: Binding(get: { appleMusic }, set: { enabled in
+                        guard enabled else { appleMusic = false; mac.watchRingState(); return }
+                        MPMediaLibrary.requestAuthorization { status in
+                            DispatchQueue.main.async {
+                                appleMusic = status == .authorized
+                                musicDenied = !appleMusic
+                                mac.watchRingState()
+                            }
+                        }
+                    })) {
+                        gestureRow("Apple Music controls", "Tap to play or pause. Double-tap to skip when the Mac is idle.", "music.note")
+                    }
+                    .tint(IndexStyle.toggleOn)
+                    .alert("Allow access to Apple Music", isPresented: $musicDenied) {
+                        Button("Open Settings") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("Allow Media & Apple Music access for Cue to control playback with your ring.")
+                    }
                     if mac.credential != nil {
                         Divider()
                         Toggle(isOn: $macRingControls) {
                             gestureRow("Mac ring controls", "Double-tap to open, tap for next, double-tap to run", "desktopcomputer")
                         }
                         .tint(IndexStyle.toggleOn)
-                        .onChange(of: macRingControls) { _ in mac.check() }
+                        .onChange(of: macRingControls) { _ in mac.watchRingState(); mac.check() }
+                        if macRingControls && appleMusic {
+                            Toggle("Prefer Mac for double-click", isOn: $macFirst).tint(IndexStyle.toggleOn)
+                        }
                         if macRingControls && !mac.clickStatus.isEmpty {
                             Text(mac.clickStatus).font(.footnote).foregroundStyle(.secondary)
                         }

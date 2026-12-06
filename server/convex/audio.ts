@@ -17,6 +17,8 @@ export const ingest = httpAction(async (ctx, req) => {
   const mode = req.headers.get("X-Jotring-Destination");
   const id = req.headers.get("X-Jotring-Recording") ?? "";
   const zone = req.headers.get("X-Jotring-Timezone") ?? "";
+  const device = req.headers.get("X-Cue-Calendar-Device") || undefined;
+  if (device && !/^[a-f0-9-]{36}$/i.test(device)) return json({ error: "Invalid calendar device" }, 400);
   const at = Number(req.headers.get("X-Jotring-Recorded-At"));
   if (mode !== "notebook" && mode !== "text") return json({ error: "Unknown destination" }, 400);
   if (mode === "notebook") {
@@ -56,7 +58,7 @@ export const ingest = httpAction(async (ctx, req) => {
   }
   if (!text || mode === "text") return json({ text });
   const stored = await ctx.runMutation(internal.notes.sync, { owner, cursor: 0,
-    background, changes: [{ id, text, created_at: at, updated_at: at, deleted: false }], captures: [{ id, zone }] });
+    background, changes: [{ id, text, created_at: at, updated_at: at, deleted: false }], captures: [{ id, zone, ...(device && {device}) }] });
   if (!("captureIds" in stored) || !stored.captureIds?.length) return json({ error: "Recording changed" }, 409);
   if (background) return json({ text, analysis_queued: true });
   const receipt = await ctx.runAction(internal.chat.processCapture, { id: stored.captureIds[0], attempt: 0 });

@@ -1,8 +1,10 @@
 package coredevices.jotring
 
+import coredevices.ring.service.RingMediaRouting
 import coredevices.ring.service.MacRingCommand
 import kotlinx.coroutines.channels.Channel
 import android.content.Context
+import android.content.SharedPreferences
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.util.Base64
@@ -20,10 +22,17 @@ import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
+
+suspend fun watchRingMediaPresence(ctx: Context) = MacLink.watchRingState(ctx)
 
 internal object MacLink {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -49,6 +58,7 @@ internal object MacLink {
     @Synchronized private fun rememberPicker(ctx: Context, key: String, released: Long, until: Long) {
         val prefs = ctx.book()
         if (Secrets.read(ctx, "mac") == key && released >= prefs.getLong("mac.pickerGesture", 0L)) {
+            pickerReceiptAt = android.os.SystemClock.elapsedRealtime()
             prefs.edit().putLong("mac.pickerGesture", released).putLong("mac.pickerUntil", until).apply()
         }
     }
@@ -57,8 +67,58 @@ internal object MacLink {
         getBoolean("mac.ringControls", false) && released >= getLong("mac.pickerGesture", 0L) && released <= getLong("mac.pickerUntil", 0L)
     }
 
+    // Use elapsed time so stale observations cannot revive after sleep or a clock change.
+    @Volatile private var pickerReceiptAt = 0L
+    private data class RingPresence(val key: String, val state: String, val at: Long)
+    @Volatile private var ringPresence: RingPresence? = null
+    suspend fun watchRingState(ctx: Context) = withContext(Dispatchers.IO) {
+        val prefs = ctx.book()
+        val credentials = ctx.getSharedPreferences("jotring.credentials", Context.MODE_PRIVATE)
+        callbackFlow {
+            fun publish() {
+                val enabled = prefs.getBoolean("ring.media", false) && prefs.getBoolean("mac.ringControls", false)
+                trySend(if (enabled) Secrets.read(ctx, "mac") else null)
+            }
+            val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, field ->
+                if (field == null || field in setOf("ring.media", "mac.ringControls", "mac")) publish()
+            }
+            prefs.registerOnSharedPreferenceChangeListener(listener)
+            credentials.registerOnSharedPreferenceChangeListener(listener)
+            publish()
+            awaitClose {
+                prefs.unregisterOnSharedPreferenceChangeListener(listener)
+                credentials.unregisterOnSharedPreferenceChangeListener(listener)
+            }
+        }.distinctUntilChanged().collectLatest { key ->
+            ringPresence = null
+            if (key != null) subscribeToRingState(ctx, key)
+        }
+    }
+
+    private suspend fun subscribeToRingState(ctx: Context, key: String) {
+        var retry = 1000L
+        while (kotlinx.coroutines.currentCoroutineContext().isActive) {
+            val nonce = UUID.randomUUID().toString()
+            val request = JSONObject().put("watchRingState", nonce)
+                .putOpt("previous", ringPresence?.takeIf { it.key == key }?.state)
+            try {
+                val reply = JSONObject(exchange(ctx, serviceName(key), key, request, readTimeout = 30_000))
+                check(reply.getString("watchRingState").equals(nonce, true))
+                ringPresence = RingPresence(key, reply.getString("state"), android.os.SystemClock.elapsedRealtime())
+                retry = 1000L
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) {
+                ringPresence = null
+                kotlinx.coroutines.delay(retry)
+                retry = (retry * 2).coerceAtMost(15_000L)
+            }
+        }
+    }
+
     fun previewClicks(ctx: Context, observed: Long, hint: coredevices.ring.service.RingClickHint, collection: Int?) {
         if (!ctx.book().getBoolean("mac.ringControls", false)) return
+        if (ctx.book().getBoolean("ring.media", false) && !pickerOpen(ctx, observed) &&
+            hint == coredevices.ring.service.RingClickHint.PickerStep) return
         scope.launch {
             val key = Secrets.read(ctx, "mac") ?: return@launch
             runCatching {
@@ -73,22 +133,53 @@ internal object MacLink {
         scope.launch { for (send in commands) send() }
     }
 
+    private val mediaReceipts = mutableMapOf<Triple<Long, Int?, MacRingCommand>, Long>()
+    @Synchronized private fun duplicateMediaClick(released: Long, index: Int?, command: MacRingCommand): Boolean {
+        val now = android.os.SystemClock.elapsedRealtime()
+        mediaReceipts.entries.removeAll { now - it.value > 12_000L }
+        return mediaReceipts.put(Triple(released, index, command), now) != null
+    }
+
     fun routeCommand(ctx: Context, command: MacRingCommand, released: Long, collectionStart: Int?): Boolean {
-        if (!ctx.book().getBoolean("mac.ringControls", false)) return false
-        val key = Secrets.read(ctx, "mac") ?: return false
-        if (System.currentTimeMillis() - released in -250L..12_000L) {
-            commands.trySend {
-                if (Secrets.read(ctx, "mac") != key || !ctx.book().getBoolean("mac.ringControls", false) ||
-                    System.currentTimeMillis() - released !in -250L..6000L) return@trySend
-                runCatching {
-                    if (command == MacRingCommand.Activate && ctx.book().getBoolean("mac.pageRecovery", false)) rememberPage(ctx, key, released, true)
-                    val reply = exchange(ctx, serviceName(key), key, JSONObject().put("type", "ring.command")
-                        .put("sentAt", System.currentTimeMillis() / 1000.0).put("command", command.wire).put("collectionStart", collectionStart).put("released", released / 1000.0).put("wantsPageReceipt", true))
-                    if (reply.startsWith("{")) {
-                        val result = JSONObject(reply)
-                        if (command != MacRingCommand.Cycle) rememberPage(ctx, key, released, result.optBoolean("savingPage"))
-                        rememberPicker(ctx, key, released, (result.optDouble("pickerUntil", 0.0) * 1000).toLong())
-                    }
+        val prefs = ctx.book()
+        val key = if (prefs.getBoolean("mac.ringControls", false)) Secrets.read(ctx, "mac") else null
+        val useMedia = prefs.getBoolean("ring.media", false) && command != MacRingCommand.Favorite
+        if (!useMedia && key == null) return false
+        commands.trySend {
+            if (System.currentTimeMillis() - released !in -250L..6000L) return@trySend
+            if (useMedia) {
+                if (!prefs.getBoolean("ring.media", false) || duplicateMediaClick(released, collectionStart, command)) return@trySend
+                val report = ringPresence?.takeIf { it.key == key && android.os.SystemClock.elapsedRealtime() - it.at < 32_000 }
+                val useReceipt = report == null || pickerReceiptAt > report.at
+                val picker = if (useReceipt) pickerOpen(ctx, released) else report?.state == "picker"
+                val state = report?.state?.takeUnless { useReceipt && it == "picker" }
+                val audio = ctx.getSystemService(android.media.AudioManager::class.java)
+                // Android remembers the last media-button receiver even when playback is paused.
+                // Allow a single click to reach it without requesting notification access.
+                val playing = audio.isMusicActive
+                val pausedAt = prefs.getLong("ring.mediaPausedAt", 0)
+                val recentlyPaused = pausedAt > 0 && System.currentTimeMillis() - pausedAt in 0..86_400_000L
+                val mediaAvailable = command == MacRingCommand.Cycle || playing || recentlyPaused || key == null
+                val target = RingMediaRouting.destination(if (command == MacRingCommand.Cycle) 1 else 2, picker, state, key != null,
+                    prefs.getBoolean("ring.macFirst", false), mediaAvailable)
+                if (target == "media") {
+                    if (command == MacRingCommand.Cycle) {
+                        prefs.edit().putLong("ring.mediaPausedAt", if (playing) System.currentTimeMillis() else 0L).apply()
+                        coredevices.ring.service.onPlayPause()
+                    } else coredevices.ring.service.onNextTrack()
+                    return@trySend
+                }
+                if (target == "none") return@trySend
+            }
+            if (key == null || Secrets.read(ctx, "mac") != key || !prefs.getBoolean("mac.ringControls", false)) return@trySend
+            runCatching {
+                if (command == MacRingCommand.Activate && ctx.book().getBoolean("mac.pageRecovery", false)) rememberPage(ctx, key, released, true)
+                val reply = exchange(ctx, serviceName(key), key, JSONObject().put("type", "ring.command")
+                    .put("sentAt", System.currentTimeMillis() / 1000.0).put("command", command.wire).put("collectionStart", collectionStart).put("released", released / 1000.0).put("wantsPageReceipt", true))
+                if (reply.startsWith("{")) {
+                    val result = JSONObject(reply)
+                    if (command != MacRingCommand.Cycle) rememberPage(ctx, key, released, result.optBoolean("savingPage"))
+                    rememberPicker(ctx, key, released, (result.optDouble("pickerUntil", 0.0) * 1000).toLong())
                 }
             }
         }
@@ -174,7 +265,7 @@ internal object MacLink {
         finally { runCatching { nsd.stopServiceDiscovery(discovery) } }
     }
 
-    private fun exchange(ctx: Context, service: String, token: String, message: JSONObject): String {
+    private fun exchange(ctx: Context, service: String, token: String, message: JSONObject, readTimeout: Int = 5000): String {
         val key = SecretKeySpec(Base64.decode(token, Base64.DEFAULT), "ChaCha20")
         val nonce = ByteArray(12).also(SecureRandom()::nextBytes)
         val cipher = Cipher.getInstance("ChaCha20/Poly1305/NoPadding")
@@ -184,7 +275,7 @@ internal object MacLink {
         return try {
             Socket().use { socket ->
                 socket.connect(resolve(ctx, service), 2500)
-                socket.soTimeout = 5000
+                socket.soTimeout = readTimeout
                 DataOutputStream(socket.getOutputStream()).apply { writeInt(body.size); write(body); flush() }
                 val bytes = java.io.ByteArrayOutputStream()
                 val buffer = ByteArray(1024)

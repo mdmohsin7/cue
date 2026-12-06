@@ -8,6 +8,7 @@ struct CloudNote: Codable, Equatable {
     var deleted: Bool
     var image_description: String?
     var savedSummary: SavedNoteSummary?
+    var calendar_device: String? = nil
     var capture_zone: String? = nil
 
     func winsTie(against other: CloudNote) -> Bool {

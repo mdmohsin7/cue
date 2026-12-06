@@ -7,16 +7,22 @@ enum AppleSpeech {
 
         var explanation: String {
             switch self {
-            case .ready: return "English dictation runs on this iPhone."
+            case .ready: return "Dictation uses this iPhone’s preferred language."
             case .needsPermission: return "Allow Speech Recognition to transcribe ring recordings on this iPhone."
             case .denied: return "Turn on Speech Recognition for Cue in iPhone Settings."
             case .restricted: return "Speech Recognition is restricted on this iPhone."
-            case .unsupported: return "On-device English recognition is unavailable on this iPhone. Choose another provider."
+            case .unsupported: return "On-device recognition is unavailable for this language. Choose another provider."
             }
         }
     }
 
-    private static let locale = Locale(identifier: "en-US")
+    private static var locale: Locale {
+        let preferred = Locale(identifier: Locale.preferredLanguages.first ?? Locale.current.identifier)
+        if preferred.languageCode == "en" && SFSpeechRecognizer(locale: preferred)?.supportsOnDeviceRecognition != true {
+            return Locale(identifier: "en-US")
+        }
+        return preferred
+    }
 
     static var access: Access {
         guard SFSpeechRecognizer(locale: locale)?.supportsOnDeviceRecognition == true else { return .unsupported }

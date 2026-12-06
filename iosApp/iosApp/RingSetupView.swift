@@ -2,7 +2,7 @@ import SwiftUI
 import CoreBluetooth
 
 enum RingSetupStep: String {
-    case initial, account, pair, speech, record, finished
+    case initial, account, calendar, pair, speech, record, finished
 }
 
 struct RingSetupView: View {
@@ -54,10 +54,10 @@ struct RingSetupView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                if step == .pair {
+                if step == .calendar {
                     Text("Cue").font(.headline).frame(minHeight: 44)
                 } else {
-                    Button { navigate(to: step == .record ? .speech : .pair, back: true) } label: {
+                    Button { navigate(to: step == .record ? .speech : (step == .pair ? .calendar : .pair), back: true) } label: {
                         Image(systemName: "chevron.left").font(.body.weight(.medium))
                             .frame(width: 44, height: 44)
                             .background(IndexStyle.surface, in: Circle())
@@ -65,7 +65,7 @@ struct RingSetupView: View {
                     .accessibilityLabel("Back").disabled(requestingSpeech)
                 }
                 Spacer(minLength: 0)
-                if practiceTranscript == nil {
+                if practiceTranscript == nil && step != .calendar {
                     Button { step = .finished } label: {
                         Text("Skip for now")
                             .font(.subheadline).foregroundStyle(.secondary)
@@ -104,7 +104,7 @@ struct RingSetupView: View {
         }
         .onAppear { resumeCapture() }
         .onChange(of: phase) { if $0 == .active { resumeCapture() } }
-        .onChange(of: paired) { if !$0 { navigate(to: .pair, back: true) } }
+        .onChange(of: paired) { if !$0 && (step == .record || step == .speech) { navigate(to: .pair, back: true) } }
         .onChange(of: step) { if $0 != .pair { ring.close() } }
         .onChange(of: activity) { current in
             guard step == .record, current == .recording else { return }
@@ -118,6 +118,10 @@ struct RingSetupView: View {
         VStack(spacing: 26) {
             stepProgress
             switch step {
+            case .calendar:
+                Image(systemName: "calendar").font(.system(size: 48)).accessibilityHidden(true)
+                heading("Save events to Calendar", "Ask your ring to schedule something and Cue can add it to your calendar.")
+                CalendarPermissionControl(continueSetup: { navigate(to: .pair) })
             case .pair:
                 ZStack {
                     Circle().fill(RadialGradient(colors: [IndexStyle.ink.opacity(0.12), .clear],
@@ -273,7 +277,7 @@ struct RingSetupView: View {
     }
 
     private var stepProgress: some View {
-        let steps: [RingSetupStep] = [.pair, .speech, .record]
+        let steps: [RingSetupStep] = [.calendar, .pair, .speech, .record]
         let current = steps.firstIndex(of: step) ?? 0
         return HStack(spacing: 5) {
             ForEach(steps.indices, id: \.self) { index in
@@ -282,7 +286,7 @@ struct RingSetupView: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Setup step \(current + 1) of 3")
+        .accessibilityLabel("Setup step \(current + 1) of \(steps.count)")
     }
 
     private func heading(_ title: String, _ description: String? = nil) -> some View {

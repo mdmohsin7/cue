@@ -292,6 +292,8 @@ private enum class Screen(val title: String) {
                             Spacer(Modifier.height(26.dp))
                             SectionTitle("Connections")
                             Panel {
+                                CalendarPermissionControl()
+                                HorizontalDivider(color = colors.outlineVariant)
                                 ControlRow("Agent accounts", Icons.Outlined.Forum, opensScreen = true) { openSetting(Screen.AgentAccounts) }
                                 HorizontalDivider(color = colors.outlineVariant)
                                 ControlRow("Webhook", Icons.Outlined.Link, opensScreen = true) { openSetting(Screen.Agent) }
@@ -454,6 +456,19 @@ private enum class Screen(val title: String) {
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 ControlRow("Click, then hold", Icons.Outlined.Send, gestureTitle, opensScreen = true, click = chooseAgent)
+                var media by remember { mutableStateOf(ctx.book().getBoolean("ring.media", false)) }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Media controls", fontWeight = FontWeight.Medium)
+                        Text("Tap to play or pause. Double-tap to skip when the Mac is idle.",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(checked = media, onCheckedChange = {
+                        media = it
+                        ctx.book().edit().putBoolean("ring.media", it).remove("ring.mediaPausedAt").apply()
+                    })
+                }
                 if (Secrets.read(ctx, "mac") != null) {
                     var enabled by remember { mutableStateOf(ctx.book().getBoolean("mac.ringControls", false)) }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -467,6 +482,16 @@ private enum class Screen(val title: String) {
                             enabled = it
                             ctx.book().edit().putBoolean("mac.ringControls", it).apply()
                         })
+                    }
+                    if (enabled && media) {
+                        var macFirst by remember { mutableStateOf(ctx.book().getBoolean("ring.macFirst", false)) }
+                        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Prefer Mac for double-click", modifier = Modifier.weight(1f))
+                            Switch(checked = macFirst, onCheckedChange = {
+                                macFirst = it
+                                ctx.book().edit().putBoolean("ring.macFirst", it).apply()
+                            })
+                        }
                     }
                 }
             }

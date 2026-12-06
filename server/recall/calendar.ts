@@ -79,3 +79,21 @@ export function dayBoundary(n: number, zone: string) {
   }
   return hi;
 }
+
+export function calendarPlan(raw: unknown, zone: string) {
+  if (!raw || typeof raw !== "object") return null;
+  const e = raw as Record<string, unknown>;
+  if (typeof e.title !== "string" || !e.title.trim() || e.title.length > 240 ||
+      typeof e.start_local !== "string" || typeof e.all_day !== "boolean" ||
+      (e.end_local != null && typeof e.end_local !== "string") ||
+      (e.location != null && (typeof e.location !== "string" || e.location.length > 500))) return null;
+  // Android all-day calendar rows use UTC midnights. iOS reconstructs these
+  // civil dates in the event zone, including days crossing a DST boundary.
+  const parse = (s: string) => e.all_day ? instant(s + "T00:00", "UTC") : instant(s, zone);
+  const start = parse(e.start_local);
+  if (start === null) return null;
+  const end = typeof e.end_local === "string" ? parse(e.end_local) : start + (e.all_day ? 86400000 : 3600000);
+  if (end === null || end <= start) return null;
+  return { title: e.title.trim(), start, end, all_day: e.all_day, zone,
+    ...(typeof e.location === "string" && e.location.trim() && {location: e.location.trim()}) };
+}

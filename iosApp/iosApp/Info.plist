@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSAppleMusicUsageDescription</key>
+	<string>Control Apple Music with your ring when you enable media gestures.</string>
 	<key>LSApplicationQueriesSchemes</key>
 	<array><string>grokbot</string></array>
 	<key>JotringClickBroadcastFirmware</key><string>$(JOTRING_CLICK_BROADCAST_FIRMWARE)</string>
@@ -145,10 +147,12 @@
 	</dict>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Cue uses Bluetooth to pair with your Index 01 and receive your recordings.</string>
+	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
+	<string>Add events you ask Cue to schedule to your calendar.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>$(PRODUCT_NAME) needs access to your calendar to display events on the timeline on your Pebble watch, and respond to invites from your watch.</string>
 	<key>NSCalendarsUsageDescription</key>
-	<string>$(PRODUCT_NAME) needs access to your calendar to display events on the timeline on your Pebble watch.</string>
+	<string>Cue uses Calendar to add events you ask it to schedule and show events on a paired Pebble watch.</string>
 	<key>NSHealthShareUsageDescription</key>
 	<string>$(PRODUCT_NAME) writes health data recorded by your Pebble watch, such as steps and sleep.</string>
 	<key>NSHealthUpdateUsageDescription</key>

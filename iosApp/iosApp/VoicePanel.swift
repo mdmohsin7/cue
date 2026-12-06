@@ -435,6 +435,7 @@ final class RingSpeech: ObservableObject {
             request.setValue("respond-async", forHTTPHeaderField: "Prefer")
             request.setValue(id, forHTTPHeaderField: "X-Jotring-Recording")
             request.setValue(String(Int64(time * 1000)), forHTTPHeaderField: "X-Jotring-Recorded-At")
+            request.setValue(CaptureCalendar.device, forHTTPHeaderField: "X-Cue-Calendar-Device")
             request.setValue(TimeZone.current.identifier, forHTTPHeaderField: "X-Jotring-Timezone")
         }
         let (data, response) = try await CloudTransport.shared.session.upload(for: request, fromFile: wav)
@@ -664,6 +665,7 @@ struct VoicePanel: View {
             .listRowBackground(IndexStyle.surface)
             Section {
                 NavigationLink(destination: PersonalAgentsView().navigationTitle("Agent accounts").navigationBarTitleDisplayMode(.inline)) { row("bubble.left.and.bubble.right", "Agent accounts") }
+                CalendarPermissionControl()
                 NavigationLink(destination: AgentSettings()) { row("paperplane", "Webhook") }
                 NavigationLink(destination: MacConnectionView()) {
                     row("laptopcomputer", "Mac connection", mac.statusLabel)
@@ -1000,5 +1002,64 @@ private struct VocabularySettings: View {
             }
         }.navigationTitle("Personal vocabulary").onAppear(perform: reload)
         .onChange(of: notebook.cloudScope) { _ in reload() }
+    }
+}
+
+
+struct CalendarPermissionControl: View {
+    var continueSetup: (() -> Void)? = nil
+    @Environment(\.scenePhase) private var phase
+    @State private var access = CaptureCalendar.access
+    @State private var requesting = false
+    @State private var error: String?
+
+    private var status: String {
+        switch access {
+        case .enabled: return "Connected"
+        case .restricted: return "Restricted"
+        default: return "Off"
+        }
+    }
+
+    @ViewBuilder var body: some View {
+        Group {
+            if let next = continueSetup {
+                if access == .available {
+                    Button("Connect Calendar", action: manage).buttonStyle(CuePrimaryActionStyle())
+                        .frame(maxWidth: 330).disabled(requesting)
+                    Button("Not now", action: next).frame(minHeight: 44)
+                } else {
+                    Text(access == .enabled ? "Calendar connected" : "Calendar access is off")
+                        .foregroundStyle(.secondary)
+                    Button("Continue", action: next).buttonStyle(CuePrimaryActionStyle()).frame(maxWidth: 330)
+                }
+            } else {
+                Button(action: manage) {
+                    HStack {
+                        Label("Calendar", systemImage: "calendar")
+                        Spacer()
+                        Text(status).font(.subheadline).foregroundStyle(.secondary)
+                    }.padding(.vertical, 6).contentShape(Rectangle())
+                }.disabled(requesting || access == .restricted)
+            }
+            if let error { Text(error).font(.footnote).foregroundStyle(.secondary) }
+        }
+        .onAppear { access = CaptureCalendar.access }
+        .onChange(of: phase) { if $0 == .active { access = CaptureCalendar.access } }
+    }
+
+    private func manage() {
+        if CaptureCalendar.access == .available {
+            requesting = true
+            Task { @MainActor in
+                defer { requesting = false }
+                do { try await CaptureCalendar.requestAccess(); error = nil }
+                catch { self.error = error.localizedDescription }
+                access = CaptureCalendar.access
+                if access == .enabled { continueSetup?() }
+            }
+        } else if CaptureCalendar.access != .restricted, let url = URL(string: UIApplication.openSettingsURLString) {
+            UIApplication.shared.open(url)
+        }
     }
 }

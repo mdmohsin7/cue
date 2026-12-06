@@ -1,3 +1,4 @@
+import EventKit
 import SwiftUI
 
 struct NoteLinkedActions<Content: View>: View {
@@ -42,6 +43,27 @@ private struct ActionRows: View {
         let watch = Watch(active: phase == .active, pendingSync: pendingSync, refresh: refresh)
         VStack(alignment: .leading, spacing: 4) {
             if let results {
+                if let event = results.calendar {
+                    Label(event.title, systemImage: "calendar").font(.subheadline.weight(.medium))
+                    Text(event.displayDate).font(.footnote).foregroundStyle(.secondary)
+                    if event.saved {
+                        Text("Added to Calendar").font(.footnote).foregroundStyle(.secondary)
+                    } else if event.device == CaptureCalendar.device {
+                        if CaptureCalendar.access == .enabled {
+                            Button("Add to Calendar") {
+                                guard let session = account.session else { return }
+                                updating = noteID
+                                Task { @MainActor in
+                                    defer { updating = nil }
+                                    do { try await account.saveCalendar(event, note: noteID, account: session); refresh = UUID() }
+                                    catch { issue = error.localizedDescription }
+                                }
+                            }.disabled(updating != nil)
+                        } else {
+                            Text("Enable Calendar in Cue Settings to add this event.").font(.footnote).foregroundStyle(.secondary)
+                        }
+                    } else { Text("Waiting for the recording phone").font(.footnote) }
+                }
                 if let draft = results.clarification {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(draft.question).font(.subheadline.weight(.medium))
@@ -97,7 +119,7 @@ private struct ActionRows: View {
 
     private var visible: Bool {
         guard let results else { return issue != nil }
-        return results.clarification != nil || !results.items.isEmpty || results.state == .pending || results.state == .failed || issue != nil
+        return results.calendar != nil || results.clarification != nil || !results.items.isEmpty || results.state == .pending || results.state == .failed || issue != nil
     }
 
     private func row(_ item: ChatItem) -> some View {
@@ -156,7 +178,7 @@ private struct ActionRows: View {
                     if latest.items.contains(where: { $0.isReminder && !account.chat.items.contains($0) }) {
                         try await account.reloadChat()
                     }
-                    guard latest.state == .failed || latest.clarification != nil || !latest.items.isEmpty else { return }
+                    guard latest.calendar?.saved == false || latest.state == .failed || latest.clarification != nil || !latest.items.isEmpty else { return }
                     // Another device can complete an item or change its due date while the note is open.
                     try await Task.sleep(nanoseconds: latest.state == .failed ? 60_000_000_000 : 30_000_000_000)
                 }

@@ -128,6 +128,7 @@ final class Notebook: ObservableObject {
         guard var journal = cloudJournal, cloudScope == scope,
               let entry = entries.first(where: { !$0.isDictation && $0.id == note.id && $0.text == note.text }) else { return }
         journal.record(entry)
+        journal.pending[note.id]?.calendar_device = CaptureCalendar.device
         journal.pending[note.id]?.capture_zone = TimeZone.current.identifier
         try persist(Archive(entries: entries, removedRingIDs: removed, cloud: journal, adopted: adopted), at: activeURL, scope: scope)
         NotificationCenter.default.post(name: .jotringCloudChanged, object: nil)

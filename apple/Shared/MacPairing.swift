@@ -55,6 +55,18 @@ struct MacHello: Codable {
     var sentAt: Date? = nil
     var ringControlsEnabled: Bool? = nil
 }
+// A paired phone holds one request open. The Mac answers on a state change or
+// after 25 seconds so a suspended phone can expire its last observation.
+enum RingMacState: String, Codable { case idle, active, picker, approval, asleep }
+struct RingStateWatch: Codable {
+    let watchRingState: UUID
+    let phone: PhoneIdentity
+    var previous: RingMacState?
+}
+struct RingStateReport: Codable {
+    let watchRingState: UUID
+    let state: RingMacState
+}
 struct MacDisconnect: Codable {
     let phone: PhoneIdentity
     let disconnectedAt: Date

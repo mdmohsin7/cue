@@ -436,6 +436,16 @@ final class RingControls: ObservableObject {
         persist()
     }
 
+    func mediaRoutingState(for phone: UUID) -> RingMacState {
+        guard sessionAwake, Self.unlocked else { return .asleep }
+        if approvals.hasRequest { return .approval }
+        if let until = pickerDeadline(for: phone), until > Date().timeIntervalSince1970 { return .picker }
+        let input: [CGEventType] = [.keyDown, .leftMouseDown, .rightMouseDown, .mouseMoved, .scrollWheel]
+        return input.contains {
+            CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) < 60
+        } ? .active : .idle
+    }
+
     func pickerDeadline(for phone: UUID) -> Double? {
         guard let selection, selection.phone == phone else { return nil }
         return selection.expires.timeIntervalSince1970

@@ -6,6 +6,7 @@ import {
 } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { explicitCaptureRequest } from "./lib/checklist";
+import { calendarEvent } from "./schema";
 import { localTime } from "../recall/calendar";
 import { internal } from "./_generated/api";
 
@@ -26,6 +27,9 @@ async function view(ctx: QueryCtx, note: Doc<"notes"> | null, includeReceipt = f
   )
     return { state: "none" as const, items: [] };
   const state = note.captureState;
+  if (state === "done" && note.calendarPlan) return {state, items: [],
+    calendar: {...note.calendarPlan, device: note.calendarDevice, key: note._id, saved: !!note.calendarSaved}};
+
   if (state === "failed" && note.capacityPlan && !note.captureQuestion && !note.captureJob) return {
     state, items: [], problem: capacityMessage,
     ...(includeReceipt && { receipt: { id: "capacity-" + note._id, question: note.text, answer: capacityMessage } }),
@@ -122,6 +126,26 @@ export const updateReminder = internalMutation({
       answer: "Reminder set for " + localTime(due, note.captureZone ?? "UTC") + " · " + title,
       item_changes: [...(turn.item_changes ?? []), { ...result.item, removed: false }] });
     return null;
+  },
+});
+export const finishCalendar = internalMutation({
+  args: { id: v.id("notes"), run: v.number(), lease: v.string(), event: calendarEvent },
+  handler: async (ctx, {id, run, lease, event}) => {
+    const note = await ctx.db.get(id);
+    if (!note || note.deleted || !note.calendarDevice || note.captureState !== "pending" ||
+        note.captureRun !== run || note.captureLease !== lease) return;
+    await cancelPending(ctx, note.captureJob);
+    await ctx.db.patch(id, {calendarPlan:event, captureState:"done", captureReplies:undefined, captureQuestion:undefined,
+      captureLease:undefined, captureJob:undefined});
+  },
+});
+export const calendarSaved = internalMutation({
+  args: { owner:v.string(), id:v.string(), device:v.string() },
+  handler: async (ctx, {owner,id,device}) => {
+    const note = await byWireID(ctx,owner,id);
+    if (!note || note.deleted || !note.calendarPlan || note.calendarDevice !== device) return false;
+    if (!note.calendarSaved) await ctx.db.patch(note._id,{calendarSaved:true});
+    return true;
   },
 });
 export const snapshot = internalMutation({

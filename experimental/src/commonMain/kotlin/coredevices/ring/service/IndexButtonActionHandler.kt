@@ -19,6 +19,21 @@ internal enum class MacRingCommand(val sequence: String, val wire: String) {
     }
 }
 
+// Both phones use the Mac's authenticated, expiring activity report. Text focus
+// is deliberately irrelevant: scrolling a web page counts as using the Mac.
+object RingMediaRouting {
+    fun destination(count: Int, picker: Boolean, state: String?, paired: Boolean,
+                    macFirst: Boolean, mediaAvailable: Boolean): String {
+        if (count !in 1..2) return if (paired) "mac" else "none"
+        if (paired && (picker || state == "picker" || state == "approval")) return "mac"
+        val reachable = paired && (state == "active" || state == "idle")
+        if (count == 2 && reachable && (macFirst || state == "active")) return "mac"
+        if (mediaAvailable) return "media"
+        if (paired && count == 2 && state != "asleep") return "mac"
+        return "none"
+    }
+}
+
 enum class RingClickHint(val wireType: String) {
     Contact("ring.contact"), FollowUpAudio("ring.followUpAudio"), PickerStep("ring.pickerStep"),
     BroadcastStep("ring.broadcastStep")
@@ -100,6 +115,7 @@ class RingPickerBroadcasts(
 }
 
 internal expect fun routeMacClickPreview(observed: Long, hint: RingClickHint, collection: Int? = null)
+internal expect fun phoneMediaRoutingEnabled(): Boolean
 expect fun macPickerOpen(released: Long): Boolean
 internal expect fun routeMacCommand(command: MacRingCommand, released: Long, collectionStart: Int?): Boolean
 
@@ -119,10 +135,15 @@ class IndexButtonActionHandler(
             val presses = event.sequence.trim().parseAsButtonSequence()
             val released = event.releaseTimestamp?.toEpochMilliseconds()
             val command = MacRingCommand.fromSequence(event.sequence)
+            val mediaRouting = command != null && phoneMediaRoutingEnabled()
+            if (mediaRouting && (released == null || Clock.System.now().toEpochMilliseconds() - released !in -250L..6000L)) {
+                return@collect // Recovered recordings must never control today's player.
+            }
             if (released != null && command != null) {
                 if (command == MacRingCommand.Cycle && !macPickerOpen(released)) {
                     if (RecallClick.consume(released)) return@collect
-                    if (gestureRouting.buttonActionFor(presses) != null) {
+                    val action = gestureRouting.buttonActionFor(presses)
+                    if (action != null && (!mediaRouting || action is ButtonAction.Webhook || action is ButtonAction.AgentCommand)) {
                         handleSequence(presses)
                         return@collect
                     }

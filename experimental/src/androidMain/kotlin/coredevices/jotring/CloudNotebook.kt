@@ -149,8 +149,10 @@ internal object CloudNotebook {
             changes.put(JSONObject().put("id", prefs.getString("cloud.id.$id", id)).put("text", entry?.text.orEmpty())
                 .put("created_at", entry?.time ?: prefs.getLong("cloud.created.$id", version)).put("updated_at", version)
                 .put("deleted", entry == null).apply {
-                    if (entry != null && prefs.getLong("cloud.captureVersion.$id", -1) == version)
+                    if (entry != null && prefs.getLong("cloud.captureVersion.$id", -1) == version) {
                         put("capture_zone", prefs.getString("cloud.captureZone.$id", null))
+                        put("calendar_device", CaptureCalendar.device(ctx))
+                    }
                 })
             sent[id] = version
             if (sent.size >= limit) break

@@ -103,6 +103,11 @@ function nativePost(
     }),
   });
 }
+nativePost("/v1/notes/calendar/saved", async (ctx, owner, { id, device }) => {
+  if (typeof id !== "string" || typeof device !== "string") return json({error:"Invalid event"}, 400);
+  const ok = await ctx.runMutation(internal.capture.calendarSaved, {owner, id, device});
+  return ok ? json({saved:true}) : json({error:"Event changed"}, 409);
+});
 nativePost("/v1/sync", async (ctx, owner, { cursor, changes }) => {
   if (!timestamp(cursor) || !Array.isArray(changes) || changes.length > 100)
     return json({ error: "Invalid cursor or change batch" }, 400);
@@ -126,7 +131,9 @@ nativePost("/v1/sync", async (ctx, owner, { cursor, changes }) => {
       if (typeof n.capture_zone !== "string" || !n.capture_zone || n.capture_zone.length > 100)
         return json({ error: "Invalid capture time zone" }, 400);
       try { formatter(n.capture_zone); } catch { return json({ error: "Invalid capture time zone" }, 400); }
-      captures.push({ id: n.id, zone: n.capture_zone });
+      const device = n.calendar_device;
+      if (device !== undefined && (typeof device !== "string" || !/^[a-f0-9-]{36}$/i.test(device))) return json({error:"Invalid calendar device"}, 400);
+      captures.push({ id: n.id, zone: n.capture_zone, ...(device && {device}) });
     }
     notes.push({
       id: n.id,

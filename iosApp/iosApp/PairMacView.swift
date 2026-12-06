@@ -1,3 +1,5 @@
+import ComposeApp
+import MediaPlayer
 import CryptoKit
 import SwiftUI
 import Network
@@ -87,6 +89,90 @@ final class PairedMac: ObservableObject {
     private var clickReceipts: [Int: (count: Int, time: TimeInterval)] = [:]
     #endif
 
+    private var ringReport: (key: String, state: RingMacState, at: TimeInterval)?
+    private var pickerReceiptAt: TimeInterval = 0
+    private var watchID: UUID?
+
+    private var mediaEnabled: Bool { prefs.bool(forKey: "ring.appleMusic") }
+
+    func watchRingState() {
+        guard mediaEnabled, prefs.bool(forKey: "mac.ringControls"),
+              let credential, let key = Envelope.key(credential) else {
+            ringReport = nil
+            watchID = nil
+            return
+        }
+        guard watchID == nil else { return }
+        let id = UUID()
+        let previous = ringReport.flatMap { $0.key == credential ? $0.state : nil }
+        let watch = RingStateWatch(watchRingState: id, phone: phone, previous: previous)
+        guard let data = try? JSONEncoder().encode(watch) else { return }
+        watchID = id
+        MacExchange.send(data, to: MacService.endpoint(MacService.name(for: credential)), key: key, timeout: 30) { data in
+            guard self.watchID == id else { return }
+            self.watchID = nil
+            guard self.credential == credential, let data,
+                  let reply = try? JSONDecoder().decode(RingStateReport.self, from: data),
+                  reply.watchRingState == id else {
+                self.ringReport = nil
+                return // The regular pairing heartbeat starts the next attempt.
+            }
+            self.ringReport = (credential, reply.state, ProcessInfo.processInfo.systemUptime)
+            self.watchRingState()
+        }
+    }
+
+    private struct MediaClick {
+        let end: Int?
+        let count: Int
+        let at: Double
+        let route: String
+        var transferred: Bool
+    }
+    private var mediaClicks: [MediaClick] = []
+
+    // Latch a single destination across the fast advertisement and the bonded
+    // transfer. Playback waits for the authenticated event; Mac previews can run early.
+    private func routeMediaClick(count: Int, end: Int?, at: Double, radio: Bool) -> Bool {
+        let now = Date().timeIntervalSince1970
+        mediaClicks.removeAll { now - $0.at > 12 }
+        let index = end.map { $0 & 255 }
+        let match = mediaClicks.lastIndex {
+            $0.count == count && $0.end == index && (index != nil || $0.at == at) && abs($0.at - at) <= 6
+        }
+        let route: String
+        if let match {
+            route = mediaClicks[match].route
+            if radio || mediaClicks[match].transferred { return true }
+            mediaClicks[match].transferred = true
+        } else {
+            guard mediaEnabled, (1...2).contains(count) else { return false }
+            let music = MPMediaLibrary.authorizationStatus() == .authorized ? MPMusicPlayerController.systemMusicPlayer : nil
+            let hasMusic = music?.nowPlayingItem != nil &&
+                (music?.playbackState == .playing || (music?.playbackState == .paused && !AVAudioSession.sharedInstance().isOtherAudioPlaying))
+            let report = ringReport.flatMap { report in
+                report.key == credential && ProcessInfo.processInfo.systemUptime - report.at < 32 ? report : nil
+            }
+            let useReceipt = report == nil || pickerReceiptAt > (report?.at ?? 0)
+            let receiptOpen = at * 1000 >= prefs.double(forKey: "mac.pickerGesture") &&
+                at * 1000 <= prefs.double(forKey: "mac.pickerUntil")
+            let picker = useReceipt ? receiptOpen : report?.state == .picker
+            let state = useReceipt && report?.state == .picker ? nil : report?.state.rawValue
+            route = IndexMediaRouting.shared.destination(count: Int32(count), picker: picker, state: state,
+                paired: credential != nil && prefs.bool(forKey: "mac.ringControls"),
+                macFirst: prefs.bool(forKey: "ring.macFirst"), mediaAvailable: hasMusic)
+            mediaClicks.append(MediaClick(end: index, count: count, at: at, route: route, transferred: !radio))
+        }
+        guard route != "mac" else { return false }
+        if route == "media", !radio, prefs.bool(forKey: "ring.appleMusic"), MPMediaLibrary.authorizationStatus() == .authorized {
+            let player = MPMusicPlayerController.systemMusicPlayer
+            if count == 2 { player.skipToNextItem() }
+            else if player.playbackState == .playing { player.pause() }
+            else if player.playbackState == .paused { player.play() }
+        }
+        return true
+    }
+
     private var preparedClick: NWConnection?
 
     func prepareClickConnection() {
@@ -112,11 +198,28 @@ final class PairedMac: ObservableObject {
 
     func receivedRingBroadcast(count: Int, index: Int) {
         guard prefs.bool(forKey: "mac.ringControls"), let key = credential else { return }
-        let start = ProcessInfo.processInfo.systemUptime
         let observed = Date().timeIntervalSince1970
+        if mediaEnabled {
+            let previous = commandTail
+            commandTail = Task { @MainActor in
+                await previous?.value
+                guard self.credential == key, self.prefs.bool(forKey: "mac.ringControls"),
+                      Date().timeIntervalSince1970 - observed <= 6,
+                      !self.routeMediaClick(count: count, end: index, at: observed, radio: true) else { return }
+                await withCheckedContinuation { continuation in
+                    self.sendRadioClick(count: count, index: index, observed: observed, key: key) { continuation.resume() }
+                }
+            }
+        } else {
+            sendRadioClick(count: count, index: index, observed: observed, key: key) {}
+        }
+    }
+
+    private func sendRadioClick(count: Int, index: Int, observed: Double, key: String, done: @escaping () -> Void) {
+        let start = ProcessInfo.processInfo.systemUptime
         let packet: [String: Any] = ["type": "ring.firmwareClicks", "wantsPageReceipt": true, "collectionCount": count,
                                      "collectionStart": index, "observed": observed]
-        guard let data = try? JSONSerialization.data(withJSONObject: packet) else { return }
+        guard let data = try? JSONSerialization.data(withJSONObject: packet) else { done(); return }
         #if DEBUG
         clickReceipts[index] = (count, start)
         NSLog("JotringPicker radio clicks=%d end=%d", count, index)
@@ -124,6 +227,7 @@ final class PairedMac: ObservableObject {
         let connection = preparedClick
         preparedClick = nil
         send(data, credential: key, startedConnection: connection) { reply in
+            defer { done() }
             guard self.credential == key else { return }
             let receipt = reply.flatMap { try? JSONDecoder().decode(PageGestureReply.self, from: $0) }
             if let receipt, receipt.accepted { self.updatePicker(receipt, at: observed) }
@@ -138,6 +242,7 @@ final class PairedMac: ObservableObject {
     private func updatePicker(_ receipt: PageGestureReply, at seconds: Double) {
         let milliseconds = seconds * 1000
         guard milliseconds >= prefs.double(forKey: "mac.pickerGesture") else { return }
+        pickerReceiptAt = ProcessInfo.processInfo.systemUptime
         prefs.set(milliseconds, forKey: "mac.pickerGesture")
         prefs.set((receipt.pickerUntil ?? 0) * 1000, forKey: "mac.pickerUntil")
         if let until = receipt.pickerUntil, until > Date().timeIntervalSince1970,
@@ -172,14 +277,18 @@ final class PairedMac: ObservableObject {
             }
         clickSubscription = NotificationCenter.default.publisher(for: Notification.Name("JotringMacClicks"))
             .receive(on: DispatchQueue.main).sink { [weak self] note in
-                guard let self, self.prefs.bool(forKey: "mac.ringControls"), let key = self.credential,
+                guard let self,
                       let command = note.userInfo?["command"] as? String, let released = note.object as? NSNumber else { return }
+                let originalPeer = self.credential
                 let collection = note.userInfo?["collectionStart"] as? NSNumber
                 let previous = self.commandTail
                 self.commandTail = Task { @MainActor in
                     await previous?.value
-                    guard self.credential == key, self.prefs.bool(forKey: "mac.ringControls"),
-                          Date().timeIntervalSince1970 - released.doubleValue / 1000 <= 6 else { return }
+                    let at = released.doubleValue / 1000
+                    guard (-0.25...6).contains(Date().timeIntervalSince1970 - at) else { return }
+                    if let count = ["cycle": 1, "activate": 2, "favorite": 3][command],
+                       self.routeMediaClick(count: count, end: collection?.intValue, at: at, radio: false) { return }
+                    guard let key = originalPeer, key == self.credential, self.prefs.bool(forKey: "mac.ringControls") else { return }
                     var packet: [String: Any] = ["type": "ring.command", "command": command,
                                                  "released": released.doubleValue / 1000, "sentAt": Date().timeIntervalSince1970, "wantsPageReceipt": true]
                     packet["collectionStart"] = collection
@@ -267,6 +376,7 @@ final class PairedMac: ObservableObject {
             self.prefs.set(Date().timeIntervalSince1970, forKey: "voice.lastBonjourContact")
             self.prefs.set(reply.savedPageRecovery == true, forKey: "voice.pageRecovery")
             self.reachable = true
+            self.watchRingState()
             VoiceDispatch.shared.resumePageComments()
             self.computerName = reply.computerName
             self.prefs.set(reply.computerName, forKey: "voice.macName")
@@ -347,6 +457,9 @@ final class PairedMac: ObservableObject {
     }
 
     private func resetPeer() {
+        watchID = nil
+        ringReport = nil
+        mediaClicks.removeAll()
         preparedClick?.cancel()
         preparedClick = nil
         clickStatus = ""

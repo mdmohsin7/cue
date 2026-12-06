@@ -48,7 +48,9 @@ test("linked actions recover from real inference failures, validate ownership, a
           { action: "add", list: "Field", title: f.title, due_local: null },
         ],
       });
-    } else if (system.startsWith("Verify each proposed action"))
+    } else if (system.startsWith("Verify that the speaker directly asked"))
+      value = {allowed:f?.allowed === true};
+    else if (system.startsWith("Verify each proposed action"))
       value = { allowed: f?.allowed !== false || !!input.clarification?.length };
     else if (system.startsWith("Classify") && input.message === "At five tomorrow")
       value = { intent: "change", ops: [{ action: "add", title: "Reply to Eric", list: "Reminders",
@@ -103,6 +105,27 @@ test("linked actions recover from real inference failures, validate ownership, a
     const none = { state: "none", items: [] };
     const sync = (n, token = a.token) =>
       post("/v1/sync", { cursor: 0, changes: [n] }, token);
+    const calendarUser = await session(site);
+    const recordingDevice = randomUUID();
+    const text = "明日の午後三時から四時まで、歯医者の予定をカレンダーに入れて";
+    const start = "2031-06-05T15:00";
+    fixtures.set(text, {calls:0, allowed:true, plan:{request:"calendar", event:{
+      title:"歯医者", start_local:start, end_local:"2031-06-05T16:00", all_day:false}, ops:[]}});
+    const capture = { id:randomUUID(), text, created_at:Date.parse("2031-06-04T02:00Z"),
+      updated_at:Date.parse("2031-06-04T02:00Z"), deleted:false, capture_zone:"Asia/Tokyo", calendar_device:recordingDevice };
+    await sync(capture, calendarUser.token);
+    const planned = await state(capture.id, calendarUser.token);
+    assert.deepEqual(planned.items, []);
+    assert.equal(planned.calendar.title, "歯医者");
+    assert.equal(planned.calendar.start, Date.parse("2031-06-05T06:00Z"));
+    assert.equal(planned.calendar.saved, false);
+    const ack = {id:capture.id, device:recordingDevice};
+    await post("/v1/notes/calendar/saved", ack, b.token, 409);
+    await post("/v1/notes/calendar/saved", {...ack,device:randomUUID()}, calendarUser.token, 409);
+    await post("/v1/notes/calendar/saved", ack, calendarUser.token);
+    await post("/v1/notes/calendar/saved", ack, calendarUser.token);
+    await sync(capture, calendarUser.token);
+    assert.equal((await state(capture.id,calendarUser.token)).calendar.saved,true);
     const note = {id:randomUUID(), text:"Ship on Monday", created_at:Date.now(), updated_at:Date.now(), deleted:false};
     const firstPage = await sync(note);
     const secondSession = await session(site, a.user);

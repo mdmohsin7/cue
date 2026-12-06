@@ -10,6 +10,7 @@ for (const provider of ["deepgram", "assemblyai"]) {
       assert.equal(req.redirect, "error");
       if (provider === "deepgram") {
         assert.equal(url.hostname, "api.deepgram.com");
+        assert.equal(url.searchParams.get("language"), "multi");
         assert.equal(url.searchParams.get("model"), "nova-3");
         assert.equal(req.headers.get("Authorization"), "Token dg-fixture");
         assert.deepEqual(url.searchParams.getAll("keyterm"), ["Jotring"]);

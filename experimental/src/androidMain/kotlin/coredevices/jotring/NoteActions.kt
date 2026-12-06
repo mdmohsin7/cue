@@ -3,6 +3,8 @@ package coredevices.jotring
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import java.util.Calendar
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.foundation.clickable
@@ -60,7 +62,7 @@ import java.util.Date
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     fun accept(next: JSONObject) {
         response = next
-        val encoded = next.takeIf { it.getString("state") in listOf("pending", "failed") || it.has("clarification") || it.getJSONArray("items").length() > 0 }?.toString()
+        val encoded = next.takeIf { it.getString("state") in listOf("pending", "failed") || it.has("calendar") || it.has("clarification") || it.getJSONArray("items").length() > 0 }?.toString()
         if (encoded != prefs.getString(cache, null)) prefs.edit().putString(cache, encoded).apply()
     }
     LaunchedEffect(reload, busy, lifecycle, awaitingUpload, unsynced) {
@@ -80,6 +82,7 @@ import java.util.Date
                 val interval = when {
                     next.getString("state") == "pending" -> 3_000L
                     next.getString("state") == "failed" -> 30_000L
+                    next.optJSONObject("calendar")?.optBoolean("saved") == false -> 4_000L
                     next.has("clarification") -> 15_000L
                     next.getJSONArray("items").length() > 0 -> 30_000L
                     else -> break
@@ -127,8 +130,38 @@ import java.util.Date
     val items = response?.optJSONArray("items")?.records().orEmpty()
     val state = response?.optString("state")
     val pending = state == "pending" || awaitingUpload && (state == null || state == "none")
-    if (draft != null || items.isNotEmpty() || pending || state == "failed" || error != null || mutationError != null) {
+    val event = response?.optJSONObject("calendar")
+    fun saveCalendar() {
+        if (event == null || busy) return
+        busy = true
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { CaptureCalendar.save(ctx, account, remote, event) }
+                mutationError = null
+                reload++
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { mutationError = e.localizedMessage ?: "Couldn’t add the event." }
+            finally { busy = false }
+        }
+    }
+    if (event != null || draft != null || items.isNotEmpty() || pending || state == "failed" || error != null || mutationError != null) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (event != null) {
+                Text(event.getString("title"), style = MaterialTheme.typography.titleSmall)
+                val date = remember(event.toString()) {
+                    val allDay = event.getBoolean("all_day")
+                    val format = if (allDay) DateFormat.getDateInstance() else DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+                    format.timeZone = java.util.TimeZone.getTimeZone(if (allDay) "UTC" else event.getString("zone"))
+                    format.format(Date(event.getLong("start")))
+                }
+                Text(date, style = MaterialTheme.typography.bodySmall)
+                when {
+                    event.getBoolean("saved") -> Text("Added to Calendar")
+                    event.getString("device") != CaptureCalendar.device(ctx) -> Text("Waiting for the recording phone")
+                    !CaptureCalendar.allowed(ctx) -> Text("Enable Calendar in Cue Settings to add this event.")
+                    else -> TextButton(enabled = !busy, onClick = ::saveCalendar) { Text("Add to Calendar") }
+                }
+            }
             if (draft != null) {
                 Text(draft.getString("question"), style = MaterialTheme.typography.titleSmall)
                 Text(draft.getString("title"), style = MaterialTheme.typography.bodyMedium)

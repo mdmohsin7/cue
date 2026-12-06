@@ -71,6 +71,7 @@ class PebbleService: Service(), KoinComponent {
         }
         ringSyncJob = scope.launch {
             ringSync.startSyncJob(satelliteManager)
+            coredevices.jotring.watchRingMediaPresence(applicationContext)
         }
     }
 

@@ -16,6 +16,7 @@ export const itemChange = v.object({
   id: v.id("chatItems"), list: v.string(), title: v.string(),
   due_at: v.union(v.number(), v.null()), done: v.boolean(), removed: v.boolean(), sourceNote: v.optional(v.string()),
 });
+export const calendarEvent = v.object({ title: v.string(), start: v.number(), end: v.number(), zone: v.string(), all_day: v.boolean(), location: v.optional(v.string()) });
 export const reminderDraft = v.object({ title: v.string(), suggested_due: v.optional(v.number()) });
 export const chatMode = v.union(v.literal("model"), v.literal("extractive"), v.literal("no_match"));
 export const DIMENSIONS = 384;
@@ -58,6 +59,7 @@ export default defineSchema({
     summaryLease: v.optional(v.object({id:v.string(), expires:v.number()})),
     savedSummary: v.optional(v.object({summary: v.string(), sourceText: v.string()})),
     windowImage: v.optional(v.id("_storage")), image_description: v.optional(v.string()),
+    calendarDevice: v.optional(v.string()), calendarPlan: v.optional(calendarEvent), calendarSaved: v.optional(v.boolean()),
     captureZone: v.optional(v.string()), captureState: v.optional(v.union(v.literal("pending"), v.literal("done"),v.literal("failed"),v.literal("cancelled"))),
     capacityPlan: v.optional(v.object({
       answer: v.string(), items: v.array(v.object({action:v.literal("add"), list:v.string(), title:v.string(), due_at:v.union(v.number(), v.null())})),

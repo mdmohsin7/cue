@@ -36,6 +36,7 @@ Open **Chat** on a signed-in device. The ring and the app share one conversation
 - Under **Settings → Transcription**, choose **Cue Cloud** to send ring audio to the signed-in server. One upload transcribes the recording, applies your vocabulary, and checks a notebook capture for reminders and list items. A sentence such as “The samples look good. Remind me to email Eric at five thirty” saves the whole note. The model uses the activity and your local time to infer AM or PM. Its confirmation includes the scheduled time. Dictation into an active editor stays literal.
 - Choosing an on-device provider keeps speech recognition on the phone. **Check notes on my server** optionally analyzes the synced transcript. When it is off, notebook captures use local transcription only.
 - Open the original note on iPhone, Android, or Mac to see the items it created. Select a reminder’s time to reschedule it, or check off a list item. If processing fails, **Retry** runs it again using the saved transcript.
+- To schedule an event, hold the ring in Notebook and say “Add lunch with Ana to my calendar tomorrow from noon to one” or “明日の午後3時から4時まで歯医者の予定をカレンダーに入れて.” Tap **Connect Calendar** during phone setup, or enable **Calendar** in Cue Settings later. Cue writes the event to its calendar and shows the result on the note. Calendar requests use hosted capture analysis and work in the languages supported by your transcriber and model. A timed event without a duration defaults to one hour.
 - In **Lists**, choose **+** to create a list. You can leave it empty or enter one item per line. Use **+** inside a list to add an item. Open an item by its title to rename, move, or delete it. Use its checkbox to mark it complete. Open the list’s actions to rename or archive it. Under **Archived lists**, choose **Restore** to bring back the items and their checkmarks.
 - In a synced note’s actions menu, choose **Remind me** or **Add to list**. Select a passage first to use that text. The saved item links back to the original note.
 - **Reminders** groups open items by due date. Select a reminder’s title to change its wording or time. From the notification, choose **Done** or **In 15 minutes**. Allow notifications on the device where you want the alert.
@@ -48,6 +49,12 @@ Open **Chat** on a signed-in device. The ring and the app share one conversation
 Reminders are scheduled by each device after it receives the list. A reminder already scheduled locally can fire offline. A device that has been offline must reconnect and sync to receive new reminders or cancellations from another device.
 
 Hosted Chat sends the question, relevant notebook excerpts, recent conversation context, and relevant list information to the configured model. Summarizing sends the selected note text. Ring audio is handled by the transcription provider you choose. Self-hosted deployments can choose their own [chat and embedding models](server/README.md).
+
+### Ring media controls
+
+In **Your ring → Gestures**, enable **Media controls** on Android or **Apple Music controls** on iPhone. On iPhone, allow Media & Apple Music access and start a track in Music. Tap once to pause or resume. With phone media available, double-click skips a track when the Mac is asleep, disconnected, or has had no keyboard, mouse, or scroll input for one minute. While you’re using the Mac, double-click runs its usual ring action. In an open Mac picker, tap to cycle and double-click to run.
+
+Enable **Prefer Mac for double-click** to keep double-click assigned to an awake, connected Mac while reading or watching without touching the keyboard. Update Cue on both devices for activity-based switching.
 
 ## Ring firmware
 

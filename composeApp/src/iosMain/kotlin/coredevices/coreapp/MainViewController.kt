@@ -211,6 +211,11 @@ class IndexRingPanel : KoinComponent {
     }
 }
 
+object IndexMediaRouting {
+    fun destination(count: Int, picker: Boolean, state: String?, paired: Boolean, macFirst: Boolean, mediaAvailable: Boolean) =
+        coredevices.ring.service.RingMediaRouting.destination(count, picker, state, paired, macFirst, mediaAvailable)
+}
+
 object IndexRadioStartup {
     fun setWaiting(waiting: Boolean, reason: String) {
         if (waiting != isWaiting) {

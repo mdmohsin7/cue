@@ -11,6 +11,27 @@ import kotlin.test.assertNull
 
 class IndexButtonActionHandlerTest {
     @Test
+    fun routeMediaAndPickerClicks() {
+        fun route(count: Int, state: String?, music: Boolean = true, first: Boolean = false,
+                  picker: Boolean = false, paired: Boolean = true) =
+            RingMediaRouting.destination(count, picker, state, paired, first, music)
+        assertEquals("media", route(1, "active"))
+        assertEquals("mac", route(2, "active"))
+        assertEquals("media", route(2, "idle"))
+        assertEquals("mac", route(2, "idle", first = true))
+        assertEquals("media", route(2, "asleep", first = true))
+        assertEquals("media", route(2, null, paired = false))
+        for (n in 1..2) {
+            assertEquals("mac", route(n, "picker"))
+            assertEquals("mac", route(n, "approval"))
+            assertEquals("mac", route(n, "idle", picker = true))
+        }
+        assertEquals("none", route(1, "idle", music = false))
+        assertEquals("mac", route(2, "idle", music = false))
+        assertEquals("mac", route(3, "idle"))
+    }
+
+    @Test
     fun confirmedIndexSequencesMapLiterally() {
         assertEquals(MacRingCommand.Cycle, MacRingCommand.fromSequence("short"))
         assertEquals(MacRingCommand.Activate, MacRingCommand.fromSequence("short short"))

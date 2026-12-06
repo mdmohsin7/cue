@@ -7,7 +7,7 @@ import org.koin.mp.KoinPlatform
 private fun dispatchMediaKey(keyCode: Int) {
     val context: Context = KoinPlatform.getKoin().get()
     val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
-    val eventTime = System.currentTimeMillis()
+    val eventTime = android.os.SystemClock.uptimeMillis()
     audioManager.dispatchMediaKeyEvent(
         KeyEvent(eventTime, eventTime, KeyEvent.ACTION_DOWN, keyCode, 0)
     )

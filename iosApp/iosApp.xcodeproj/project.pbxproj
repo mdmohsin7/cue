@@ -44,6 +44,7 @@
 		D0000000000000000006A003 /* AccountAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000006B003 /* AccountAPI.swift */; };
 		D0000000000000000001A002 /* NotebookEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000001B002 /* NotebookEditor.swift */; };
 		D0000000000000000001A004 /* RingConsole.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000001B004 /* RingConsole.swift */; };
+		D0000000000000000001A0F5 /* CaptureCalendar.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000001B0F5 /* CaptureCalendar.swift */; };
 		D0000000000000000001A003 /* NotebookView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000001B003 /* NotebookView.swift */; };
 		D0000000000000000001A993 /* RingSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000001B993 /* RingSetupView.swift */; };
 		D0000000000000000001A994 /* DictationSetupGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000001B994 /* DictationSetupGuide.swift */; };
@@ -117,6 +118,7 @@
 		D0000000000000000006B003 /* AccountAPI.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AccountAPI.swift; sourceTree = "<group>"; };
 		D0000000000000000001B002 /* NotebookEditor.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotebookEditor.swift; sourceTree = "<group>"; };
 		D0000000000000000001B004 /* RingConsole.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RingConsole.swift; sourceTree = "<group>"; };
+		D0000000000000000001B0F5 /* CaptureCalendar.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CaptureCalendar.swift; sourceTree = "<group>"; };
 		D0000000000000000001B003 /* NotebookView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotebookView.swift; sourceTree = "<group>"; };
 		D0000000000000000001B993 /* RingSetupView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RingSetupView.swift; sourceTree = "<group>"; };
 		D0000000000000000001B994 /* DictationSetupGuide.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DictationSetupGuide.swift; sourceTree = "<group>"; };
@@ -292,6 +294,7 @@
 				D0000000000000000006B003 /* AccountAPI.swift */,
 				D0000000000000000001B002 /* NotebookEditor.swift */,
 				D0000000000000000001B004 /* RingConsole.swift */,
+				D0000000000000000001B0F5 /* CaptureCalendar.swift */,
 				D0000000000000000001B003 /* NotebookView.swift */,
 				D0000000000000000001B993 /* RingSetupView.swift */,
 				D0000000000000000001B994 /* DictationSetupGuide.swift */,
@@ -531,6 +534,7 @@
 				D0000000000000000006A003 /* AccountAPI.swift in Sources */,
 				D0000000000000000001A002 /* NotebookEditor.swift in Sources */,
 				D0000000000000000001A004 /* RingConsole.swift in Sources */,
+				D0000000000000000001A0F5 /* CaptureCalendar.swift in Sources */,
 				D0000000000000000001A003 /* NotebookView.swift in Sources */,
 				D0000000000000000001A993 /* RingSetupView.swift in Sources */,
 				D0000000000000000001A994 /* DictationSetupGuide.swift in Sources */,

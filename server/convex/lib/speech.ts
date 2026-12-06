@@ -32,8 +32,10 @@ export async function transcribeRecording(
     case "deepgram": {
       if (!env.DEEPGRAM_API_KEY) return missing;
       url = new URL("https://api.deepgram.com/v1/listen");
-      url.search = new URLSearchParams({ model: env.JOTRING_SPEECH_MODEL || "nova-3",
-        language: "en", smart_format: "true", mip_opt_out: "true" }).toString();
+      const model = env.JOTRING_SPEECH_MODEL || "nova-3";
+      url.search = new URLSearchParams({ model, smart_format: "true", mip_opt_out: "true" }).toString();
+      if (model.startsWith("nova-3")) url.searchParams.set("language", "multi");
+      else url.searchParams.set("detect_language", "true");
       if (url.searchParams.get("model")?.startsWith("nova-3")) {
         for (const hint of hints) url.searchParams.append("keyterm", hint);
       }

@@ -14,7 +14,8 @@ internal actual fun routeMacClickPreview(observed: Long, hint: RingClickHint, co
 }
 
 internal actual fun routeMacCommand(command: MacRingCommand, released: Long, collectionStart: Int?): Boolean {
-    if (!NSUserDefaults.standardUserDefaults.boolForKey("mac.ringControls")) return false
+    val prefs = NSUserDefaults.standardUserDefaults
+    if (!prefs.boolForKey("mac.ringControls") && !(command != MacRingCommand.Favorite && phoneMediaRoutingEnabled())) return false
     if (Clock.System.now().toEpochMilliseconds() - released in -250L..12_000L) {
         NSNotificationCenter.defaultCenter.postNotificationName("JotringMacClicks", released, buildMap<Any?, Any?> {
             put("command", command.wire)
@@ -26,4 +27,8 @@ internal actual fun routeMacCommand(command: MacRingCommand, released: Long, col
 
 actual fun macPickerOpen(released: Long): Boolean = with(NSUserDefaults.standardUserDefaults) {
     boolForKey("mac.ringControls") && released >= doubleForKey("mac.pickerGesture") && released <= doubleForKey("mac.pickerUntil")
+}
+
+internal actual fun phoneMediaRoutingEnabled(): Boolean = NSUserDefaults.standardUserDefaults.run {
+    boolForKey("ring.appleMusic")
 }

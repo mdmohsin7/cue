@@ -178,6 +178,27 @@ final class Inbox: ObservableObject {
     private var fieldToken: UUID?
     private var timer: Timer?
     private var observers: [NSObjectProtocol] = []
+    private struct RingWatcher {
+        let request: RingStateWatch
+        let connection: NWConnection
+        let key: SymmetricKey
+        let expires: TimeInterval
+    }
+    private var ringWatchers: [UUID: RingWatcher] = [:]
+    private func publishRingState() {
+        for (id, watcher) in ringWatchers {
+            guard phones.contains(where: { $0.id == id && $0.disconnectedAt == nil }) else {
+                ringWatchers.removeValue(forKey: id)?.connection.cancel()
+                continue
+            }
+            let state = ringControls.mediaRoutingState(for: id)
+            if state != watcher.request.previous || ProcessInfo.processInfo.systemUptime >= watcher.expires {
+                ringWatchers.removeValue(forKey: id)
+                respond(RingStateReport(watchRingState: watcher.request.watchRingState, state: state),
+                        key: watcher.key, to: watcher.connection)
+            }
+        }
+    }
     private var awake = true
     let token: String
     @Published private(set) var invitation: PairingInvite?
@@ -248,7 +269,7 @@ final class Inbox: ObservableObject {
         for (name, enabled) in [(NSWorkspace.screensDidSleepNotification, false), (NSWorkspace.sessionDidResignActiveNotification, false), (NSWorkspace.screensDidWakeNotification, true), (NSWorkspace.sessionDidBecomeActiveNotification, true)] {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.awake = enabled; self?.ringControls.resetFocus(awake: enabled); self?.sampleFocus(reset: true) })
         }
-        timer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in self?.sampleFocus() }
+        timer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in self?.sampleFocus(); self?.publishRingState() }
         if !phones.isEmpty || latestDate != nil || !latest.isEmpty || defaults.bool(forKey: "pairedReceiver") {
             startListening()
         }
@@ -412,7 +433,8 @@ final class Inbox: ObservableObject {
 
     private func receive(_ conn: NWConnection) {
         conn.start(queue: .main)
-        DispatchQueue.main.asyncAfter(deadline: .now()+8) { conn.cancel() }
+        let readDeadline = DispatchWorkItem { conn.cancel() }
+        DispatchQueue.main.asyncAfter(deadline: .now()+8, execute: readDeadline)
         conn.receive(minimumIncompleteLength: 4, maximumLength: 4) { data, _, _, _ in
             guard let data, data.count == 4 else { conn.cancel(); return }
             let count = data.reduce(0) { ($0 << 8) + Int($1) }
@@ -420,6 +442,17 @@ final class Inbox: ObservableObject {
             conn.receive(minimumIncompleteLength: count, maximumLength: count) { body, _, _, _ in
                 guard let body, body.count == count, let key = Envelope.key(self.token) else { conn.cancel(); return }
                 guard let plain = try? Envelope.open(body, key: key) else { self.redeem(body, on: conn); return }
+                if let watch = try? JSONDecoder().decode(RingStateWatch.self, from: plain) {
+                    guard self.phones.contains(where: { $0.id == watch.phone.id && $0.disconnectedAt == nil }) else {
+                        conn.cancel(); return
+                    }
+                    readDeadline.cancel()
+                    let watcher = RingWatcher(request: watch, connection: conn, key: key,
+                                              expires: ProcessInfo.processInfo.systemUptime + 25)
+                    self.ringWatchers.updateValue(watcher, forKey: watch.phone.id)?.connection.cancel()
+                    self.publishRingState()
+                    return
+                }
                 if let notice = try? JSONDecoder().decode(MacDisconnect.self, from: plain) {
                     self.disconnect(notice)
                     self.respond(notice, key: key, to: conn)

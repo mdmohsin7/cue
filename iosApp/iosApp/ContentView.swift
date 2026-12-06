@@ -440,17 +440,17 @@ struct ContentView: View {
                     if (!ringID.isEmpty && speech.isConfigured) || !Notebook.shared.entries.isEmpty {
                         setupStep = .finished
                     } else {
-                        setupStep = JotringAccount.shared.session == nil ? .account : (ringID.isEmpty ? .pair : .speech)
+                        setupStep = JotringAccount.shared.session == nil ? .account : .calendar
                     }
                 }
             case .account:
-                JotringAccountView(continueSetup: { setupStep = ringID.isEmpty ? .pair : .speech })
+                JotringAccountView(continueSetup: { setupStep = .calendar })
             case .finished:
                 NotebookView(notebook: .shared, ringName: ringName, paired: !ringID.isEmpty,
                              needsTranscriptionSetup: !speech.isConfigured,
-                             settings: { VoicePanel(reopenSetup: { setupStep = JotringAccount.shared.session == nil ? .account : .pair }) },
+                             settings: { VoicePanel(reopenSetup: { setupStep = JotringAccount.shared.session == nil ? .account : .calendar }) },
                              ring: { RingDetailsScreen() })
-            case .pair, .speech, .record:
+            case .calendar, .pair, .speech, .record:
                 RingSetupView(step: $setupStep, paired: !ringID.isEmpty)
             }
         }

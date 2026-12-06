@@ -1,6 +1,13 @@
 package coredevices.jotring
 
+import android.content.Intent
 import android.content.ComponentName
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
@@ -52,19 +59,23 @@ import coredevices.ring.R
         slideIntoContainer(direction) togetherWith slideOutOfContainer(direction)
     }, label = "Setup step") { page ->
         GuidePage {
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.semantics { contentDescription = "Step ${page+1} of 3" }) {
-                repeat(3) { Spacer(Modifier.size(if (it == page) 22.dp else 7.dp, 6.dp).background(
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.semantics { contentDescription = "Step ${page+1} of 4" }) {
+                repeat(4) { Spacer(Modifier.size(if (it == page) 22.dp else 7.dp, 6.dp).background(
                     if (it == page) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, CircleShape)) }
             }
             when (page) {
                 0 -> {
+                    GuideTitle("Save events to Calendar", "Ask your ring to schedule something and Cue can add it to your calendar.")
+                    CalendarPermissionControl(continueSetup = { goTo(1) })
+                }
+                1 -> {
                     Image(painterResource(R.drawable.jotring_index), null, Modifier.size(134.dp)
                         .background(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.shapes.extraLarge).padding(16.dp))
                     GuideTitle(if (paired) "Your ring is ready" else "Pair your Index 01",
                         if (paired) null else "Press the ring button, then scan nearby.")
-                    Button(onClick = { if (paired) goTo(1) else ring() }) { Text(if (paired) "Continue" else "Pair ring") }
+                    Button(onClick = { if (paired) goTo(2) else ring() }) { Text(if (paired) "Continue" else "Pair ring") }
                 }
-                1 -> {
+                2 -> {
                     GuideTitle("Choose transcription")
                     val selected = SpeechProvider.selected(ctx)
                     val provider = if (!ctx.book().contains("speech.provider") && !selected.configured(ctx)) SpeechProvider.OnDevice else selected
@@ -78,7 +89,7 @@ import coredevices.ring.R
                                 JotringSpeech.resume(ctx, providerChanged = true)
                             }
                             started = System.currentTimeMillis()
-                            goTo(2)
+                            goTo(3)
                         } else transcription()
                     }) {
                         Text(if (provider.configured(ctx)) "Continue" else "Set up transcription")
@@ -97,8 +108,41 @@ import coredevices.ring.R
                     if (note?.text?.isNotBlank() == true) Button(onClick = dictate) { Text("Try dictation") }
                 }
             }
-            TextButton(onClick = finish) { Text(if (page == 2) "Open notebook" else "Skip for now") }
+            if (page != 0) TextButton(onClick = finish) { Text(if (page == 3) "Open notebook" else "Skip for now") }
         }
+    }
+}
+
+@Composable internal fun CalendarPermissionControl(continueSetup: (() -> Unit)? = null) {
+    val ctx = LocalContext.current
+    val prefs = ctx.book()
+    var connected by remember { mutableStateOf(CaptureCalendar.allowed(ctx)) }
+    var requested by remember { mutableStateOf(prefs.getBoolean("calendar.requested", false)) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle, ctx) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { connected = CaptureCalendar.allowed(ctx) }
+    }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        requested = true
+        prefs.edit().putBoolean("calendar.requested", true).apply()
+        connected = CaptureCalendar.allowed(ctx)
+        if (connected) continueSetup?.invoke()
+    }
+    val manage = {
+        if (requested || connected) {
+            ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", ctx.packageName, null)))
+        } else {
+            permission.launch(CaptureCalendar.permissions)
+        }
+    }
+    if (continueSetup == null) {
+        ControlRow("Calendar", Icons.Outlined.DateRange, if (connected) "Connected" else "Off", opensScreen = true, click = manage)
+    } else if (connected || requested) {
+        Text(if (connected) "Calendar connected" else "Calendar access is off")
+        Button(onClick = continueSetup) { Text("Continue") }
+    } else {
+        Button(onClick = manage) { Text("Connect Calendar") }
+        TextButton(onClick = continueSetup) { Text("Not now") }
     }
 }
 

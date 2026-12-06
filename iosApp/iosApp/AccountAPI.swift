@@ -93,6 +93,7 @@ struct ChatItemChange: Codable, Identifiable {
 }
 
 struct NoteActions: Decodable {
+    let calendar: CaptureCalendarEvent?
     struct Clarification: Decodable {
         let question, title: String
         let suggested_due: Int64?

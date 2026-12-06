@@ -2,6 +2,7 @@ package coredevices.ring.service
 
 import android.content.Context
 import coredevices.jotring.MacLink
+import coredevices.jotring.book
 import org.koin.mp.KoinPlatform
 
 internal actual fun routeMacClickPreview(observed: Long, hint: RingClickHint, collection: Int?) {
@@ -13,3 +14,6 @@ internal actual fun routeMacCommand(command: MacRingCommand, released: Long, col
 
 actual fun macPickerOpen(released: Long): Boolean =
     MacLink.pickerOpen(KoinPlatform.getKoin().get<Context>(), released)
+
+internal actual fun phoneMediaRoutingEnabled(): Boolean =
+    KoinPlatform.getKoin().get<Context>().book().getBoolean("ring.media", false)

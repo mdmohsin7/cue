@@ -37,6 +37,7 @@ internal enum class SpeechProvider(val key: String, val label: String, val model
             conn.setRequestProperty("Authorization", "Bearer " + account.token)
             conn.setRequestProperty("X-Jotring-Destination", if (notebookId == null) "text" else "notebook")
             if (notebookId != null) {
+                conn.setRequestProperty("X-Cue-Calendar-Device", CaptureCalendar.device(ctx))
                 conn.setRequestProperty("Prefer", "respond-async")
                 conn.setRequestProperty("X-Jotring-Recording", notebookId)
                 conn.setRequestProperty("X-Jotring-Recorded-At", recordedAt.toString())

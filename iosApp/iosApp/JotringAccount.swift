@@ -1,3 +1,4 @@
+import EventKit
 import Combine
 import ComposeApp
 import Foundation
@@ -254,6 +255,14 @@ import UIKit
                         let actions = try await noteActions(id: id, includeReceipt: true)
                         guard !Task.isCancelled, session?.generation == account.generation else { return }
                         guard journal.pending[id] == attempt else { continue }
+                        if let event = actions.calendar, !event.saved, event.device == CaptureCalendar.device {
+                            do {
+                                try await saveCalendar(event, note: id, account: account)
+                            } catch let error as NSError where error.domain == "CueCalendar" || error.domain == EKErrorDomain {
+                                deliverCapture(CaptureReceipt(id: "calendar-action-" + event.key, question: event.title,
+                                    answer: error.localizedDescription + " Open the note to retry."), account: account)
+                            }
+                        }
                         if let receipt = actions.receipt {
                             deliverCapture(receipt, account: account)
                             lastChatRefresh = .distantPast
@@ -272,6 +281,15 @@ import UIKit
                 delay = min(30, delay * 2)
             }
         }
+    }
+
+    func saveCalendar(_ event: CaptureCalendarEvent, note: String, account: CloudSession) async throws {
+        guard session?.generation == account.generation else { throw CancellationError() }
+        try await CaptureCalendar.save(event, scope: account.scope)
+        let body = try JSONEncoder().encode(["id": note, "device": CaptureCalendar.device])
+        _ = try await authenticated("v1/notes/calendar/saved", body, account: account)
+        deliverCapture(CaptureReceipt(id: "calendar-saved-" + event.key, question: event.title,
+            answer: "Added to Calendar · " + event.title), account: account)
     }
 
     func noteActions(id: String, includeReceipt: Bool = false) async throws -> NoteActions {

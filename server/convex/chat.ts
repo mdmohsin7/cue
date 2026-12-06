@@ -4,11 +4,13 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { captureContext, itemChange, source } from "./schema";
 import { explicitCaptureRequest, spokenChecklist } from "./lib/checklist";
+import { calendarIntent } from "./lib/calendarEvent";
 import { encode } from "../recall/encoder";
 import { terms, excerpt } from "../recall/passages";
 import { op } from "./chatStore";
 import { inspectForRecall, inspectPrompt, mentionsLatestSave, modelRequest, rankedNotes, resolveCapture } from "./models";
 import {
+  calendarPlan,
   dayBoundary,
   formatter,
   instant,
@@ -208,13 +210,29 @@ export const processCapture = internalAction({
       )
         throw Error("Busy");
       const zone = claim.zone;
-      const p = await ask(capturePrompt, {
+      const p = await ask(note.calendarDevice ? capturePrompt + " " + calendarIntent : capturePrompt, {
         message: claim.text,
         clarification: claim.replies,
         existing_lists: claim.lists,
         timezone: zone,
         local_now: localTime(claim.created_at, zone),
       });
+      if (note.calendarDevice && (p.request === "calendar" || p.event)) {
+        let question = str(p.question, 300);
+        const event = calendarPlan(p.event, zone);
+        if (!question && event && (!Array.isArray(p.ops) || !p.ops.length)) {
+          const verify = await ask("Verify that the speaker directly asked to put this event on their calendar. Check the title, calendar date, time and duration against the original message and clarification in their language. An ordinary statement, quote, hypothetical or reminder alone is insufficient. Return JSON {allowed:true} only when authorized, otherwise {allowed:false,question:'clarification in the speaker’s language'}.", {
+            message:claim.text, clarification:claim.replies, local_now:localTime(claim.created_at,zone), timezone:zone, proposed:p.event,
+          });
+          if (verify.allowed === true) {
+            await ctx.runMutation(internal.capture.finishCalendar, {id, run:claim.run, lease:claim.lease, event});
+            return null;
+          }
+          question = str(verify.question, 300);
+        }
+        return (await ctx.runMutation(internal.capture.failed, { id, run:claim.run, lease:claim.lease, attempt,
+          question:question || "Which event should I add, and when does it start?" })) ?? null;
+      }
       const requested = explicitCaptureRequest(claim.text) ??
         (p.request === "list" || p.request === "reminder" ? p.request : undefined);
       let ops: Op[] = [];
@@ -226,7 +244,7 @@ export const processCapture = internalAction({
         if (!p.ops.every((x) => isObject(x) && x.action === "add"))
           throw Error("Invalid capture action");
         const permission = await ask(
-          'Verify each proposed action against the quoted capture. Return JSON {"allowed":true} only if every item is a direct, unquoted request by the speaker for that specific task or list item. A direct checklist request or dictated checklist heading authorizes its enumerated items even if its name was inferred. Polite wording still counts as a request. Preserve compound names; reject splitting a single dish or named object into unrelated items. Use a supplied clarification as part of the speaker’s request. A bare enumeration does not. Each reminder needs a supplied clock time or relative duration. AM/PM may be inferred from context. Examples, speculation and reported speech never authorize actions.',
+          'Verify each proposed action against the quoted capture. Return JSON {"allowed":true} only if every item is a direct, unquoted request by the speaker for that specific task or list item. A direct checklist request or dictated checklist heading authorizes its enumerated items even if its name was inferred. Polite wording still counts as a request. Preserve compound names; reject splitting a single dish or named object into unrelated items. Use a supplied clarification as part of the speaker’s request. A bare enumeration does not. A request to schedule an event on a calendar does not authorize adding a reminder. Each reminder needs a supplied clock time or relative duration. AM/PM may be inferred from context. Examples, speculation and reported speech never authorize actions.',
           { message: claim.text, clarification: claim.replies, proposed: p.ops },
         );
         if (typeof permission.allowed !== "boolean")
