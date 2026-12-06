@@ -150,7 +150,7 @@
 	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
 	<string>Add events you ask Cue to schedule to your calendar.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>$(PRODUCT_NAME) needs access to your calendar to display events on the timeline on your Pebble watch, and respond to invites from your watch.</string>
+	<string>Cue uses full Calendar access to find and move events you ask it to change and to show calendar events on a paired Pebble watch.</string>
 	<key>NSCalendarsUsageDescription</key>
 	<string>Cue uses Calendar to add events you ask it to schedule and show events on a paired Pebble watch.</string>
 	<key>NSHealthShareUsageDescription</key>

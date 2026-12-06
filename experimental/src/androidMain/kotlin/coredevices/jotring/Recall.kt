@@ -22,7 +22,7 @@ internal object Recall {
         require(question.isNotBlank()) { "Enter a question about your notes." }
         require(question.trim().length <= 2000) { "Keep your question under 2,001 characters." }
         if (id != null) saved(ctx)?.takeIf {
-            it.optString("request") == id && it.optJSONObject("calendar")?.optBoolean("saved") != false
+            it.optString("request") == id && (it.optJSONObject("calendar_edit") ?: it.optJSONObject("calendar"))?.optBoolean("saved") != false
         }?.let { return@withContext it }
         if (CloudNotebook.enabled(ctx)) CloudNotebook.sync(ctx, account)
         check(CloudNotebook.active(ctx) == account.owner) { "The signed-in account changed." }

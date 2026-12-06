@@ -62,6 +62,7 @@ struct RecallSource: Codable, Identifiable {
 }
 struct RecallAnswer: Codable {
     var calendar: CaptureCalendarEvent? = nil
+    var calendar_edit: CaptureCalendarEvent? = nil
     var answer: String
     let sources: [RecallSource]
     let mode: String
@@ -76,6 +77,7 @@ struct RecallDisplay: Codable, Identifiable {
 
 struct ChatTurn: Codable, Identifiable {
     var calendar: CaptureCalendarEvent? = nil
+    var calendar_edit: CaptureCalendarEvent? = nil
     let id: String
     let question: String
     var answer: String
@@ -95,6 +97,7 @@ struct ChatItemChange: Codable, Identifiable {
 }
 
 struct NoteActions: Decodable {
+    let sources: [RecallSource]?
     let calendar: CaptureCalendarEvent?
     struct Clarification: Decodable {
         let question, title: String
@@ -134,7 +137,10 @@ struct CollectionDestination: Identifiable {
     let itemID: String?
 }
 
+struct NoteAttention: Codable { let id, question: String }
+
 struct ChatState: Codable, PagedConversation {
+    var attention: [NoteAttention]?
     var older_before: Int64?
     var expandedHistory: Bool?
     var turns: [ChatTurn] = []

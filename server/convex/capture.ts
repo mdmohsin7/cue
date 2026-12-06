@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 import {
-  internalMutation,
+  internalMutation, internalQuery,
   type MutationCtx,
   type QueryCtx,
 } from "./_generated/server";
@@ -144,8 +144,32 @@ export const calendarSaved = internalMutation({
   handler: async (ctx, {owner,id,device}) => {
     const note = await byWireID(ctx,owner,id);
     if (!note || note.deleted || !note.calendarPlan || note.calendarDevice !== device) return false;
-    if (!note.calendarSaved) await ctx.db.patch(note._id,{calendarSaved:true});
+    if (!note.calendarSaved) {
+      await ctx.db.patch(note._id,{calendarSaved:true});
+      const book = await ctx.db.query("chatBooks").withIndex("by_owner", q => q.eq("owner", owner)).unique();
+      const lastCalendarCapture = {note:note._id, at:Date.now()};
+      if (book) await ctx.db.patch(book._id,{revision:book.revision + 1, lastCalendarCapture});
+      else await ctx.db.insert("chatBooks",{owner, revision:1, lastCalendarCapture});
+    }
     return true;
+  },
+});
+export const attention = internalQuery({
+  args: {owner:v.string()},
+  handler: async (ctx, {owner}) => {
+    const [questions, drafts] = await Promise.all([
+      ctx.db.query("notes").withIndex("by_owner_question", q => q.eq("owner",owner).eq("deleted",false).eq("captureState","failed").gt("captureQuestion",undefined)).order("desc").take(200),
+      ctx.db.query("chatTurns").withIndex("by_owner_draft", q => q.eq("owner",owner).gt("reminderDraft",undefined)).order("desc").take(200),
+    ]);
+    const result = questions.map(n => ({id:n.id, question:n.captureQuestion!}));
+    for (const t of drafts) {
+      if (!t.pending || !t.id.startsWith("capture-")) continue;
+      const key = ctx.db.normalizeId("notes",t.id.slice(8));
+      const n = key && await ctx.db.get(key);
+      if (n && n.owner === owner && !n.deleted && n.captureState === "done" && n.captureTurn === t._id)
+        result.push({id:n.id, question:t.answer});
+    }
+    return result;
   },
 });
 export const snapshot = internalMutation({
@@ -173,7 +197,7 @@ export const snapshot = internalMutation({
     const result = await view(ctx, note, receipt);
     if (!note || note.deleted) return result;
     const manual = await ctx.db.query("chatItems").withIndex("by_owner_note", q => q.eq("owner", owner).eq("sourceNote", id)).collect();
-    return {...result, items: [...result.items, ...manual.map(row => ({
+    return {...result, ...(note.replySources?.length && {sources:note.replySources}), items: [...result.items, ...manual.map(row => ({
       id: row._id, title: row.title, list: row.list, due_at: row.due_at, done: row.done, sourceNote: id,
     }))]};
 

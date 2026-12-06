@@ -54,18 +54,18 @@ internal object ChatStore {
             current(ctx, account)
             val body = JSONObject().put("id", id).put("query", text).put("timezone", TimeZone.getDefault().id)
             capture?.let { body.put("capture", it) }
-            body.put("calendar_device", CaptureCalendar.device(ctx))
+            body.put("calendar_device", CaptureCalendar.device(ctx)).put("calendar_edits", true)
             var reply = try { CloudApi.request(account, "/v1/chat", body) }
             catch (conflict: CloudFailure) {
                 if (conflict.status != 409) throw conflict
                 current(ctx, account)
                 CloudApi.request(account, "/v1/chat", body)
             }
-            val event = reply.optJSONObject("calendar")
+            val event = reply.optJSONObject("calendar_edit") ?: reply.optJSONObject("calendar")
             if (event != null && !event.getBoolean("saved") && event.getString("device") == CaptureCalendar.device(ctx)) {
                 try { reply = saveChatCalendar(ctx, account, id, event) }
                 catch (e: CaptureCalendar.NeedsAttention) {
-                    reply.put("answer", e.message + " Open this message in Chat to finish adding the event.")
+                    reply.put("answer", e.message + " Open this message in Chat to finish.")
                 }
             }
             reply.getString("answer")
@@ -73,6 +73,13 @@ internal object ChatStore {
             pull(ctx, account)
             reply
         }
+    }
+
+    suspend fun saveReply(ctx: Context, account: CloudAccount, id: String) = withContext(Dispatchers.IO) {
+        current(ctx, account)
+        CloudApi.request(account, "/v1/chat/save-note", JSONObject().put("id", id))
+        current(ctx, account)
+        CloudNotebook.sync(ctx, account)
     }
 
     suspend fun saveChatCalendar(ctx: Context, account: CloudAccount, id: String, event: JSONObject): JSONObject = withContext(Dispatchers.IO) {

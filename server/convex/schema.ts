@@ -17,6 +17,7 @@ export const itemChange = v.object({
   due_at: v.union(v.number(), v.null()), done: v.boolean(), removed: v.boolean(), sourceNote: v.optional(v.string()),
 });
 export const calendarEvent = v.object({ title: v.string(), start: v.number(), end: v.number(), zone: v.string(), all_day: v.boolean(), location: v.optional(v.string()) });
+export const calendarEdit = v.object({originalKey:v.string(), previousStart:v.number(), previousEnd:v.number()});
 export const reminderDraft = v.object({ title: v.string(), suggested_due: v.optional(v.number()) });
 export const chatMode = v.union(v.literal("model"), v.literal("extractive"), v.literal("no_match"));
 export const DIMENSIONS = 384;
@@ -27,13 +28,14 @@ export function embeddingPartition(owner: string, model: string) {
 }
 
 export default defineSchema({
-  chatBooks: defineTable({owner:v.string(), revision:v.number()}).index("by_owner", ["owner"]),
+  chatBooks: defineTable({owner:v.string(), revision:v.number(), lastCalendarCapture:v.optional(v.object({note:v.id("notes"), at:v.number()}))}).index("by_owner", ["owner"]),
   chatTurns: defineTable({
     owner:v.string(), id:v.string(), question:v.string(), answer:v.string(), sources:v.array(source),
+    createdChecklist:v.optional(v.boolean()), calendarEdit:v.optional(calendarEdit),
     calendarAnchor: v.optional(v.object({at:v.number(), zone:v.string()})),
     calendarPlan: v.optional(calendarEvent), calendarDevice: v.optional(v.string()), calendarSaved: v.optional(v.boolean()),
     item_changes:v.optional(v.array(itemChange)), mode:chatMode, created_at:v.number(), sequence:v.number(), pending:v.optional(v.string()), reminderDraft:v.optional(reminderDraft),
-  }).index("by_owner_id", ["owner","id"]).index("by_owner_sequence", ["owner","sequence"]),
+  }).index("by_owner_id", ["owner","id"]).index("by_owner_sequence", ["owner","sequence"]).index("by_owner_draft", ["owner","reminderDraft"]),
   namedLists: defineTable({
     owner: v.string(), name: v.string(), originalName: v.optional(v.string()), archived: v.optional(v.boolean()), requestId: v.string(), initialTitles: v.array(v.string()),
   }).index("by_owner_name", ["owner", "name"]).index("by_owner_request", ["owner", "requestId"]),
@@ -58,6 +60,7 @@ export default defineSchema({
     ["owner"],
   ),
   notes: defineTable({ ...noteFields, owner: v.string(), revision: v.number(),
+    replySources:v.optional(v.array(source)),
     summaryLease: v.optional(v.object({id:v.string(), expires:v.number()})),
     savedSummary: v.optional(v.object({summary: v.string(), sourceText: v.string()})),
     windowImage: v.optional(v.id("_storage")), image_description: v.optional(v.string()),
@@ -72,6 +75,7 @@ export default defineSchema({
   })
     .index("by_owner_id", ["owner", "id"])
     .index("by_owner_revision", ["owner", "revision"])
+    .index("by_owner_question", ["owner","deleted","captureState","captureQuestion"])
     .index("by_owner_live_created", ["owner","deleted","created_at"])
     .searchIndex("by_image_description", { searchField: "image_description", filterFields: ["owner", "deleted"] })
     .searchIndex("by_text", {

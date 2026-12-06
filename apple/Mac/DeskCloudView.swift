@@ -48,6 +48,7 @@ struct DeskCloudView: View {
     @FocusState private var composerFocused: Bool
     @State private var source: RecallSource?
     @State private var showAccount = false
+    @State private var saveReplyStatus: (String, String)?
     @State private var sourcesForTurn: String?
     @State private var historyStartVisible = false
     @State private var nearLatestTurn = true
@@ -187,8 +188,12 @@ struct DeskCloudView: View {
                                                         }.id(imageKey)
                                                     }
                                                 } else {
-                                                    Text(note.text).font(.system(size: 15)).lineSpacing(2)
-                                                        .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                                                    VStack(alignment: .leading, spacing: 4) {
+                                                        Text(note.text).font(.system(size: 15)).lineSpacing(2).lineLimit(2)
+                                                        if let question = account.conversation.attention?.first(where: { $0.id == note.id })?.question {
+                                                            Text(question).font(.callout).foregroundStyle(.secondary)
+                                                        }
+                                                    }.frame(maxWidth: .infinity, alignment: .leading)
                                                 }
                                                 Text(note.createdDate, format: .dateTime.hour().minute())
                                                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -216,6 +221,15 @@ struct DeskCloudView: View {
         .sheet(item: $draft) { value in
             AccountNoteEditor(account: account, noteID: value.id, text: value.text, original: value.text, existing: value.existing, remember: account.remember) { text, deleted in
                 account.save(id: value.id, text: text, deleted: deleted)
+            }
+        }
+        .task(id: account.session) {
+            guard account.session != nil, page == .notes || isCollection || recall else { return }
+            await account.loadConversation()
+            if recall, !account.recalling, let draft = account.mirror.chatDraft, !account.conversation.turns.contains(where: { $0.id == draft.id }), query.isEmpty { query = draft.query }
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 12_000_000_000) } catch { return }
+                if NSApp.isActive { await account.loadConversation() }
             }
         }
         .onAppear { if let initialNote { reading = initialNote } }
@@ -284,14 +298,7 @@ struct DeskCloudView: View {
             }
         }
         .frame(maxWidth: recall ? 540 : 640).frame(maxWidth: .infinity)
-        .task(id: account.session) {
-            await account.loadConversation()
-            if recall, !account.recalling, let draft = account.mirror.chatDraft, !account.conversation.turns.contains(where: { $0.id == draft.id }), query.isEmpty { query = draft.query }
-            while !Task.isCancelled {
-                do { try await Task.sleep(nanoseconds: 12_000_000_000) } catch { return }
-                if NSApp.isActive { await account.loadConversation() }
-            }
-        }
+
     }
 
     private var composer: some View {
@@ -399,9 +406,21 @@ struct DeskCloudView: View {
     private func chatTurn(_ turn: ChatTurn) -> some View {
         VStack(alignment: .leading, spacing: 11) {
             questionBubble(turn.question)
-            Text(turn.answer).font(.system(size: 14)).lineSpacing(2)
-                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(turn.answer).font(.system(size: 14)).lineSpacing(2)
+                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Menu {
+                    replyActions(turn)
+                } label: {
+                    Image(systemName: "ellipsis").frame(width: 24, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("Reply actions").accessibilityIdentifier("actions-" + turn.id)
+                .help("Reply actions").deskPointer()
+            }
             let liveItems = (turn.item_changes ?? []).filter { $0.removed != true }.compactMap { change in
                 account.conversation.items.first { $0.id == change.id }
             }
@@ -418,13 +437,25 @@ struct DeskCloudView: View {
                 }.buttonStyle(.link).deskPointer().help(item.due_at == nil ? "Open in Lists" : "Open in Reminders")
             }
             if !turn.sources.isEmpty { sourceButton(turn) }
+            if saveReplyStatus?.0 == turn.id, let text = saveReplyStatus?.1 { Text(text).font(.caption).foregroundStyle(.secondary) }
         }.frame(maxWidth: .infinity, alignment: .leading)
-        .contextMenu {
-            Button("Copy reply") { copyReply(turn) }
-            Button("Insert in an app…") { previewReply(turn) }
-        }
+        .contextMenu { replyActions(turn) }
+        .accessibilityAction(named: "Save as note") { saveReply(turn) }
         .accessibilityAction(named: "Copy reply") { copyReply(turn) }
         .accessibilityAction(named: "Insert in an app") { previewReply(turn) }
+    }
+
+    @ViewBuilder private func replyActions(_ turn: ChatTurn) -> some View {
+        Button("Save as note") { saveReply(turn) }
+        Button("Copy reply") { copyReply(turn) }
+        Button("Insert in an app…") { previewReply(turn) }
+    }
+
+    private func saveReply(_ turn: ChatTurn) {
+        Task {
+            do { try await account.saveReply(turn.id); saveReplyStatus = (turn.id, "Saved to Notes") }
+            catch { saveReplyStatus = (turn.id, error.localizedDescription) }
+        }
     }
 
     private func copyReply(_ turn: ChatTurn) {
@@ -821,6 +852,14 @@ private struct LinkedNoteActions: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if let sources = actions?.sources, !sources.isEmpty {
+                Text("Sources").font(.caption).foregroundStyle(.secondary)
+                ForEach(sources) { source in
+                    DisclosureGroup {
+                        Text(account.notes.first { $0.id == source.id }?.text ?? source.text).textSelection(.enabled)
+                    } label: { Text(source.text).lineLimit(1) }
+                }
+            }
             if let draft = actions?.clarification {
                 Text(draft.question).font(.headline)
                 Text(draft.title).foregroundStyle(.secondary)

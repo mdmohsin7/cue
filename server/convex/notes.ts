@@ -149,6 +149,7 @@ export const sync = internalMutation({
         if (n.deleted && stored.windowImage) await ctx.storage.delete(stored.windowImage);
         await ctx.db.replace(stored._id, {
           ...n,
+          ...(!n.deleted && stored.replySources && {replySources:stored.replySources}),
           ...(!n.deleted && stored.savedSummary && {savedSummary: stored.savedSummary}),
           ...(!n.deleted && stored.windowImage ? {windowImage: stored.windowImage, image_description: stored.image_description} : {}),
           revision,

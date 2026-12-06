@@ -488,6 +488,13 @@ enum DeskCredentials {
         }
     }
 
+    func saveReply(_ id: String) async throws {
+        guard let account = session else { throw AccountError.expired }
+        _ = try await api.library("v1/chat/save-note", body: JSONEncoder().encode(["id": id]), account: account)
+        guard session == account else { throw CancellationError() }
+        await sync()
+    }
+
     func noteActions(_ id: String, retry: Bool = false, answer: String? = nil, questionID: String? = nil) async throws -> NoteActions {
         guard let account = session else { throw AccountError.expired }
         let actions = try await api.noteActions(id, retry: retry, answer: answer, questionID: questionID, account: account)

@@ -58,6 +58,29 @@ internal object CaptureCalendar {
         if (ctx.book().getBoolean(key, false)) return
         if (!allowed(ctx)) throw NeedsAttention("Calendar access is off.")
         val resolver = ctx.contentResolver
+        if (plan.has("originalKey")) {
+            val reference = "cue://calendar/${plan.getString("originalKey")}"
+            val filter = "${Events.CUSTOM_APP_PACKAGE}=? AND ${Events.CUSTOM_APP_URI}=? AND ${Events.DELETED}=0"
+            val args = arrayOf(ctx.packageName, reference)
+            val start = plan.getLong("start")
+            val end = plan.getLong("end")
+            val previous = plan.getLong("previousStart")
+            val previousEnd = plan.getLong("previousEnd")
+            val values = ContentValues().apply { put(Events.DTSTART, start); put(Events.DTEND, end) }
+            val row = resolver.query(Events.CONTENT_URI, arrayOf(Events._ID, Events.DTSTART, Events.DTEND, Events.TITLE, Events.RRULE),
+                filter, args, null)?.use {
+                if (!it.moveToFirst() || it.count != 1 || it.getString(3) != plan.getString("title") || !it.getString(4).isNullOrEmpty()) null
+                else Triple(it.getLong(0), it.getLong(1), it.getLong(2))
+            } ?: throw NeedsAttention("Couldn't find the original event. Check it in Calendar.")
+            if (row.second != start || row.third != end) {
+                val changed = resolver.update(Events.CONTENT_URI, values,
+                    "$filter AND ${Events._ID}=? AND ${Events.DTSTART}=? AND ${Events.DTEND}=?",
+                    args + arrayOf(row.first.toString(), previous.toString(), previousEnd.toString()))
+                if (changed != 1) throw NeedsAttention("The event changed in Calendar. Open Calendar to adjust it.")
+            }
+            check(ctx.book().edit().putBoolean(key, true).commit())
+            return
+        }
         val uri = "cue://calendar/${plan.getString("key")}"
         // A process restart between the provider insert and the local commit must
         // acknowledge the existing row without inserting it again.

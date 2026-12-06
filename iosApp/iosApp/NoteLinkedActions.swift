@@ -29,6 +29,7 @@ private struct ActionRows: View {
     @State private var issue: String?
     @State private var refresh = UUID()
     @State private var updating: String?
+    @State private var selectedSource: RecallSource?
     @State private var editing: ChatItem?
 
     @State private var selectedTime = Date().addingTimeInterval(3600)
@@ -43,6 +44,15 @@ private struct ActionRows: View {
         let watch = Watch(active: phase == .active, pendingSync: pendingSync, refresh: refresh)
         VStack(alignment: .leading, spacing: 4) {
             if let results {
+                if let sources = results.sources, !sources.isEmpty {
+                    Text("Sources").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    ForEach(sources) { source in
+                        Button { selectedSource = source } label: {
+                            Label(source.text, systemImage: "doc.text").lineLimit(2)
+                                .frame(minHeight: 44).multilineTextAlignment(.leading)
+                        }
+                    }
+                }
                 if let event = results.calendar {
                     Label(event.title, systemImage: "calendar").font(.subheadline.weight(.medium))
                     Text(event.displayDate).font(.footnote).foregroundStyle(.secondary)
@@ -106,6 +116,13 @@ private struct ActionRows: View {
                 refresh = UUID()
             }
         }
+        .sheet(item: $selectedSource) { source in
+            if let note = Notebook.shared.entries.first(where: { $0.id == source.id }) {
+                NotebookEditor(note, notebook: Notebook.shared, isNew: false)
+            } else {
+                ScrollView { Text(source.text).textSelection(.enabled).padding() }
+            }
+        }
         .onChange(of: results?.question_id) { _ in answer = "" }
         .task(id: watch) {
             guard watch.active else { return }
@@ -115,7 +132,7 @@ private struct ActionRows: View {
 
     private var visible: Bool {
         guard let results else { return issue != nil }
-        return results.calendar != nil || results.clarification != nil || !results.items.isEmpty || results.state == .pending || results.state == .failed || issue != nil
+        return results.sources?.isEmpty == false || results.calendar != nil || results.clarification != nil || !results.items.isEmpty || results.state == .pending || results.state == .failed || issue != nil
     }
 
     private func row(_ item: ChatItem) -> some View {

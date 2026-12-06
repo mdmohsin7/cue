@@ -30,6 +30,18 @@ import java.util.Date
     tab: HomeTab, select: (HomeTab) -> Unit, collection: @Composable (HomeTab) -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val prefs = ctx.book()
+    var revision by remember { mutableIntStateOf(0) }
+    DisposableEffect(prefs) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key?.startsWith("clip.") == true || key?.startsWith("cloud.chat.") == true) revision++
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val attention = remember(notebookAccount?.scope, revision) {
+        notebookAccount?.let { ChatStore.state(ctx, it.owner).optJSONArray("attention")?.records() }.orEmpty()
+            .associate { it.getString("id") to it.getString("question") }
+    }
     var matched by remember(search, notebookAccount?.scope) { mutableStateOf(emptyList<org.json.JSONObject>()) }
     var finished by remember(search, notebookAccount?.scope) { mutableStateOf(false) }
     var offline by remember(search, notebookAccount?.scope) { mutableStateOf(false) }
@@ -136,6 +148,14 @@ import java.util.Date
                                             } else {
                                                 Text(entry.text.ifBlank { "Voice note" }, maxLines = 4,
                                                     overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+                                            }
+                                            if (sourceId != null && attention.containsKey(sourceId)) {
+                                                TextButton(onClick = { note(entry.id) }) { Text(attention.getValue(sourceId)) }
+                                            } else if (entry.text.isBlank() && prefs.getString("clip." + entry.id, null) in setOf("silent", "failed") &&
+                                                recordingFile(ctx, entry.id).isFile) {
+                                                TextButton(onClick = { if (needsKey) transcription() else JotringSpeech.retryNotebook(ctx, entry.id) }) {
+                                                    Text(if (needsKey) "Set up transcription" else "Recording saved · Retry")
+                                                }
                                             }
                                             Text(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(entry.time)),
                                                 color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)

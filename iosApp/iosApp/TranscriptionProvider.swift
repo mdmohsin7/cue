@@ -48,6 +48,8 @@ struct RecordingRetrySchedule: Codable {
         retries[id] = Retry(next: now + delay, delay: delay)
     }
 
+    func contains(_ id: String) -> Bool { retries[id] != nil }
+
     mutating func remove(_ id: String) { retries.removeValue(forKey: id) }
 
     func ready(in recordings: [String: TimeInterval], now: TimeInterval) -> String? {

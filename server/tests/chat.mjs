@@ -210,8 +210,15 @@ test("persistent chat, retries, grounding, explicit actions and owner isolation"
     const notes = (await post("/v1/sync", { cursor: 0, changes: [] })).changes;
     assert.equal(notes.length, 1);
     assert.match(notes[0].text, /purple/);
-    const answer = await msg("What did I capture today?");
+    const groundedId = randomUUID();
+    const answer = await msg("What did I capture today?", groundedId);
     assert.equal(answer.sources[0].id, notes[0].id);
+    const savedReply = await post("/v1/chat/save-note",{id:groundedId});
+    assert.deepEqual(await post("/v1/chat/save-note",{id:groundedId}),savedReply);
+    await post("/v1/chat/save-note",{id:groundedId},b.token,404);
+    const syncedReply = (await post("/v1/sync",{cursor:0,changes:[]})).changes.find(n=>n.id===savedReply.id);
+    assert.equal(syncedReply.text,answer.answer);
+    assert.deepEqual((await post("/v1/notes/actions",savedReply)).sources,answer.sources);
     assert.equal(
       (await post("/v1/summary", { text: notes[0].text })).summary,
       "Synthetic summary",

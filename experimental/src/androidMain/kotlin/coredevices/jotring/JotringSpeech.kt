@@ -63,6 +63,18 @@ class JotringSpeech(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
             Unit
         }
 
+        fun retryNotebook(ctx: Context, id: String) = synchronized(CloudNotebook) {
+            val prefs = ctx.book()
+            val entry = Entry.load(ctx, id) ?: return@synchronized
+            if (entry.text.isNotBlank() || entry.dictationTarget != null || !recordingFile(ctx, id).isFile ||
+                prefs.getString("clip.$id", null) !in setOf("failed", "silent")) return@synchronized
+            val owner = prefs.getString("cloud.owner.$id", null)
+            if (owner != null && owner != CloudAccount.read(ctx)?.owner) return@synchronized
+            check(prefs.edit().putLong("audio.$id", entry.time).putString("clip.$id", "pending")
+                .putBoolean("speech.routed.$id", true).commit())
+            schedule(ctx, id, replace = true)
+        }
+
         fun retryPageComments(ctx: Context) {
             val prefs = ctx.book()
             for (key in prefs.all.keys.filter { it.startsWith("speech.waitingPage.") }) {

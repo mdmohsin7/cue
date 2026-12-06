@@ -50,6 +50,7 @@ test("linked actions recover from real inference failures, validate ownership, a
       });
     } else if (system.startsWith("Verify that the speaker directly asked"))
       value = {allowed:f?.allowed === true};
+    else if (system.startsWith("Verify the current user explicitly asks")) value = {allowed:f?.allowed === true};
     else if (system.startsWith("Verify each proposed action"))
       value = { allowed: f?.allowed !== false || !!input.clarification?.length };
     else if (system.startsWith("Classify") && f?.chat) {
@@ -130,6 +131,13 @@ test("linked actions recover from real inference failures, validate ownership, a
     await post("/v1/notes/calendar/saved", ack, calendarUser.token);
     await sync(capture, calendarUser.token);
     assert.equal((await state(capture.id,calendarUser.token)).calendar.saved,true);
+    const captureMove = {id:randomUUID(), query:"Move the dentist to five", timezone:"Asia/Tokyo",
+      calendar_device:recordingDevice, calendar_edits:true};
+    fixtures.set(captureMove.query,{allowed:true,chat:{intent:"move_event",start_local:"2031-06-05T17:00"}});
+    const movePlan = await post("/v1/chat",captureMove,calendarUser.token);
+    assert.equal(movePlan.calendar_edit.originalKey,planned.calendar.key);
+    await post("/v1/chat/calendar/saved",{id:captureMove.id,device:recordingDevice},calendarUser.token);
+    assert.equal((await state(capture.id,calendarUser.token)).calendar.start,Date.parse("2031-06-05T08:00Z"));
     await t.test("mobile Chat clarifies, schedules once, and confirms only the owning phone’s save", async () => {
       const question = "Schedule lunch with Maya on Friday";
       const followup = "One PM";
@@ -156,6 +164,20 @@ test("linked actions recover from real inference failures, validate ownership, a
       assert.equal(timeline.turns.filter(t=>t.calendar).length,1);
       assert.equal(timeline.turns.at(-1).answer,added.answer);
       assert.deepEqual(timeline.items,[]);
+      const correction = "Actually, make that two";
+      fixtures.set(correction,{allowed:true,chat:{intent:"move_event",start_local:"2031-06-06T14:00"}});
+      const change = {...chat,id:randomUUID(),query:correction,calendar_edits:true};
+      const proposed = await post("/v1/chat",change,calendarUser.token);
+      assert.equal(proposed.calendar,undefined);
+      assert.equal(proposed.calendar_edit.originalKey,added.calendar.key);
+      assert.equal(proposed.calendar_edit.previousStart,added.calendar.start);
+      assert.equal(proposed.calendar_edit.end,added.calendar.end + 3600000);
+      assert.equal(proposed.calendar_edit.saved,false);
+      const acknowledgment = {...chatReceipt,id:change.id};
+      await post("/v1/chat/calendar/saved",{...acknowledgment,device:randomUUID()},calendarUser.token,409);
+      const moved = await post("/v1/chat/calendar/saved",acknowledgment,calendarUser.token);
+      assert.equal(moved.calendar_edit.saved,true);
+      assert.deepEqual(await post("/v1/chat",change,calendarUser.token),moved);
       const holiday = "Add a holiday to my calendar on June 8";
       fixtures.set(holiday, {allowed:true, chat:{request:"calendar",event:{
         title:"Holiday",start_local:"2031-06-08",all_day:true}}});
@@ -335,6 +357,13 @@ test("linked actions recover from real inference failures, validate ownership, a
     assert.deepEqual(captured.items.map(i => i.title), ["Ring", "Charger", "Tripod"]);
     await sync(dictated);
     assert.deepEqual((await state(dictated.id)).items, captured.items);
+    fixtures.set("Undo that checklist",{allowed:true,chat:{intent:"undo_checklist"}});
+    const undo = {id:randomUUID(),query:"Undo that checklist",timezone:"UTC"};
+    const undone = await post("/v1/chat",undo);
+    assert.deepEqual(undone.item_changes.map(i=>i.id),captured.items.map(i=>i.id));
+    assert.ok(undone.item_changes.every(i=>i.removed));
+    assert.deepEqual((await state(checklist.n.id)).items.map(i=>i.id),receipt.items.map(i=>i.id));
+    assert.deepEqual(await post("/v1/chat",undo),undone);
     const observation = make("no checklist intent");
     observation.n.text = "For the demo I used the ring, charger and tripod.";
     fixtures.set(observation.n.text, { calls: 0, plan: { ops: [] } });
@@ -354,6 +383,8 @@ test("linked actions recover from real inference failures, validate ownership, a
       await sync(n, other.token);
       const snapshot = await state(n.id, other.token);
       assert.ok(snapshot.question_id);
+      const unresolved = await post("/v1/chat/state",{},other.token);
+      assert.deepEqual(unresolved.attention.find(i=>i.id===n.id),{id:n.id,question:expected});
       assert.deepEqual(snapshot, {state:"failed", items:[], question:expected, question_id:snapshot.question_id});
       assert.equal((await post("/v1/notes/actions", {id:n.id,receipt:true}, other.token)).receipt.answer, expected);
       const reply = {id:n.id, question_id:snapshot.question_id, answer:"The list is Lunch. The two items are Apples and Mac and cheese."};
@@ -364,6 +395,7 @@ test("linked actions recover from real inference failures, validate ownership, a
       });
       assert.deepEqual(resolved.items.map(i => i.title), ["Apples", "Mac and cheese"]);
       assert.equal(resolved.question, undefined);
+      assert.ok(!(await post("/v1/chat/state",{},other.token)).attention?.some(i=>i.id===n.id));
       await post("/v1/notes/actions/retry", reply, other.token, 409);
       assert.deepEqual(await state(n.id, other.token), resolved);
       assert.equal(f.calls, 2);

@@ -67,6 +67,8 @@ private struct Conversation: View {
     @State private var nearBottom = true
     @State private var historyStartVisible = false
     @State private var didPosition = false
+    @State private var savedReplies = Set<String>()
+    @State private var savingReplies = Set<String>()
     @State private var expandedSources = Set<String>()
     @State private var sourceExcerpt: RecallSource?
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -160,9 +162,9 @@ private struct Conversation: View {
                                     question(turn.question)
                                     Text(turn.answer).textSelection(.enabled).font(.body).lineSpacing(4)
                                         .frame(maxWidth: .infinity, alignment: .leading)
-                                    if let event = turn.calendar, !event.saved, event.device == CaptureCalendar.device {
+                                    if let event = turn.calendar_edit ?? turn.calendar, !event.saved, event.device == CaptureCalendar.device {
                                         Text(event.displayDate).font(.subheadline).foregroundStyle(.secondary)
-                                        CalendarPermissionControl(addEvent: {
+                                        CalendarPermissionControl(actionTitle: event.originalKey == nil ? "Add to Calendar" : "Move event", addEvent: {
                                             guard !sending else { return }
                                             sending = true
                                             message = ""
@@ -191,7 +193,10 @@ private struct Conversation: View {
                                     if turn.id == turns.last?.id && (turn.item_changes ?? []).contains(where: { change in
                                         account.chat.items.contains { $0.id == change.id && !$0.done && $0.isReminder }
                                     }) { ReminderAlertAction() }
-                                    if !turn.sources.isEmpty { sources(turn) }
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        if !turn.sources.isEmpty { sources(turn) }
+                                        saveButton(turn)
+                                    }
                                 }.id(turn.id).padding(.bottom, 28)
                             }
                         }
@@ -276,6 +281,30 @@ private struct Conversation: View {
                 if expanded { ForEach(turn.sources) { source in sourceRow(source) } }
             }
         }
+    }
+
+    private func saveButton(_ turn: ChatTurn) -> some View {
+        let saved = savedReplies.contains(turn.id)
+        let saving = savingReplies.contains(turn.id)
+        let title = saved ? "Saved to Notes" : (saving ? "Saving…" : "Save as note")
+        return Button {
+            guard savingReplies.insert(turn.id).inserted else { return }
+            Task {
+                defer { savingReplies.remove(turn.id) }
+                do {
+                    try await account.saveReply(turn.id, account: session)
+                    savedReplies.insert(turn.id)
+                } catch { message = error.localizedDescription }
+            }
+        } label: {
+            Label(title, systemImage: saved ? "checkmark" : "bookmark")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(ChatStyle.secondary)
+                .frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(saved || saving)
+        .accessibilityIdentifier("save-reply-" + turn.id)
     }
 
     private func sourceRow(_ source: RecallSource) -> some View {

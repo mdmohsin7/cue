@@ -61,6 +61,7 @@ struct ChecklistItem: Codable, Identifiable, Equatable {
 }
 
 struct NoteActions: Decodable {
+    let sources: [RecallSource]?
     struct Clarification: Decodable {
         let question, title: String
         let suggested_due: Int64?
@@ -74,7 +75,10 @@ struct NoteActions: Decodable {
     let items: [ChecklistItem]
 }
 
+struct NoteAttention: Decodable { let id, question: String }
+
 struct DeskConversation: Decodable, PagedConversation {
+    var attention: [NoteAttention]?
     var older_before: Int64?
     var expandedHistory: Bool?
     var turns: [ChatTurn] = []

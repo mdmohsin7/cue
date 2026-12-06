@@ -9,7 +9,7 @@ import {
 import type { Doc } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { cancelPending, capacityMessage } from "./capture";
-import { chatMode, itemChange, source, reminderDraft, calendarEvent } from "./schema";
+import { chatMode, itemChange, source, reminderDraft, calendarEvent, calendarEdit } from "./schema";
 
 function item(row: Doc<"chatItems">) {
   const sourceNote = row.sourceNote ?? row.captureSource;
@@ -23,8 +23,10 @@ function item(row: Doc<"chatItems">) {
   };
 }
 function turnCalendar(row: Doc<"chatTurns">) {
-  return row.calendarPlan && row.calendarDevice ? { calendar: { ...row.calendarPlan,
-    key: "chat-" + row._id, device: row.calendarDevice, saved: !!row.calendarSaved } } : {};
+  if (!row.calendarPlan || !row.calendarDevice) return {};
+  const plan = {...row.calendarPlan, key:"chat-" + row._id, device:row.calendarDevice, saved:!!row.calendarSaved};
+  // Older clients only understand calendar creation and must never insert a second event for an edit.
+  return row.calendarEdit ? {calendar_edit:{...plan, ...row.calendarEdit}} : {calendar:plan};
 }
 function result(row: Doc<"chatTurns">) {
   return {
@@ -94,12 +96,18 @@ export const snapshot = internalQuery({
       getItems(ctx, owner),
       context ? [] : ctx.db.query("namedLists").withIndex("by_owner_name", q => q.eq("owner", owner)).collect(),
     ]);
+    const recent = current?.lastCalendarCapture;
+    const captured = context && recent && recent.at > (rows[0]?.created_at ?? 0) ? await ctx.db.get(recent.note) : null;
+    const captureEvent = captured?.owner === owner && !captured.deleted && captured.calendarPlan && captured.calendarDevice
+      ? {...captured.calendarPlan, key:captured._id, device:captured.calendarDevice, saved:!!captured.calendarSaved} : undefined;
     return {
+      captureEvent,
       revision: current?.revision ?? 0,
       ...historyPage(rows),
       items,
       lists: namedLists.filter(row => !row.archived).map(row => row.name),
       archivedLists: namedLists.filter(row => row.archived).map(row => row.name),
+      lastChecklist: !captureEvent && rows[0]?.createdChecklist ? rows[0].item_changes : undefined,
       pending: rows[0]?.pending ?? "",
       calendarAnchor: rows[0]?.calendarAnchor,
       pendingDay: rows[0]?.reminderDraft?.suggested_due,
@@ -179,7 +187,7 @@ export const commit = internalMutation({
     operations: v.array(op),
     pending: v.optional(v.string()),
     calendarAnchor: v.optional(v.object({at:v.number(), zone:v.string()})),
-    calendarPlan: v.optional(calendarEvent),
+    calendarPlan: v.optional(calendarEvent), calendarEdit:v.optional(calendarEdit),
     calendarDevice: v.optional(v.string()),
     reminderDraft: v.optional(reminderDraft),
     captureSource: v.optional(v.string()),
@@ -288,11 +296,30 @@ export const commit = internalMutation({
       id,
       question,
       ...reply,
+      ...(operations.length && operations.every(o => o.action === "add" && o.due_at === null && o.list === item_changes[0]?.list) ? {createdChecklist:true} : {}),
       item_changes,
       sequence,
       created_at: now,
     });
     return {reply: result((await ctx.db.get(turnID))!)};
+  },
+});
+export const saveReply = internalMutation({
+  args:{owner:v.string(), id:v.string()},
+  handler:async(ctx,{owner,id}) => {
+    const turn = await ctx.db.query("chatTurns").withIndex("by_owner_id",q=>q.eq("owner",owner).eq("id",id)).unique();
+    if (!turn) return null;
+    const noteId = "chat-reply-" + turn._id;
+    const find = () => ctx.db.query("notes").withIndex("by_owner_id",q=>q.eq("owner",owner).eq("id",noteId)).unique();
+    const prior = await find();
+    if (prior && !prior.deleted) return noteId;
+    const now = Math.max(Date.now(),(prior?.updated_at ?? 0)+1);
+    await ctx.runMutation(internal.notes.sync,{owner,cursor:0,changes:[{id:noteId,text:turn.answer,
+      created_at:prior?.created_at ?? now,updated_at:now,deleted:false}]});
+    const note = await find();
+    if (!note || note.deleted) throw Error("Reply could not be saved");
+    if (turn.sources.length) await ctx.db.patch(note._id,{replySources:turn.sources});
+    return noteId;
   },
 });
 export const calendarSaved = internalMutation({
@@ -304,8 +331,16 @@ export const calendarSaved = internalMutation({
     const event = row.calendarPlan;
     const label = new Intl.DateTimeFormat(locale, {timeZone: event.all_day ? "UTC" : event.zone,
       dateStyle: "full", ...(event.all_day ? {} : {timeStyle: "short"})}).format(event.start);
-    const answer = "Added to Calendar · " + event.title + " · " + label + (event.all_day ? " · All day" : "");
+    const answer = row.calendarEdit
+      ? event.title + " moved from " + new Intl.DateTimeFormat(locale,{timeZone:event.zone,dateStyle:"full",timeStyle:"short"}).format(row.calendarEdit.previousStart) + " to " + label + "."
+      : "Added to Calendar · " + event.title + " · " + label + (event.all_day ? " · All day" : "");
     await ctx.db.patch(row._id, {answer, calendarSaved: true});
+    if (row.calendarEdit) {
+      const key = ctx.db.normalizeId("notes", row.calendarEdit.originalKey);
+      const original = key && await ctx.db.get(key);
+      if (original?.owner === owner && !original.deleted && original.calendarPlan?.start === row.calendarEdit.previousStart)
+        await ctx.db.patch(original._id,{calendarPlan:event});
+    }
     await revision(ctx, owner, await book(ctx, owner));
     return result({...row, answer, calendarSaved:true});
   },

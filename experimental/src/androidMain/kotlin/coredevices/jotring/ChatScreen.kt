@@ -214,18 +214,26 @@ private data class ChatWindow(val turns: List<JSONObject>, val before: Long?, va
                     if (index == turns.lastIndex || day(turns[turns.lastIndex - index - 1].getLong("created_at")) != date) ChatDate(date)
                     UserMessage(turn.getString("question"))
                     Spacer(Modifier.height(14.dp))
-                    Answer(turn.getString("answer"), turn.optJSONArray("sources")?.records().orEmpty()) {
+                    Answer(turn.getString("answer"), turn.optJSONArray("sources")?.records().orEmpty(), save = {
+                        work.launch {
+                            try {
+                                ChatStore.saveReply(ctx, account, turn.getString("id"))
+                                android.widget.Toast.makeText(ctx, "Saved to Notes", android.widget.Toast.LENGTH_SHORT).show()
+                            } catch (c: CancellationException) { throw c }
+                            catch (e: Exception) { error = e.localizedMessage ?: "Couldn’t save this reply." }
+                        }
+                    }) {
                         focus.clearFocus()
                         val local = it.singleOrNull()?.let { source ->
                             CloudNotebook.localSourceId(ctx, account, source.getString("id"))
                         }
                         if (local != null) openNote(local) else sources = it
                     }
-                    val event = turn.optJSONObject("calendar")
+                    val event = turn.optJSONObject("calendar_edit") ?: turn.optJSONObject("calendar")
                     if (event != null && !event.getBoolean("saved") && event.getString("device") == CaptureCalendar.device(ctx)) {
                         Text(CaptureCalendar.displayDate(ctx, event), style = MaterialTheme.typography.bodySmall)
                         var saving by remember { mutableStateOf(false) }
-                        CalendarPermissionControl(busy = saving, addEvent = {
+                        CalendarPermissionControl(actionTitle = if (event.has("originalKey")) "Move event" else "Add to Calendar", busy = saving, addEvent = {
                             if (!saving) {
                                 saving = true
                                 work.launch {
@@ -234,7 +242,10 @@ private data class ChatWindow(val turns: List<JSONObject>, val before: Long?, va
                                         val result = ChatStore.saveChatCalendar(ctx, account, turnId, event)
                                         history = history.copy(turns = history.turns.map {
                                             if (it.getString("id") == turnId) JSONObject(it.toString())
-                                                .put("answer", result.getString("answer")).put("calendar", result.getJSONObject("calendar"))
+                                                .put("answer", result.getString("answer")).apply {
+                                                    val field = if (event.has("originalKey")) "calendar_edit" else "calendar"
+                                                    put(field, result.getJSONObject(field))
+                                                }
                                             else it
                                         })
                                         ChatStore.refresh(ctx, account)
@@ -323,7 +334,7 @@ private data class ChatWindow(val turns: List<JSONObject>, val before: Long?, va
     }
 }
 
-@Composable private fun Answer(text: String, sources: List<JSONObject>, show: (List<JSONObject>) -> Unit) {
+@Composable private fun Answer(text: String, sources: List<JSONObject>, save: () -> Unit, show: (List<JSONObject>) -> Unit) {
     val ctx = LocalContext.current
     var actions by remember { mutableStateOf(false) }
     fun copy(): Boolean {
@@ -333,9 +344,10 @@ private data class ChatWindow(val turns: List<JSONObject>, val before: Long?, va
     }
     Box {
         Text(text, modifier = Modifier.pointerInput(text) { detectTapGestures(onLongPress = { actions = true }) }
-            .semantics { customActions = listOf(CustomAccessibilityAction("Copy answer", ::copy)) },
+            .semantics { customActions = listOf(CustomAccessibilityAction("Copy answer", ::copy), CustomAccessibilityAction("Save as note") { save(); true }) },
             style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp))
         DropdownMenu(expanded = actions, onDismissRequest = { actions = false }) {
+            DropdownMenuItem(text = { Text("Save as note") }, onClick = { actions = false; save() })
             DropdownMenuItem(text = { Text("Copy answer") }, leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) }, onClick = { copy() })
         }
     }

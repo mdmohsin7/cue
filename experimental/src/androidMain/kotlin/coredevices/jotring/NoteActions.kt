@@ -62,7 +62,7 @@ import java.util.Date
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     fun accept(next: JSONObject) {
         response = next
-        val encoded = next.takeIf { it.getString("state") in listOf("pending", "failed") || it.has("calendar") || it.has("clarification") || it.getJSONArray("items").length() > 0 }?.toString()
+        val encoded = next.takeIf { it.getString("state") in listOf("pending", "failed") || it.has("sources") || it.has("calendar") || it.has("clarification") || it.getJSONArray("items").length() > 0 }?.toString()
         if (encoded != prefs.getString(cache, null)) prefs.edit().putString(cache, encoded).apply()
     }
     LaunchedEffect(reload, busy, lifecycle, awaitingUpload, unsynced) {
@@ -147,8 +147,18 @@ import java.util.Date
             finally { busy = false }
         }
     }
-    if (event != null || draft != null || items.isNotEmpty() || pending || state == "failed" || error != null || mutationError != null) {
+    val sources = response?.optJSONArray("sources")?.records().orEmpty()
+    var shownSource by remember { mutableStateOf<JSONObject?>(null) }
+    shownSource?.let { source ->
+        val original = CloudNotebook.localSourceId(ctx, account, source.getString("id"))?.let { Entry.load(ctx, it) }
+        AlertDialog(onDismissRequest = { shownSource = null }, title = { Text("Source note") },
+            text = { androidx.compose.foundation.lazy.LazyColumn { item { Text(original?.text ?: source.getString("text")) } } },
+            confirmButton = { TextButton(onClick = { shownSource = null }) { Text("Done") } })
+    }
+    if (sources.isNotEmpty() || event != null || draft != null || items.isNotEmpty() || pending || state == "failed" || error != null || mutationError != null) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (sources.isNotEmpty()) Text("Sources", style = MaterialTheme.typography.labelLarge)
+            for (source in sources) TextButton(onClick = { shownSource = source }) { Text(source.getString("text"), maxLines = 2) }
             if (event != null) {
                 Text(event.getString("title"), style = MaterialTheme.typography.titleSmall)
                 Text(CaptureCalendar.displayDate(ctx, event), style = MaterialTheme.typography.bodySmall)

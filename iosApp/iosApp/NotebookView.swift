@@ -12,6 +12,7 @@ struct NotebookView<Settings: View, Ring: View>: View {
 
     @Environment(\.indexCaptureActivity) private var captureActivity
     @ObservedObject private var account = JotringAccount.shared
+    @ObservedObject private var speech = RingSpeech.shared
     @State private var sheet: Sheet?
     @State private var section = NotebookSection.notes
     @State private var target: CollectionDestination?
@@ -431,52 +432,62 @@ struct NotebookView<Settings: View, Ring: View>: View {
         let length = audioOnly ? recordingLengths[item.id] : nil
         let text = displayText(item)
         let match = inSearch && item.id.hasPrefix("saved-image-") ? ScreenshotSearchMatch(text: text, description: item.imageDescription, query: query) : nil
-        return Button { sheet = .editor(item, false) } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text(time)
-                    if let length { Spacer(); Label(length, systemImage: "waveform").monospacedDigit() }
-                }.font(.caption.weight(.medium)).foregroundStyle(IndexStyle.muted)
-                if let match, let session = account.session, notebook.cloudScope == session.scope {
-                    ScreenshotSearchResult(match: match, cacheKey: session.generation + "/" + item.id) {
-                        try await WindowImageTransfer.read(id: item.id, origin: session.origin, token: session.token, session: CloudTransport.shared.session)
-                    }.id(session.generation + item.id)
-                } else if item.id.hasPrefix("saved-image-"), let session = account.session, notebook.cloudScope == session.scope {
-                    HStack(spacing: 12) {
-                        if let capture = SavedCaptureNote(id: item.id, text: text) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(capture.title).font(.headline).lineLimit(2)
-                                Text(capture.annotation.isEmpty ? capture.source : capture.annotation)
-                                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-                            }
-                            .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-                        } else {
-                            preview(text, matching: inSearch ? query : "").lineLimit(4)
-                                .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        ScreenshotThumbnail(cacheKey: session.generation + "/" + item.id, size: CGSize(width: 80, height: 60)) {
+        return VStack(alignment: .leading, spacing: 0) {
+            Button { sheet = .editor(item, false) } label: {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text(time)
+                        if let length { Spacer(); Label(length, systemImage: "waveform").monospacedDigit() }
+                    }.font(.caption.weight(.medium)).foregroundStyle(IndexStyle.muted)
+                    if let match, let session = account.session, notebook.cloudScope == session.scope {
+                        ScreenshotSearchResult(match: match, cacheKey: session.generation + "/" + item.id) {
                             try await WindowImageTransfer.read(id: item.id, origin: session.origin, token: session.token, session: CloudTransport.shared.session)
                         }.id(session.generation + item.id)
+                    } else if item.id.hasPrefix("saved-image-"), let session = account.session, notebook.cloudScope == session.scope {
+                        HStack(spacing: 12) {
+                            if let capture = SavedCaptureNote(id: item.id, text: text) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(capture.title).font(.headline).lineLimit(2)
+                                    Text(capture.annotation.isEmpty ? capture.source : capture.annotation)
+                                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                                }
+                                .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                            } else {
+                                preview(text, matching: inSearch ? query : "").lineLimit(4)
+                                    .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            ScreenshotThumbnail(cacheKey: session.generation + "/" + item.id, size: CGSize(width: 80, height: 60)) {
+                                try await WindowImageTransfer.read(id: item.id, origin: session.origin, token: session.token, session: CloudTransport.shared.session)
+                            }.id(session.generation + item.id)
+                        }
+                    } else {
+                        preview(text, matching: inSearch ? query : "").font(.body).lineSpacing(3).multilineTextAlignment(.leading)
+                            .lineLimit(typeSize.isAccessibilitySize ? nil : 4)
                     }
-                } else {
-                    preview(text, matching: inSearch ? query : "").font(.body).lineSpacing(3).multilineTextAlignment(.leading)
-                        .lineLimit(typeSize.isAccessibilitySize ? nil : 4)
                 }
+                .padding(.horizontal, 18).padding(.vertical, 15)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .shadow(color: .black.opacity(0.035), radius: 6, y: 3)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 18).padding(.vertical, 15)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .shadow(color: .black.opacity(0.035), radius: 6, y: 3)
-            .contentShape(Rectangle())
-        }
-        .accessibilityLabel([item.id.hasPrefix("saved-image-") ? "Screenshot" : nil, match?.title, match?.phrase ?? text, time, length].compactMap { $0 }.joined(separator: ", "))
-        .task(id: audioOnly ? item.id : "") {
-            guard audioOnly, recordingLengths[item.id] == nil,
-                  let path = try? await IndexNoteAudio().recordingPath(id: item.id),
-                  let duration = try? await AVURLAsset(url: URL(fileURLWithPath: path)).load(.duration),
-                  duration.seconds.isFinite, duration.seconds > 0, !Task.isCancelled else { return }
-            let seconds = max(1, Int(duration.seconds.rounded()))
-            recordingLengths[item.id] = String(format: "%d:%02d", seconds / 60, seconds % 60)
+            .accessibilityLabel([item.id.hasPrefix("saved-image-") ? "Screenshot" : nil, match?.title, match?.phrase ?? text, time, length].compactMap { $0 }.joined(separator: ", "))
+            .task(id: audioOnly ? item.id : "") {
+                guard audioOnly, recordingLengths[item.id] == nil,
+                      let path = try? await IndexNoteAudio().recordingPath(id: item.id),
+                      let duration = try? await AVURLAsset(url: URL(fileURLWithPath: path)).load(.duration),
+                      duration.seconds.isFinite, duration.seconds > 0, !Task.isCancelled else { return }
+                let seconds = max(1, Int(duration.seconds.rounded()))
+                recordingLengths[item.id] = String(format: "%d:%02d", seconds / 60, seconds % 60)
+            }
+            if audioOnly, length != nil, speech.needsNotebookRetry(item) {
+                Button(speech.isConfigured ? "Recording saved · Retry" : "Set up transcription") {
+                    if speech.isConfigured { speech.retryNotebook(item) } else { sheet = .transcription }
+                }.frame(minHeight: 44).padding(.leading, 18)
+            } else if let session = account.session, session.scope == notebook.cloudScope,
+                      let question = account.chat.attention?.first(where: { $0.id == item.id })?.question {
+                Button(question) { sheet = .editor(item, false) }.frame(minHeight: 44).padding(.leading, 18)
+            }
         }
         .padding(.bottom, 10)
     }

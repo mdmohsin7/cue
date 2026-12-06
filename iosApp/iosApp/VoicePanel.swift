@@ -387,6 +387,25 @@ final class RingSpeech: ObservableObject {
     private var uploadTime: UIBackgroundTaskIdentifier = .invalid
     private let keyboardStore = UserDefaults(suiteName: "group." + (Bundle.main.bundleIdentifier ?? "") + ".dictation")
 
+    func needsNotebookRetry(_ item: Capture) -> Bool {
+        item.fromRing && item.text.isEmpty && transcribingID != item.id &&
+            (schedule.contains(item.id) || prefs.string(forKey: "voice.audioOutcome." + item.id) == "noSpeech")
+    }
+
+    func retryNotebook(_ item: Capture) {
+        guard needsNotebookRetry(item), Notebook.shared.entries.contains(where: { $0.id == item.id && $0.text.isEmpty }) else { return }
+        let id = item.id
+        let scope = Notebook.shared.cloudScope ?? ""
+        if let owner = prefs.string(forKey: "voice.recordingScope." + id), owner != scope { return }
+        prefs.set(scope, forKey: "voice.recordingScope." + id)
+        prefs.removeObject(forKey: "voice.audioOutcome." + id)
+        prefs.set(["target": "saved"], forKey: "voice.captureRoute." + id)
+        prefs.set(item.created.timeIntervalSince1970, forKey: "voice.audio." + id)
+        schedule.remove(id)
+        persistSchedule()
+        drain()
+    }
+
     private func keyboardIssue(_ message: String) {
         keyboardStore?.set(["message": message, "time": Date().timeIntervalSince1970], forKey: "voice.keyboardIssue")
     }
@@ -1007,6 +1026,7 @@ private struct VocabularySettings: View {
 
 
 struct CalendarPermissionControl: View {
+    var actionTitle = "Add to Calendar"
     var continueSetup: (() -> Void)? = nil
     var addEvent: (() -> Void)? = nil
     @Environment(\.scenePhase) private var phase
@@ -1026,7 +1046,7 @@ struct CalendarPermissionControl: View {
         Group {
             if let addEvent {
                 switch access {
-                case .enabled: Button("Add to Calendar", action: addEvent)
+                case .enabled: Button(actionTitle, action: addEvent)
                 case .restricted: Text("Calendar access is restricted on this iPhone.").font(.footnote)
                 default: Button("Enable Calendar", action: manage).disabled(requesting)
                 }

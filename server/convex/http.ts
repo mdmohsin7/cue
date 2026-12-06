@@ -220,7 +220,8 @@ nativePost("/v1/vocabulary", async (ctx, owner, { rules }) => {
 });
 nativePost("/v1/chat/state", async (ctx, owner) => {
   const {turns,items,lists,archivedLists,older_before}=await ctx.runQuery(internal.chatStore.snapshot,{owner,context:false});
-  return json({turns,items,lists,archivedLists,...(older_before != null && {older_before})});
+  const attention = await ctx.runQuery(internal.capture.attention,{owner});
+  return json({turns,items,lists,archivedLists,...(attention.length && {attention}),...(older_before != null && {older_before})});
 });
 nativePost("/v1/chat/history", async (ctx, owner, {before}) => {
   if (typeof before !== "number" || !Number.isSafeInteger(before) || before <= 0)
@@ -300,6 +301,11 @@ nativePost("/v1/chat/item", async (ctx, owner, {id,done}) => {
   if(r.error==="capacity")return json({error:"Open item limit reached"},409);
   return r.item?json(r.item):json({error:"Item not found"},404);
 });
+nativePost("/v1/chat/save-note", async(ctx,owner,{id})=>{
+  if(typeof id!=="string" || !id || id.length>192) return json({error:"Invalid message"},400);
+  const note = await ctx.runMutation(internal.chatStore.saveReply,{owner,id});
+  return note ? json({id:note}) : json({error:"Message unavailable"},404);
+});
 nativePost("/v1/chat/calendar/saved", async(ctx,owner,{id,device,locale})=>{
   if (typeof id !== "string" || id.length > 192 || typeof device !== "string" || !/^[a-f0-9-]{36}$/i.test(device)) return json({error:"Invalid calendar acknowledgement"},400);
   let language = "en";
@@ -309,15 +315,16 @@ nativePost("/v1/chat/calendar/saved", async(ctx,owner,{id,device,locale})=>{
   const reply = await ctx.runMutation(internal.chatStore.calendarSaved,{owner,id,device,locale:language});
   return reply ? json(reply) : json({error:"Calendar event unavailable on this phone"},409);
 });
-nativePost("/v1/chat", async(ctx,owner,{id,query,timezone,capture:raw,calendar_device:device})=>{
+nativePost("/v1/chat", async(ctx,owner,{id,query,timezone,capture:raw,calendar_device:device,calendar_edits})=>{
   if (device !== undefined && (typeof device !== "string" || !/^[a-f0-9-]{36}$/i.test(device))) return json({error:"Invalid calendar device"},400);
   const capture = parseCapture(raw);
   if (capture === null) return json({error:"Invalid capture reference"}, 400);
   if(typeof id!=="string"||!id.trim()||id.startsWith("capture-")||id.length>192||typeof query!=="string"||!query.trim()||query.length>2000||typeof timezone!=="string"||timezone.length>100||!timezone.trim())return json({error:"Invalid id, message or timezone"},400);
   try{formatter(timezone);}catch{return json({error:"Use an IANA time zone"},400);}
-  const result=await ctx.runAction(internal.chat.respond,{owner,id,query:query.trim(),timezone,capture,...(device && {device})});
+  const result=await ctx.runAction(internal.chat.respond,{owner,id,query:query.trim(),timezone,capture,...(device && {device}),calendarEdits:calendar_edits === true});
   if("reply" in result)return json(result.reply);
   if(result.error==="rate")return json({error:"Try again in a minute"},429);
+  if(result.error==="changed")return json({error:"The last action changed. Review it before asking again."},412);
   if(result.error==="unavailable")return json({error:"The chat model is unavailable. Please retry."},503);
   return json({error:result.error==="id"?"This ID already belongs to another message":"Conversation updated. Retry this message."},409);
 });
