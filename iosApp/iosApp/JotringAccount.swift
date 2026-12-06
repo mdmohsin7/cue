@@ -201,14 +201,21 @@ import UIKit
         let question = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty, question.utf16.count <= 2000 else { throw CloudIssue.server("Enter a message of up to 2,000 characters.") }
         try await synchronize()
-        struct Packet: Encodable { let id, query, timezone: String; let capture: SavedCaptureContext? }
-        let packet = Packet(id: id, query: question, timezone: TimeZone.current.identifier, capture: capture)
+        struct Packet: Encodable { let id, query, timezone, calendar_device: String; let capture: SavedCaptureContext? }
+        let packet = Packet(id: id, query: question, timezone: TimeZone.current.identifier, calendar_device: CaptureCalendar.device, capture: capture)
         let data = try await authenticated("v1/chat", JSONEncoder().encode(packet), account: account)
-        let display = RecallDisplay(turnID: id, question: question, result: try JSONDecoder().decode(RecallAnswer.self, from: data))
+        var reply = try JSONDecoder().decode(RecallAnswer.self, from: data)
+        if let event = reply.calendar, !event.saved, event.device == CaptureCalendar.device {
+            do { reply = try await saveChatCalendar(event, turn: id, account: account) }
+            catch let error as NSError where error.domain == "CueCalendar" || error.domain == EKErrorDomain {
+                reply.answer = error.localizedDescription + " Open this message in Chat to finish adding the event."
+            }
+        }
+        let display = RecallDisplay(turnID: id, question: question, result: reply)
         lastAnswer = display
         ringNotice = nil
         if !chat.turns.contains(where: { $0.id == id }) {
-            chat.turns.append(ChatTurn(id: id, question: question, answer: display.result.answer, sources: display.result.sources,
+            chat.turns.append(ChatTurn(calendar: reply.calendar, id: id, question: question, answer: display.result.answer, sources: display.result.sources,
                                        created_at: Int64(Date().timeIntervalSince1970 * 1000), item_changes: display.result.item_changes))
         }
         do { try await reloadChat() } catch {
@@ -218,6 +225,21 @@ import UIKit
         }
         guard session?.token == account.token else { throw CancellationError() }
         return display
+    }
+
+    @discardableResult
+    func saveChatCalendar(_ event: CaptureCalendarEvent, turn: String, account: CloudSession) async throws -> RecallAnswer {
+        guard session?.generation == account.generation else { throw CancellationError() }
+        try await CaptureCalendar.save(event, scope: account.scope)
+        let language = Locale.preferredLanguages.first ?? "en"
+        let body = try JSONEncoder().encode(["id":turn, "device":CaptureCalendar.device, "locale":language])
+        let data = try await authenticated("v1/chat/calendar/saved", body, account: account)
+        let reply = try JSONDecoder().decode(RecallAnswer.self, from: data)
+        if let index = chat.turns.firstIndex(where: { $0.id == turn }) {
+            chat.turns[index].answer = reply.answer
+            chat.turns[index].calendar = reply.calendar
+        }
+        return reply
     }
 
     func deliverCapture(_ receipt: CaptureReceipt, account: CloudSession, noteID: String? = nil) {

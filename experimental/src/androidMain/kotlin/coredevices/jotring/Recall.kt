@@ -21,7 +21,9 @@ internal object Recall {
     suspend fun ask(ctx: Context, account: CloudAccount, question: String, id: String? = null, capture: JSONObject? = null): JSONObject = withContext(Dispatchers.IO) {
         require(question.isNotBlank()) { "Enter a question about your notes." }
         require(question.trim().length <= 2000) { "Keep your question under 2,001 characters." }
-        if (id != null) saved(ctx)?.takeIf { it.optString("request") == id }?.let { return@withContext it }
+        if (id != null) saved(ctx)?.takeIf {
+            it.optString("request") == id && it.optJSONObject("calendar")?.optBoolean("saved") != false
+        }?.let { return@withContext it }
         if (CloudNotebook.enabled(ctx)) CloudNotebook.sync(ctx, account)
         check(CloudNotebook.active(ctx) == account.owner) { "The signed-in account changed." }
         val reply = ChatStore.send(ctx, account, question, id ?: UUID.randomUUID().toString(), capture)

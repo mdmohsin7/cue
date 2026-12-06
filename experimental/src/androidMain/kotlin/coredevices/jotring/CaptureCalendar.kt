@@ -52,11 +52,11 @@ internal object CaptureCalendar {
 
     class NeedsAttention(message: String) : Exception(message)
 
-    @Synchronized private fun write(ctx: Context, account: CloudAccount, plan: JSONObject) {
+    @Synchronized fun write(ctx: Context, account: CloudAccount, plan: JSONObject) {
         check(CloudAccount.read(ctx)?.scope == account.scope && plan.getString("device") == device(ctx))
         val key = "calendar.saved.${account.owner}.${plan.getString("key")}"
         if (ctx.book().getBoolean(key, false)) return
-        if (!allowed(ctx)) throw NeedsAttention("Calendar access is off. Open the note to enable it.")
+        if (!allowed(ctx)) throw NeedsAttention("Calendar access is off.")
         val resolver = ctx.contentResolver
         val uri = "cue://calendar/${plan.getString("key")}"
         // A process restart between the provider insert and the local commit must
@@ -70,7 +70,7 @@ internal object CaptureCalendar {
                 arrayOf(Calendars.CAL_ACCESS_CONTRIBUTOR.toString()),
                 "${Calendars.IS_PRIMARY} DESC, ${Calendars._ID} ASC")?.use {
                 if (it.moveToFirst()) it.getLong(0) else null
-            } ?: throw NeedsAttention("Add a writable calendar on this phone, then retry from the note.")
+            } ?: throw NeedsAttention("Add a writable calendar on this phone, then try again.")
             val values = ContentValues().apply {
                 put(Events.CALENDAR_ID, calendar)
                 put(Events.TITLE, plan.getString("title"))

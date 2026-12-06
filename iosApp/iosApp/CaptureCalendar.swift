@@ -2,7 +2,7 @@ import EventKit
 import Foundation
 import UIKit
 
-struct CaptureCalendarEvent: Decodable {
+struct CaptureCalendarEvent: Codable {
     let key, title, zone, device: String
     let start, end: Int64
     let all_day, saved: Bool

@@ -160,6 +160,19 @@ private struct Conversation: View {
                                     question(turn.question)
                                     Text(turn.answer).textSelection(.enabled).font(.body).lineSpacing(4)
                                         .frame(maxWidth: .infinity, alignment: .leading)
+                                    if let event = turn.calendar, !event.saved, event.device == CaptureCalendar.device {
+                                        Text(event.displayDate).font(.subheadline).foregroundStyle(.secondary)
+                                        CalendarPermissionControl(addEvent: {
+                                            guard !sending else { return }
+                                            sending = true
+                                            message = ""
+                                            Task { @MainActor in
+                                                defer { sending = false }
+                                                do { try await account.saveChatCalendar(event, turn: turn.id, account: session) }
+                                                catch { message = error.localizedDescription }
+                                            }
+                                        }).disabled(sending)
+                                    }
                                     ForEach(turn.item_changes ?? []) { change in
                                         let current = account.chat.items.first { $0.id == change.id }
 

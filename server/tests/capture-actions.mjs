@@ -21,7 +21,7 @@ async function until(fn) {
   }
   throw Error("Timed out awaiting capture state");
 }
-test("linked actions recover from real inference failures, validate ownership, and stay invalid after edits or deletion", async () => {
+test("linked actions recover from real inference failures, validate ownership, and stay invalid after edits or deletion", async t => {
   const fixtures = new Map();
   let summaryCalls = 0;
   const server = createServer(async (req, res) => {
@@ -52,6 +52,10 @@ test("linked actions recover from real inference failures, validate ownership, a
       value = {allowed:f?.allowed === true};
     else if (system.startsWith("Verify each proposed action"))
       value = { allowed: f?.allowed !== false || !!input.clarification?.length };
+    else if (system.startsWith("Classify") && f?.chat) {
+      if (f.pending) assert.equal(input.pending, f.pending);
+      value = f.chat;
+    }
     else if (system.startsWith("Classify") && input.message === "At five tomorrow")
       value = { intent: "change", ops: [{ action: "add", title: "Reply to Eric", list: "Reminders",
         due_local: new Date(Date.now()+86400000).toISOString().slice(0,10)+"T17:00" }] };
@@ -126,6 +130,45 @@ test("linked actions recover from real inference failures, validate ownership, a
     await post("/v1/notes/calendar/saved", ack, calendarUser.token);
     await sync(capture, calendarUser.token);
     assert.equal((await state(capture.id,calendarUser.token)).calendar.saved,true);
+    await t.test("mobile Chat clarifies, schedules once, and confirms only the owning phone’s save", async () => {
+      const question = "Schedule lunch with Maya on Friday";
+      const followup = "One PM";
+      fixtures.set(question, {allowed:true, chat:{request:"calendar",question:"What time on Friday?"}});
+      fixtures.set(followup, {pending:question, chat:{request:"calendar",continues_pending:true,event:{
+        title:"Lunch with Maya", start_local:"2031-06-06T13:00", end_local:null, all_day:false}}});
+      const chat = {id:randomUUID(), query:question, timezone:"Asia/Tokyo", calendar_device:recordingDevice};
+      assert.equal((await post("/v1/chat",chat,calendarUser.token)).answer,"What time on Friday?");
+      const follow = {...chat,id:randomUUID(),query:followup};
+      const eventReply = await post("/v1/chat",follow,calendarUser.token);
+      assert.equal(eventReply.calendar.saved,false);
+      assert.equal(eventReply.calendar.start,Date.parse("2031-06-06T04:00Z"));
+      assert.deepEqual((await post("/v1/chat",follow,calendarUser.token)).calendar,eventReply.calendar);
+      const chatReceipt = {id:follow.id,device:recordingDevice,locale:"ja-JP"};
+      await post("/v1/chat/calendar/saved", chatReceipt, b.token, 409);
+      await post("/v1/chat/calendar/saved", {...chatReceipt,device:randomUUID()}, calendarUser.token,409);
+      const added = await post("/v1/chat/calendar/saved",chatReceipt,calendarUser.token);
+      assert.equal(added.calendar.saved,true);
+      assert.match(added.answer,/Lunch with Maya/);
+      assert.match(added.answer,/13:00/);
+      assert.deepEqual(await post("/v1/chat/calendar/saved",chatReceipt,calendarUser.token), added);
+      assert.equal((await post("/v1/chat",follow,calendarUser.token)).answer,added.answer);
+      const timeline = await post("/v1/chat/state",{},calendarUser.token);
+      assert.equal(timeline.turns.filter(t=>t.calendar).length,1);
+      assert.equal(timeline.turns.at(-1).answer,added.answer);
+      assert.deepEqual(timeline.items,[]);
+      const holiday = "Add a holiday to my calendar on June 8";
+      fixtures.set(holiday, {allowed:true, chat:{request:"calendar",event:{
+        title:"Holiday",start_local:"2031-06-08",all_day:true}}});
+      const legacy = await post("/v1/chat",{id:randomUUID(),query:holiday,timezone:"Asia/Tokyo"},calendarUser.token);
+      assert.equal(legacy.calendar, undefined);
+      const allDay = await post("/v1/chat",{...chat,id:randomUUID(),query:holiday},calendarUser.token);
+      assert.equal(allDay.calendar.all_day,true);
+      const hypothetical = "What if I asked you to book lunch on Friday?";
+      fixtures.set(hypothetical, {allowed:false,chat:{request:"calendar",event:{
+        title:"Lunch",start_local:"2031-06-06T13:00",all_day:false}}});
+      const declined = await post("/v1/chat",{...chat,id:randomUUID(),query:hypothetical},calendarUser.token);
+      assert.equal(declined.calendar,undefined);
+    });
     const note = {id:randomUUID(), text:"Ship on Monday", created_at:Date.now(), updated_at:Date.now(), deleted:false};
     const firstPage = await sync(note);
     const secondSession = await session(site, a.user);

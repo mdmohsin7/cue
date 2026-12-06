@@ -9,7 +9,7 @@ import {
 import type { Doc } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { cancelPending, capacityMessage } from "./capture";
-import { chatMode, itemChange, source, reminderDraft } from "./schema";
+import { chatMode, itemChange, source, reminderDraft, calendarEvent } from "./schema";
 
 function item(row: Doc<"chatItems">) {
   const sourceNote = row.sourceNote ?? row.captureSource;
@@ -22,11 +22,16 @@ function item(row: Doc<"chatItems">) {
     done: row.done,
   };
 }
+function turnCalendar(row: Doc<"chatTurns">) {
+  return row.calendarPlan && row.calendarDevice ? { calendar: { ...row.calendarPlan,
+    key: "chat-" + row._id, device: row.calendarDevice, saved: !!row.calendarSaved } } : {};
+}
 function result(row: Doc<"chatTurns">) {
   return {
     answer: row.answer,
     sources: row.sources,
     mode: row.mode,
+    ...turnCalendar(row),
     item_changes: row.item_changes ?? [],
   };
 }
@@ -62,7 +67,7 @@ async function getItems(ctx: QueryCtx, owner: string) {
 }
 const historyPageSize = 40;
 function serializeTurn(row: Doc<"chatTurns">) {
-  return { id: row.id, question: row.question, answer: row.answer, sources: row.sources,
+  return { id: row.id, question: row.question, answer: row.answer, sources: row.sources, ...turnCalendar(row),
     item_changes: row.item_changes ?? [], created_at: row.created_at };
 }
 function historyPage(rows: Doc<"chatTurns">[]) {
@@ -96,6 +101,7 @@ export const snapshot = internalQuery({
       lists: namedLists.filter(row => !row.archived).map(row => row.name),
       archivedLists: namedLists.filter(row => row.archived).map(row => row.name),
       pending: rows[0]?.pending ?? "",
+      calendarAnchor: rows[0]?.calendarAnchor,
       pendingDay: rows[0]?.reminderDraft?.suggested_due,
       pendingCapture: rows[0]?.reminderDraft ? rows[0]?._id : undefined,
     };
@@ -172,6 +178,9 @@ export const commit = internalMutation({
     mode: chatMode,
     operations: v.array(op),
     pending: v.optional(v.string()),
+    calendarAnchor: v.optional(v.object({at:v.number(), zone:v.string()})),
+    calendarPlan: v.optional(calendarEvent),
+    calendarDevice: v.optional(v.string()),
     reminderDraft: v.optional(reminderDraft),
     captureSource: v.optional(v.string()),
     resolves: v.optional(v.id("chatTurns")),
@@ -274,7 +283,7 @@ export const commit = internalMutation({
         item_changes: [...(parent.item_changes ?? []), ...item_changes.filter(change => change.due_at !== null && !change.removed)] });
     }
     const sequence = await revision(ctx, owner, previous);
-    await ctx.db.insert("chatTurns", {
+    const turnID = await ctx.db.insert("chatTurns", {
       owner,
       id,
       question,
@@ -283,14 +292,22 @@ export const commit = internalMutation({
       sequence,
       created_at: now,
     });
-    return {
-      reply: {
-        answer: reply.answer,
-        sources: reply.sources,
-        mode: reply.mode,
-        item_changes,
-      },
-    };
+    return {reply: result((await ctx.db.get(turnID))!)};
+  },
+});
+export const calendarSaved = internalMutation({
+  args: { owner: v.string(), id: v.string(), device: v.string(), locale: v.string() },
+  handler: async (ctx, {owner, id, device, locale}) => {
+    const row = await ctx.db.query("chatTurns").withIndex("by_owner_id", q => q.eq("owner", owner).eq("id", id)).unique();
+    if (!row?.calendarPlan || row.calendarDevice !== device) return null;
+    if (row.calendarSaved) return result(row);
+    const event = row.calendarPlan;
+    const label = new Intl.DateTimeFormat(locale, {timeZone: event.all_day ? "UTC" : event.zone,
+      dateStyle: "full", ...(event.all_day ? {} : {timeStyle: "short"})}).format(event.start);
+    const answer = "Added to Calendar · " + event.title + " · " + label + (event.all_day ? " · All day" : "");
+    await ctx.db.patch(row._id, {answer, calendarSaved: true});
+    await revision(ctx, owner, await book(ctx, owner));
+    return result({...row, answer, calendarSaved:true});
   },
 });
 // Commit the model result and the processed flag together, even when an upload is retried.

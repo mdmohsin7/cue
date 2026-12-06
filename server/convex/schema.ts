@@ -30,6 +30,8 @@ export default defineSchema({
   chatBooks: defineTable({owner:v.string(), revision:v.number()}).index("by_owner", ["owner"]),
   chatTurns: defineTable({
     owner:v.string(), id:v.string(), question:v.string(), answer:v.string(), sources:v.array(source),
+    calendarAnchor: v.optional(v.object({at:v.number(), zone:v.string()})),
+    calendarPlan: v.optional(calendarEvent), calendarDevice: v.optional(v.string()), calendarSaved: v.optional(v.boolean()),
     item_changes:v.optional(v.array(itemChange)), mode:chatMode, created_at:v.number(), sequence:v.number(), pending:v.optional(v.string()), reminderDraft:v.optional(reminderDraft),
   }).index("by_owner_id", ["owner","id"]).index("by_owner_sequence", ["owner","sequence"]),
   namedLists: defineTable({

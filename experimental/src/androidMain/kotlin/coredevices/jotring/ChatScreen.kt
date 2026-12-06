@@ -221,6 +221,30 @@ private data class ChatWindow(val turns: List<JSONObject>, val before: Long?, va
                         }
                         if (local != null) openNote(local) else sources = it
                     }
+                    val event = turn.optJSONObject("calendar")
+                    if (event != null && !event.getBoolean("saved") && event.getString("device") == CaptureCalendar.device(ctx)) {
+                        Text(CaptureCalendar.displayDate(ctx, event), style = MaterialTheme.typography.bodySmall)
+                        var saving by remember { mutableStateOf(false) }
+                        CalendarPermissionControl(busy = saving, addEvent = {
+                            if (!saving) {
+                                saving = true
+                                work.launch {
+                                    try {
+                                        val turnId = turn.getString("id")
+                                        val result = ChatStore.saveChatCalendar(ctx, account, turnId, event)
+                                        history = history.copy(turns = history.turns.map {
+                                            if (it.getString("id") == turnId) JSONObject(it.toString())
+                                                .put("answer", result.getString("answer")).put("calendar", result.getJSONObject("calendar"))
+                                            else it
+                                        })
+                                        ChatStore.refresh(ctx, account)
+                                    } catch (c: CancellationException) { throw c }
+                                    catch (e: Exception) { error = e.localizedMessage ?: "Couldn’t save the event." }
+                                    finally { saving = false }
+                                }
+                            }
+                        })
+                    }
                     for (change in turn.optJSONArray("item_changes")?.records().orEmpty()) {
                         val item = change.optString("id")
                         val current = entries.firstOrNull { it.optString("id") == item }

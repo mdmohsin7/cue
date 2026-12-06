@@ -268,6 +268,8 @@ test("persistent chat, retries, grounding, explicit actions and owner isolation"
     assert.deepEqual(await post("/v1/chat/state", {}, b.token), {
       turns: [],
       items: [],
+      lists: [],
+      archivedLists: [],
     });
     const create = {
       id: randomUUID(),

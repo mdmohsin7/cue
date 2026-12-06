@@ -300,12 +300,22 @@ nativePost("/v1/chat/item", async (ctx, owner, {id,done}) => {
   if(r.error==="capacity")return json({error:"Open item limit reached"},409);
   return r.item?json(r.item):json({error:"Item not found"},404);
 });
-nativePost("/v1/chat", async(ctx,owner,{id,query,timezone,capture:raw})=>{
+nativePost("/v1/chat/calendar/saved", async(ctx,owner,{id,device,locale})=>{
+  if (typeof id !== "string" || id.length > 192 || typeof device !== "string" || !/^[a-f0-9-]{36}$/i.test(device)) return json({error:"Invalid calendar acknowledgement"},400);
+  let language = "en";
+  if (typeof locale === "string" && locale.length <= 100) {
+    try { language = Intl.getCanonicalLocales(locale)[0] || "en"; } catch { /* Use default formatting. */ }
+  }
+  const reply = await ctx.runMutation(internal.chatStore.calendarSaved,{owner,id,device,locale:language});
+  return reply ? json(reply) : json({error:"Calendar event unavailable on this phone"},409);
+});
+nativePost("/v1/chat", async(ctx,owner,{id,query,timezone,capture:raw,calendar_device:device})=>{
+  if (device !== undefined && (typeof device !== "string" || !/^[a-f0-9-]{36}$/i.test(device))) return json({error:"Invalid calendar device"},400);
   const capture = parseCapture(raw);
   if (capture === null) return json({error:"Invalid capture reference"}, 400);
   if(typeof id!=="string"||!id.trim()||id.startsWith("capture-")||id.length>192||typeof query!=="string"||!query.trim()||query.length>2000||typeof timezone!=="string"||timezone.length>100||!timezone.trim())return json({error:"Invalid id, message or timezone"},400);
   try{formatter(timezone);}catch{return json({error:"Use an IANA time zone"},400);}
-  const result=await ctx.runAction(internal.chat.respond,{owner,id,query:query.trim(),timezone,capture});
+  const result=await ctx.runAction(internal.chat.respond,{owner,id,query:query.trim(),timezone,capture,...(device && {device})});
   if("reply" in result)return json(result.reply);
   if(result.error==="rate")return json({error:"Try again in a minute"},429);
   if(result.error==="unavailable")return json({error:"The chat model is unavailable. Please retry."},503);

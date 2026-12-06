@@ -61,7 +61,8 @@ struct RecallSource: Codable, Identifiable {
     let created_at: Int64
 }
 struct RecallAnswer: Codable {
-    let answer: String
+    var calendar: CaptureCalendarEvent? = nil
+    var answer: String
     let sources: [RecallSource]
     let mode: String
     var item_changes: [ChatItemChange]? = nil
@@ -74,9 +75,10 @@ struct RecallDisplay: Codable, Identifiable {
 }
 
 struct ChatTurn: Codable, Identifiable {
+    var calendar: CaptureCalendarEvent? = nil
     let id: String
     let question: String
-    let answer: String
+    var answer: String
     let sources: [RecallSource]
     let created_at: Int64
     var item_changes: [ChatItemChange]? = nil

@@ -77,7 +77,7 @@ class CaptureConfirmation(ctx: Context, params: WorkerParameters) : CoroutineWor
                         CaptureCalendar.save(ctx, account, id, event)
                         CaptureCalendar.savedReceipt(ctx, event)
                     } catch (e: CaptureCalendar.NeedsAttention) {
-                        CaptureCalendar.receipt(event, false, e.message.orEmpty())
+                        CaptureCalendar.receipt(event, false, e.message.orEmpty() + " Open the note to retry.")
                     }
                 }
                 val state = actions.getString("state")
