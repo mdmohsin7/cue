@@ -7,6 +7,8 @@ import io.ktor.client.engine.mock.*
 import io.ktor.client.request.HttpRequestData
 import io.ktor.http.*
 import io.ktor.http.content.TextContent
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
 import kotlin.test.*
@@ -32,12 +34,123 @@ class JotringAgentTest {
 
     private fun now() = Clock.System.now().toEpochMilliseconds()
 
+    private fun HttpRequestData.json() = Json.parseToJsonElement((body as TextContent).text).jsonObject
+
+    @Test fun liveStatusIsOptInAndSeparateFromTranscriptDelivery() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val unblock = CompletableDeferred<Unit>()
+        val http = HttpClient(MockEngine) {
+            engine {
+                this.dispatcher = dispatcher
+                addHandler { request ->
+                    requests += request
+                    if (request.json()["stage"] == JsonPrimitive("click")) {
+                        unblock.await()
+                        respond("", HttpStatusCode.ServiceUnavailable)
+                    } else respond("", HttpStatusCode.OK)
+                }
+            }
+        }
+        val live = JotringAgent(secrets, settings, http, backgroundScope)
+        live.configure(address, "sample")
+        assertFalse(live.liveStatusEnabled())
+        live.report("recording")
+        live.setLiveStatus(true)
+        val released = now()
+        live.report("click", clicks = 1, released = released - 60_000)
+        live.report("click", clicks = 2, released = released)
+        live.reportCapture("recording", null)
+        live.reportCapture("receiving", null)
+        live.reportCapture("transcribing", "private-id")
+        live.reportCapture("transcribed", "private-id")
+        testScheduler.runCurrent()
+        assertEquals(1, requests.size)
+        val click = requests.single().json()
+        assertEquals(2, click.getValue("click_count").jsonPrimitive.int)
+        assertEquals(released, click.getValue("released_at_ms").jsonPrimitive.long)
+        // A slow or failing status request must not delay the actual transcript.
+        assertEquals("Sent to webhook", live.send("private-id", "Private message", live.targetAt(now())))
+        val transcript = requests.last()
+        assertEquals(buildJsonObject { put("text", "Private message") }, transcript.json())
+        val id = assertNotNull(transcript.headers["X-Cue-Recording-Id"])
+        unblock.complete(Unit)
+        testScheduler.runCurrent()
+        val updates = requests.filter { it !== transcript }.map { it.json() }
+        assertEquals(listOf("click", "recording", "receiving", "transcribing", "transcribed", "sending", "sent"),
+            updates.map { it.getValue("stage").jsonPrimitive.content })
+        assertEquals((1..7).toList(), updates.map { it.getValue("sequence").jsonPrimitive.int })
+        assertEquals(1, updates.map { it.getValue("stream_id") }.distinct().size)
+        assertTrue(updates.drop(3).all { it["recording_id"] == JsonPrimitive(id) })
+        assertTrue(updates.all { it["event"] == JsonPrimitive("ring.status") &&
+            "text" !in it && "audio" !in it && "private-id" !in it.toString() })
+        assertTrue(requests.all { it.headers[HttpHeaders.Authorization] == "Bearer sample" && it.url.toString() == address })
+        assertEquals(requests.size, requests.map { it.headers["Idempotency-Key"] }.distinct().size)
+        http.close()
+    }
+
+    @Test fun transcriptFailuresAreReportedAndSuccessfulRetriesAreDeduplicated() = runTest {
+        val dispatch = StandardTestDispatcher(testScheduler)
+        val http = HttpClient(MockEngine) {
+            engine {
+                dispatcher = dispatch
+                addHandler { request ->
+                    requests += request
+                    if (request.json()["event"] != null) respond("", HttpStatusCode.OK)
+                    else when (requests.count { "text" in it.json() }) {
+                        1 -> respond("", HttpStatusCode.Unauthorized)
+                        2 -> error("connection lost")
+                        else -> respond("", HttpStatusCode.Accepted)
+                    }
+                }
+            }
+        }
+        val live = JotringAgent(secrets, settings, http, backgroundScope)
+        live.configure(address, "")
+        live.setLiveStatus(true)
+        assertContains(live.send("clip", "post", null), "rejected")
+        assertContains(live.send("clip", "post", null), "unconfirmed")
+        repeat(2) { assertEquals("Sent to webhook", live.send("clip", "post", null)) }
+        testScheduler.runCurrent()
+        assertEquals(listOf("sending", "rejected", "sending", "unconfirmed", "sending", "sent"),
+            requests.mapNotNull { it.json()["stage"]?.jsonPrimitive?.content })
+        assertEquals(3, requests.count { "text" in it.json() })
+        http.close()
+    }
+
+    @Test fun queuedActivityCannotFollowChangedCredentialsOrConsent() = runTest {
+        val live = JotringAgent(secrets, settings, client, backgroundScope)
+        live.configure(address, "")
+        live.setLiveStatus(true)
+        live.setGesture(false)
+        assertTrue(live.liveStatusEnabled())
+        live.report("recording")
+        live.setLiveStatus(false)
+        live.setLiveStatus(true)
+        live.report("receiving")
+        live.configure(address, "replacement")
+        assertFalse(live.liveStatusEnabled())
+        live.setLiveStatus(true)
+        live.report("idle")
+        live.configure("https://example.org/other", "")
+        assertFalse(live.liveStatusEnabled())
+        live.setLiveStatus(true)
+        testScheduler.runCurrent()
+        assertTrue(requests.isEmpty())
+        live.disconnect()
+        assertFalse(live.liveStatusEnabled())
+        for (host in listOf("api.anthropic.com", "api2.cursor.sh")) {
+            live.configure("https://$host/trigger", "")
+            assertFailsWith<IllegalArgumentException> { live.setLiveStatus(true) }
+        }
+    }
+
     @Test fun postContainsOnlyTranscriptAndDeduplicatesAcrossRestarts() = runTest {
         agent.configure(address, "sample")
         val target = assertNotNull(agent.targetAt(now()))
         code = HttpStatusCode.NoContent
         assertEquals("Sent to webhook", agent.send("clip", "  Add tea  ", target))
         val first = requests.single()
+        assertNull(first.headers["X-Cue-Recording-Id"])
         assertEquals(HttpMethod.Post, first.method)
         assertEquals(address, first.url.toString())
         assertEquals("Bearer sample", first.headers[HttpHeaders.Authorization])

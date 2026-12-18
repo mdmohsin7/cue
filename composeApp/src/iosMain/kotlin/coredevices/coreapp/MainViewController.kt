@@ -74,6 +74,10 @@ class IndexAgent {
     @Throws(Exception::class) suspend fun title() = service.title()
     private val service get() = coredevices.jotring.jotringAgent
     @Throws(Exception::class) suspend fun storedEndpoint() = service.storedEndpoint()
+    fun supportsLiveStatus(endpoint: String) = service.supportsLiveStatus(endpoint)
+    @Throws(Exception::class) suspend fun liveStatusEnabled() = service.liveStatusEnabled()
+    @Throws(Exception::class) suspend fun setLiveStatus(enabled: Boolean) = service.setLiveStatus(enabled)
+    fun reportRingStatus(stage: String, clip: String?) = service.reportCapture(stage, clip)
     @Throws(Exception::class) suspend fun saveWebhook(endpoint: String, token: String) = service.configure(endpoint, token)
     @Throws(Exception::class) suspend fun removeWebhook() = service.disconnect()
     @Throws(Exception::class) suspend fun setAskGesture(scope: String?) = service.setAskGesture(scope)

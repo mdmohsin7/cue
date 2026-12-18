@@ -40,6 +40,29 @@ Click once, then immediately hold the ring while speaking. The transcript is sav
 
 If Grok Bot is installed and signed in on your phone, open a note and choose **Draft in Grok Bot**. It opens your primary bot with up to 1,000 characters ready for you to review and send. Grok Bot requires an empty composer and a primary bot. [Grok Bot deep links](https://docs.x.ai/grok-bot/deep-links)
 
+### Live ring status
+
+Save a custom webhook, then turn on **Settings → Webhook → Live ring status**. It's off by default. The phone sends a separate HTTPS POST to the same endpoint for each observed stage, using the same bearer token. This covers all ring activity, even when the transcript stays in Cue. Changing the URL or token turns updates off.
+
+Route requests with `event == "ring.status"` to your status display. Only trigger your automation for requests containing `text`. Leave status off for receivers that run an action on every POST.
+
+```json
+{"event":"ring.status","stage":"click","click_count":2,"released_at_ms":1780000000120,"timestamp_ms":1780000000480,"stream_id":"b39e1467-0b0c-4753-b185-c7bf589e359b","sequence":1}
+```
+
+| Stage | Meaning |
+| --- | --- |
+| `click` | A confirmed single, double or triple click. Only clicks include `click_count` and `released_at_ms`. |
+| `recording`, `receiving` | The ring is recording or the phone is receiving audio. |
+| `transcribing`, `transcribed` | A transcription attempt started or produced text. |
+| `no_speech`, `transcription_failed`, `cancelled` | The attempt ended without a transcript. A retry can start another attempt. |
+| `idle` | The phone's recording indicator cleared. Webhook delivery may still be pending. |
+| `sending`, `sent`, `rejected`, `unconfirmed` | The transcript POST started, received a 2xx, received another HTTP status, or ended without confirmation. |
+
+Status requests contain no audio or transcript. Use `timestamp_ms` for the phone's observation time in Unix milliseconds and `sequence` to order events within one `stream_id`. From transcription onward, match the opaque `recording_id` to the transcript's `X-Cue-Recording-Id` header. The transcript body stays `{"text":"…"}`.
+
+Return a 2xx quickly. Delivery is best effort. The phone skips stale updates and never retries them. The transcript travels independently and may arrive ahead of a status update. Your display should clear stale indicators if the phone goes offline.
+
 ### Optional webhook recipes
 
 - **Grok Bot**. On desktop, ask your bot to create a webhook-triggered routine that acts on the request in the JSON field `text`. Open the routine, copy **POST to** into the Cue webhook URL and **key** into the bearer token field. Once a request is accepted, the bot runs it and posts the result in its own chat. [Grok Bot webhook instructions](https://docs.x.ai/grok-bot/skills-routines-and-automations#webhooks)

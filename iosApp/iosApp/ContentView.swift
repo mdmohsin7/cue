@@ -405,8 +405,10 @@ final class RingHold: ObservableObject {
         if next != .recording { dictationTarget = nil }
         if capture != next {
             capture = next
+            if next != .transcribing { IndexAgent().reportRingStatus(stage: next.rawValue, clip: nil) }
             reportCapture(next)
         } else if next == .recording && lastPublishedHold != evidence.holdStartedAt {
+            IndexAgent().reportRingStatus(stage: next.rawValue, clip: nil)
             reportCapture(next)
         } else if let sent = lastPublishedDeadline, sent - now < 1, deadline > sent {
             reportCapture(next)

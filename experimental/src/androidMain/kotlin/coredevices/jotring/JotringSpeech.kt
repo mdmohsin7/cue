@@ -163,17 +163,26 @@ class JotringSpeech(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
         if (prefs.getString("clip.$id", null) != "ready") {
             val provider = SpeechProvider.selected(ctx)
             if (!provider.configured(ctx)) return@withContext Result.success()
-            if (!recordingFile(ctx, id).isFile) return@withContext Result.failure()
+            if (!recordingFile(ctx, id).isFile) {
+                jotringAgent.report("transcription_failed", id)
+                return@withContext Result.failure()
+            }
             val file = try {
                 speechFile(ctx, id)
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) {
                 issue(ctx, id, "Couldn’t prepare this recording for transcription.")
+                jotringAgent.report("transcription_failed", id)
                 return@withContext Result.retry()
             }
             CaptureState.transcribing(id, true, pressed)
+            jotringAgent.report("transcribing", id)
+            var outcome = "transcription_failed"
             try {
-                if (SpeechProvider.selected(ctx) != provider) return@withContext Result.retry()
+                if (SpeechProvider.selected(ctx) != provider) {
+                    outcome = "cancelled"
+                    return@withContext Result.retry()
+                }
                 val owner = prefs.getString("cloud.owner.$id", null)
                     ?: prefs.getString("speech.vocabulary.$id", "")?.takeIf { it.isNotEmpty() }
                 val words = if (provider == SpeechProvider.Hosted) {
@@ -193,8 +202,20 @@ class JotringSpeech(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
                     response.getString("text")
                 } else provider.transcribe(ctx, file, owner)
                 ensureActive()
-                if (SpeechProvider.selected(ctx) != provider) return@withContext Result.retry()
-                entry = transcribed(ctx, id, words) ?: return@withContext Result.success()
+                if (SpeechProvider.selected(ctx) != provider) {
+                    outcome = "cancelled"
+                    return@withContext Result.retry()
+                }
+                val result = transcribed(ctx, id, words)
+                outcome = when {
+                    words.isBlank() -> "no_speech"
+                    result == null -> "cancelled"
+                    else -> "transcribed"
+                }
+                entry = result ?: return@withContext Result.success()
+            } catch (cancel: CancellationException) {
+                outcome = "cancelled"
+                throw cancel
             } catch (failure: SpeechProvider.HttpFailure) {
                 issue(ctx, id, failure.message.orEmpty())
                 return@withContext if (failure.code == 429 || failure.code >= 500) Result.retry() else Result.failure()
@@ -204,7 +225,10 @@ class JotringSpeech(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
             } catch (_: java.io.IOException) {
                 issue(ctx, id, "Couldn’t finish transcription. Your recording is saved.")
                 return@withContext Result.retry()
-            } finally { CaptureState.transcribing(id, false) }
+            } finally {
+                jotringAgent.report(outcome, id)
+                CaptureState.transcribing(id, false)
+            }
         }
         if (!prefs.contains("audio.$id")) return@withContext Result.success()
         val target = prefs.getString("agent.$id", null)

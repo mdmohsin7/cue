@@ -561,6 +561,7 @@ final class RingSpeech: ObservableObject {
             return
         }
         transcribingID = id
+        IndexAgent().reportRingStatus(stage: "transcribing", clip: id)
         isTranscribing = true
         keyboardStore?.removeObject(forKey: "voice.keyboardIssue")
         uploadTime = UIApplication.shared.beginBackgroundTask(withName: "Index ring dictation") { [weak self] in
@@ -572,7 +573,7 @@ final class RingSpeech: ObservableObject {
                     prefs.removeObject(forKey: "voice.captureRoute." + id)
                     prefs.set("missingFile", forKey: outcome)
                     prefs.removeObject(forKey: slot)
-                    finishPreparation()
+                    finishPreparation("transcription_failed")
                     return
                 }
                 guard provider == service else { finishPreparation(); return }
@@ -587,6 +588,7 @@ final class RingSpeech: ObservableObject {
                     } else { text = try await service.transcribeLocally(wav, vocabulary: Vocabulary.rules(scope)) }
                     guard provider == service else { finishPreparation(); return }
                     saveTranscript(text, id: id, slot: slot, hosted: service == .hosted, notebook: notebook)
+                    finishPreparation("transcribed")
                 } catch TranscriptionFailure.noSpeech {
                     guard provider == service else { finishPreparation(); return }
                     let wasPhoneDictation = prefs.dictionary(forKey: "voice.captureRoute." + id)?["target"] as? String == "phone"
@@ -594,8 +596,8 @@ final class RingSpeech: ObservableObject {
                     prefs.set("noSpeech", forKey: outcome)
                     prefs.removeObject(forKey: slot)
                     if wasPhoneDictation { keyboardIssue(TranscriptionFailure.noSpeech.message) }
+                    finishPreparation("no_speech")
                 }
-                finishPreparation()
             } catch {
                 guard provider == service else { finishPreparation(); return }
                 let failure = error as NSError
@@ -604,7 +606,7 @@ final class RingSpeech: ObservableObject {
                 issue = service == .hosted ? error.localizedDescription : "Recording saved. Transcription will retry automatically."
                 schedule.deferRecording(id, now: Date().timeIntervalSince1970)
                 persistSchedule()
-                finishPreparation()
+                finishPreparation("transcription_failed")
             }
         }
     }
@@ -642,7 +644,8 @@ final class RingSpeech: ObservableObject {
         VoiceDispatch.shared.drain()
     }
 
-    private func finishPreparation() {
+    private func finishPreparation(_ outcome: String = "cancelled") {
+        if let id = transcribingID { IndexAgent().reportRingStatus(stage: outcome, clip: id) }
         if let id = transcribingID, prefs.object(forKey: "voice.audio." + id) == nil {
             schedule.remove(id)
             persistSchedule()
@@ -896,6 +899,7 @@ struct AgentSettings: View {
     @State private var busy = false
     @State private var loaded = false
     @State private var confirmingRemoval = false
+    @State private var liveStatus = false
     @State private var issue: String?
     @FocusState private var field: Field?
     private enum Field { case url, token }
@@ -924,6 +928,14 @@ struct AgentSettings: View {
                         if !savedAddress.isEmpty && savedAddress == address {
                             Text("Leave blank to keep the saved token.")
                         }
+                    }.listRowBackground(IndexStyle.surface)
+                }
+                if !editing && IndexAgent().supportsLiveStatus(endpoint: savedAddress) {
+                    Section {
+                        Toggle("Live ring status", isOn: Binding(get: { liveStatus }, set: setLiveStatus))
+                            .tint(.green)
+                    } footer: {
+                        Text("Send clicks and recording stages for all ring activity. Each update is a separate request and can trigger an automation.")
                     }.listRowBackground(IndexStyle.surface)
                 }
                 if !savedAddress.isEmpty {
@@ -965,11 +977,25 @@ struct AgentSettings: View {
         do {
             let service = IndexAgent()
             savedAddress = try await service.storedEndpoint()
+            liveStatus = (try await service.liveStatusEnabled()).boolValue
             address = savedAddress
             editing = (try await service.title()).isEmpty
             loaded = true
             issue = nil
         } catch { issue = "Couldn’t load the webhook." }
+    }
+
+    private func setLiveStatus(_ enabled: Bool) {
+        guard !busy else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                try await IndexAgent().setLiveStatus(enabled: enabled)
+                liveStatus = enabled
+                issue = nil
+            } catch { issue = "Couldn’t update live ring status." }
+        }
     }
 
     private func update(remove: Bool = false) {
@@ -987,6 +1013,7 @@ struct AgentSettings: View {
                     address = address.trimmingCharacters(in: .whitespacesAndNewlines)
                 }
                 savedAddress = address
+                liveStatus = (try await IndexAgent().liveStatusEnabled()).boolValue
                 editing = remove
                 token = ""
                 issue = nil

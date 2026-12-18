@@ -53,6 +53,12 @@ internal object CaptureState : KoinComponent {
         started = true
         val ctx = context.applicationContext
         scope.launch {
+            activity.dropWhile { it == "idle" }.collect { stage ->
+                // Speech workers report their own transitions with a recording ID.
+                if (stage != "transcribing") jotringAgent.report(stage)
+            }
+        }
+        scope.launch {
             get<Preferences>().ringPaired.collectLatest { id ->
                 radio.value = "idle"
                 press.value = null

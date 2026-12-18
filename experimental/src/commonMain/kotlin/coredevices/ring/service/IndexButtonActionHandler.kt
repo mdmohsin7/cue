@@ -135,6 +135,9 @@ class IndexButtonActionHandler(
             val presses = event.sequence.trim().parseAsButtonSequence()
             val released = event.releaseTimestamp?.toEpochMilliseconds()
             val command = MacRingCommand.fromSequence(event.sequence)
+            if (command != null && released != null) {
+                coredevices.jotring.jotringAgent.report("click", clicks = presses.size, released = released)
+            }
             val mediaRouting = command != null && phoneMediaRoutingEnabled()
             if (mediaRouting && (released == null || Clock.System.now().toEpochMilliseconds() - released !in -250L..6000L)) {
                 return@collect // Recovered recordings must never control today's player.

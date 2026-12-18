@@ -8,7 +8,9 @@ import io.ktor.client.request.*
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.*
 import io.ktor.util.sha1
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -37,13 +39,93 @@ val jotringAgent by lazy {
 class JotringAgent internal constructor(
     private val secrets: IntegrationTokenStorage,
     private val settings: Settings,
-    private val client: HttpClient
+    private val client: HttpClient,
+    private val statusScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 ) {
     private val lock = Mutex()
     private val updates = MutableStateFlow(0L)
     internal val statusChanges = updates.asStateFlow()
     private val unassignedOff = "jotring.gesture.unassigned.off"
     private val credential = "jotring.openclaw.v1"
+    private val liveKey = "jotring.webhook.live"
+    private data class Update(val subscription: String, val time: Long, val stage: String,
+                              val clip: String?, val clicks: Int?, val released: Long?)
+
+    // Never hold the transcript lock or wait for a network response on the Bluetooth path.
+    private val events by lazy {
+        val queue = Channel<Update>(32, BufferOverflow.DROP_OLDEST)
+        statusScope.launch {
+            val stream = Uuid.random().toString()
+            var sequence = 0L
+            for (event in queue) {
+                try {
+                    if (Clock.System.now().toEpochMilliseconds() - event.time > 5000) continue
+                    val config = connection() ?: continue
+                    if (event.subscription != settings.getStringOrNull(liveKey) ||
+                        !event.subscription.startsWith(config.generation + ":")) continue
+                    val number = ++sequence
+                    val payload = buildJsonObject {
+                        put("event", "ring.status")
+                        put("stage", event.stage)
+                        put("stream_id", stream)
+                        put("sequence", number)
+                        put("timestamp_ms", event.time)
+                        event.clicks?.let { put("click_count", it) }
+                        event.released?.let { put("released_at_ms", it) }
+                        event.clip?.let { put("recording_id", recordingKey(config, it)) }
+                    }
+                    withTimeoutOrNull(2000) {
+                        client.post(config.endpoint) {
+                            if (config.token.isNotEmpty()) bearerAuth(config.token)
+                            header("Idempotency-Key", "status-$stream-$number")
+                            contentType(ContentType.Application.Json)
+                            setBody(payload.toString())
+                        }
+                    }
+                } catch (_: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    // Progress is ephemeral. A missed update must not stop subsequent events.
+                }
+            }
+        }
+        queue
+    }
+
+    private fun recordingKey(config: AgentConnection, id: String) =
+        sha1((config.generation + "\u0000" + id).encodeToByteArray()).toHexString()
+
+    fun supportsLiveStatus(endpoint: String): Boolean {
+        val url = runCatching { Url(endpoint) }.getOrNull() ?: return false
+        return url.host.lowercase() !in setOf("api.anthropic.com", "api2.cursor.sh")
+    }
+
+    suspend fun liveStatusEnabled(): Boolean {
+        val config = connection() ?: return false
+        return settings.getStringOrNull(liveKey)?.startsWith(config.generation + ":") == true
+    }
+
+    suspend fun setLiveStatus(enabled: Boolean) = lock.withLock {
+        if (enabled) {
+            val config = requireNotNull(connection())
+            require(supportsLiveStatus(config.endpoint)) { "Routine triggers only accept transcripts." }
+            settings.putString(liveKey, config.generation + ":" + Uuid.random())
+        } else settings.remove(liveKey)
+    }
+
+    fun reportCapture(stage: String, clip: String?) {
+        when (stage) {
+            "recording", "receiving", "idle", "transcribing", "transcribed", "no_speech",
+            "cancelled", "transcription_failed" -> report(stage, clip)
+        }
+    }
+
+    internal fun report(stage: String, clip: String? = null, clicks: Int? = null, released: Long? = null) {
+        val subscription = settings.getStringOrNull(liveKey) ?: return
+        val now = Clock.System.now().toEpochMilliseconds()
+        if (released != null && now - released !in -250L..6000L) return
+        events.trySend(Update(subscription, now, stage, clip, clicks, released))
+    }
+
     // Keep the original storage keys so existing webhook settings and delivery IDs survive updates.
     private suspend fun webhook(key: String): AgentConnection? =
         secrets.getToken(key)?.let { Json.decodeFromString<AgentConnection>(it) }?.takeIf { it.kind == "webhook" }
@@ -85,8 +167,11 @@ class JotringAgent internal constructor(
     }
 
     private suspend fun save(hook: AgentConnection) {
+        val keepLive = hook.generation.isNotEmpty() && settings.getStringOrNull(liveKey)?.startsWith(hook.generation + ":") == true
         val updated = hook.copy(generation = Uuid.random().toString(), since = Clock.System.now().toEpochMilliseconds())
         secrets.saveToken(credential, Json.encodeToString(updated))
+        if (keepLive) settings.putString(liveKey, updated.generation + ":" + Uuid.random())
+        else settings.remove(liveKey)
     }
 
     suspend fun configure(endpoint: String, token: String) = lock.withLock {
@@ -105,6 +190,7 @@ class JotringAgent internal constructor(
     }
 
     suspend fun disconnect() = lock.withLock {
+        settings.remove(liveKey)
         secrets.deleteToken("$credential.webhook")
         if (connection() != null) secrets.deleteToken(credential)
     }
@@ -149,9 +235,17 @@ class JotringAgent internal constructor(
                         "Delivery unconfirmed. Open the note before sending again."
                     else {
                         settings.putBoolean(attempted, true)
-                        val result = post(config, message, key, success, isRoutine) { session ->
-                            settings.putString("$accepted.session", session)
+                        val live = settings.getStringOrNull(liveKey)?.startsWith(config.generation + ":") == true
+                        if (live) report("sending", id)
+                        val result = try {
+                            post(config, message, key, success, isRoutine, if (live) recordingKey(config, id) else null) { session ->
+                                settings.putString("$accepted.session", session)
+                            }
+                        } catch (error: Exception) {
+                            if (live) report("unconfirmed", id)
+                            throw error
                         }
+                        if (live) report(if (result == success) "sent" else "rejected", id)
                         if (result == success) settings.putBoolean(accepted, true)
                         result
                     }
@@ -164,7 +258,7 @@ class JotringAgent internal constructor(
         result
     }
 
-    private suspend fun post(config: AgentConnection, message: String, key: String, success: String, isRoutine: Boolean, saveSession: (String) -> Unit): String {
+    private suspend fun post(config: AgentConnection, message: String, key: String, success: String, isRoutine: Boolean, recording: String?, saveSession: (String) -> Unit): String {
         val payload = buildJsonObject { put("text", message) }
         val response = client.post(config.endpoint) {
             if (config.token.isNotEmpty()) bearerAuth(config.token)
@@ -173,6 +267,7 @@ class JotringAgent internal constructor(
                 header("anthropic-beta", "experimental-cc-routine-2026-04-01")
             }
             header("Idempotency-Key", key)
+            if (recording != null) header("X-Cue-Recording-Id", recording)
             contentType(ContentType.Application.Json)
             setBody(payload.toString())
         }

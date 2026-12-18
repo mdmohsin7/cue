@@ -31,10 +31,12 @@ internal fun WebhookSettings() {
     var notice by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(true) }
     var ready by remember { mutableStateOf(false) }
+    var liveStatus by remember { mutableStateOf(false) }
     var loadAttempt by remember { mutableIntStateOf(0) }
     LaunchedEffect(loadAttempt) {
         try {
             savedAddress = jotringAgent.storedEndpoint()
+            liveStatus = jotringAgent.liveStatusEnabled()
             address = savedAddress
             editing = jotringAgent.title().isEmpty()
             ready = true
@@ -56,6 +58,7 @@ internal fun WebhookSettings() {
                     address = address.trim()
                 }
                 savedAddress = address
+                liveStatus = jotringAgent.liveStatusEnabled()
                 token = ""
                 editing = remove
                 notice = ""
@@ -97,6 +100,29 @@ internal fun WebhookSettings() {
             if (editing) {
                 Button(enabled = !busy && address.isNotBlank(), modifier = Modifier.fillMaxWidth(),
                     onClick = { update(false) }) { Text("Save webhook") }
+            }
+            if (!editing && jotringAgent.supportsLiveStatus(savedAddress)) {
+                Panel {
+                    ListItem(
+                        headlineContent = { Text("Live ring status") },
+                        supportingContent = { Text("Send clicks and recording stages for all ring activity. Each update is a separate request and can trigger an automation.") },
+                        trailingContent = {
+                            Switch(checked = liveStatus, enabled = !busy, onCheckedChange = { enabled ->
+                                busy = true
+                                scope.launch {
+                                    try {
+                                        jotringAgent.setLiveStatus(enabled)
+                                        liveStatus = enabled
+                                        notice = ""
+                                    } catch (e: CancellationException) { throw e }
+                                    catch (_: Exception) { notice = "Couldn’t update live ring status." }
+                                    finally { busy = false }
+                                }
+                            })
+                        },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+                    )
+                }
             }
             if (savedAddress.isNotEmpty()) {
                 TextButton(enabled = !busy, onClick = { confirmRemoval = true },
